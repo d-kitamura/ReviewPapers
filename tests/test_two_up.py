@@ -1,6 +1,7 @@
 """Read exported sheets back from disk, including their actual link geometry."""
 
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import tkinter as tk
 from tkinter import ttk
@@ -16,6 +17,21 @@ from packages.review.reportpdf import (
     A4_H, A4_W, HIGHLIGHT_FILL_OPACITY, LINK_VIEW_PADDING, LIST_TOP, MARGIN,
     PIN_FILL_OPACITY, PIN_RADIUS,
 )
+
+
+def toggles(page):
+    """Read SetOCGState directly. PyMuPDF's get_links() only shows navigable links."""
+    doc = page.parent
+    result = {}
+    for ref, kind, _ in page.annot_xrefs():
+        if kind != fitz.PDF_ANNOT_LINK or doc.xref_get_key(ref, "A/S")[1] != "/SetOCGState":
+            continue
+        state = doc.xref_get_key(ref, "A/State")[1]
+        layer = int(re.fullmatch(r"\[/Toggle (\d+) 0 R\]", state)[1])
+        coords = doc.xref_get_key(ref, "Rect")[1].strip("[]").split()
+        area = fitz.Rect(*map(float, coords)) * page.transformation_matrix
+        result.setdefault(layer, []).append(area)
+    return {layer: sorted(areas, key=lambda rect: rect.x0) for layer, areas in result.items()}
 
 
 class SpreadTests(unittest.TestCase):
@@ -66,10 +82,16 @@ class SpreadTests(unittest.TestCase):
             self.assertEqual(web["uri"], "https://example.org/")
             original, = [link for link in links if (55, 80) in link["from"]]
             self.assertEqual((original["page"], original["to"]), (3, fitz.Point(42, 65)))
-            back, = [link for link in links if link["from"].x0 > A4_W]
-            self.assertEqual(back["page"], i)
-            self.assertEqual(back["to"], fitz.Point(150, 140 + i * 80 - PIN_RADIUS - LINK_VIEW_PADDING))
+            # Only the locally listed comment toggles. The other two still navigate.
+            layer, = toggles(page)
+            self.assertEqual(result.get_ocgs()[layer]["name"], f"Comment {i + 1:02d}")
+            pin, comment = toggles(page)[layer]
+            self.assertIn((150, 140 + i * 80), pin)
+            self.assertIn((A4_W + MARGIN + PIN_RADIUS, LIST_TOP + PIN_RADIUS), comment)
+            self.assertEqual(len(links), 4)
             for j in range(3):
+                if j == i:
+                    continue
                 forward, = [link for link in links if (150, 140 + j * 80) in link["from"]]
                 self.assertEqual(forward["page"], j)
                 self.assertEqual(forward["to"], fitz.Point(A4_W + MARGIN, LIST_TOP - LINK_VIEW_PADDING))
@@ -80,7 +102,7 @@ class SpreadTests(unittest.TestCase):
         if result[4].search_for("原稿"):
             self.assertIn("コメントはありません", result[4].get_text())
 
-    def test_single_oversized_entry_repeats_number_and_links_to_its_first_part(self):
+    def test_single_oversized_entry_reuses_one_toggle_on_all_visible_parts(self):
         text = "\n".join(f"Line{i:03d}" for i in range(110))
         self.pins = [new_comment_pin(0, 140, 145, text, color="pink")]
         doc = self.publish()
@@ -89,8 +111,11 @@ class SpreadTests(unittest.TestCase):
         for i in range(3):
             page = doc[i]
             lines.extend(row for row in page.get_text().splitlines() if row.startswith("Line"))
-            links = sorted(page.get_links(), key=lambda link: link["from"].x0)
-            self.assertEqual([link["page"] for link in links], [0, i])
+            layer, = doc.get_ocgs()
+            pin, row = toggles(page)[layer]
+            self.assertIn((140, 145), pin)
+            self.assertEqual(row.y0, LIST_TOP)
+            self.assertFalse(page.get_links())
             self.assertFalse(self.rules(page))
             self.assertEqual(page.get_text().splitlines().count("1"), 2)
             self.assertTrue(any(f[4] == "helv" and f[-1] == 0 for f in page.get_fonts(full=True)))
@@ -108,7 +133,11 @@ class SpreadTests(unittest.TestCase):
         with patch("packages.review.reportpdf.texrender.render_formula", side_effect=ValueError("test")):
             for options, offset, index in [({}, A4_W, 0), ({"two_up": False}, 0, 1)]:
                 page = self.publish(**options)[index]
-                rects = [link["from"] for link in page.get_links() if link["from"].x0 >= offset]
+                if offset:
+                    rects = [row for pin, row in toggles(page).values()]
+                else:
+                    self.assertFalse(page.parent.get_ocgs())
+                    rects = [link["from"] for link in page.get_links()]
                 box, = [d["rect"] for d in page.get_drawings()
                         if d["fill"] and abs(d["fill"][0] - 0.95) < 0.001]
                 self.assertFalse(any(rect.intersects(box) for rect in rects))
@@ -141,17 +170,85 @@ class SpreadTests(unittest.TestCase):
                 self.assertLess(text_rect.x1, A4_W)
                 marker, = [a for a in page.get_drawings()
                            if a["fill"] and abs(a["fill_opacity"] - PIN_FILL_OPACITY) < 1e-4 and a["rect"].x1 < A4_W]
-                pin, back = sorted(page.get_links(), key=lambda l: l["from"].x0)
-                self.assertAlmostEqual(pin["from"].x0, marker["rect"].x0, delta=0.01)
-                self.assertAlmostEqual(back["to"].x, (pin["from"].x0 + pin["from"].x1) / 2, delta=0.01)
-                self.assertLess(back["to"].y, pin["from"].y0)
+                (pin, row), = toggles(page).values()
+                self.assertAlmostEqual(pin.x0, marker["rect"].x0, delta=0.01)
+                d.set_layer_ui_config(0, 0)
+                rings = [s["rect"] for s in page.get_drawings()
+                         if s["layer"] and abs(s["width"] - 2.7) < 0.01]
+                self.assertEqual(len(rings), 2)
+                diameter = 2 * PIN_RADIUS
+                number = fitz.Rect(row.x0, row.y0, row.x0 + diameter, row.y0 + diameter)
+                for ring, circle in zip(rings, (pin, number)):
+                    self.assertLess(abs((ring.tl + ring.br - circle.tl - circle.br) * 0.5), 0.01)
+                    self.assertAlmostEqual(ring.width, circle.width + 7, delta=0.01)
+
+    def test_highlight_is_exclusive_initially_hidden_and_independent_of_text(self):
+        self.pins = [new_comment_pin(0, 250, 120, "First"),
+                     new_comment_pin(0, 300, 156, "Second"),
+                     new_comment_pin(1, 230, 250, "Third")]
+        doc = self.publish()
+        groups = list(doc.get_ocgs())
+        self.assertEqual(len(groups), 3)
+        self.assertEqual(doc.get_layer()["off"], groups)
+        self.assertEqual(doc.get_layer()["rbgroups"], [groups])
+        for ref in groups:
+            self.assertEqual(doc.xref_get_key(ref, "Usage/Print/PrintState")[1], "/OFF")
+        page = doc[0]
+        self.assertEqual(set(toggles(page)), set(groups[:2]))
+        self.assertEqual(list(toggles(doc[1])), groups[2:])
+        self.assertFalse(page.get_links())
+        for ref, _, _ in page.annot_xrefs():
+            self.assertEqual(doc.xref_get_key(ref, "A/PreserveRB")[1], "true")
+            self.assertEqual(doc.xref_get_key(ref, "H")[1], "/N")
+            self.assertEqual(doc.xref_get_key(ref, "A/Next")[0], "null")
+        initial = page.get_pixmap().samples
+        self.assertIn("First", page.get_text())
+        self.assertFalse(any(s["layer"] for s in page.get_drawings()))
+        for index in (0, 1, 0):
+            doc.set_layer_ui_config(index, 0)
+            self.assertNotEqual(page.get_pixmap().samples, initial)
+            marks = [s for s in page.get_drawings() if s["layer"]]
+            self.assertEqual({s["layer"] for s in marks}, {f"Comment {index + 1:02d}"})
+            arrows = [s for s in marks if s["fill"]]
+            self.assertEqual(len(arrows), 2)
+            self.assertEqual([s["rect"].x0 for s in arrows], [6, A4_W + 6])
+            self.assertEqual(arrows[0]["rect"].y0, self.pins[index].pdf_y - 6)
+        doc.set_layer_ui_config(0, 1)
+        self.assertEqual(page.get_pixmap().samples, initial)
+
+    def test_pin_at_left_edge_has_unobstructed_number(self):
+        self.pins = [new_comment_pin(0, 0, 0, "Top corner")]
+        doc = self.publish()
+        page = doc[0]
+        (pin, _), = toggles(page).values()
+        doc.set_layer_ui_config(0, 0)
+        arrows = [s["rect"] for s in page.get_drawings() if s["layer"] and s["fill"]]
+        self.assertEqual(len(arrows), 2)
+        self.assertGreater(arrows[0].x0, pin.x1)
+        self.assertGreaterEqual(arrows[0].y0, 0)
+
+    def test_source_only_continuation_responds_only_on_the_number(self):
+        self.pins = [new_comment_pin(0, 80, 120, "formula")]
+        huge = [{"kind": "source_box", "lines": ["source"] * 120}]
+        with patch("packages.review.reportpdf._build_comment_blocks", return_value=(huge, 0)):
+            doc = self.publish()
+        # 120 lines occupy two comment sheets, then the two blank originals.
+        self.assertEqual(len(doc), 4)
+        for index in range(2):
+            page = doc[index]
+            (pin, area), = toggles(page).values()
+            self.assertEqual(area.width, 2 * PIN_RADIUS)
+            self.assertEqual(area.height, 2 * PIN_RADIUS)
+            self.assertTrue(page.search_for("source"))
+            self.assertFalse(any(area.intersects(box) for box in page.search_for("source")))
 
     def test_blank_and_unannotated_manuscripts_keep_all_sheets(self):
         self.paper.new_page(width=600, height=400)
         out = self.publish()
         self.assertEqual(len(out), 4)
         self.assertTrue(all(p.rect.width == 2 * A4_W for p in out))
-        self.assertFalse(any(p.get_links() for p in out))
+        self.assertFalse(out.get_ocgs())
+        self.assertFalse(any(p.annot_xrefs() for p in out))
         self.assertFalse(out[3].get_text(clip=fitz.Rect(0, 0, A4_W, A4_H)))
 
     def test_annotation_appearance_and_manuscript_link_survive(self):

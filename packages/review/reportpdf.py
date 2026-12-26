@@ -12,7 +12,7 @@ from typing import Optional
 
 import fitz
 
-from packages.review import pdfview, texrender
+from packages.review import pdfhighlight, pdfview, texrender
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.selection import PIN_RADIUS_PT, pin_positions
 
@@ -354,11 +354,21 @@ def _paginate(entries: list[tuple[int, CommentPin]]) -> Iterator[list[_Entry]]:
         yield listing
 
 
+@dataclass
+class _LocalComment:
+    """Click area and precise circle bounds of a comment visible on this sheet."""
+    area: fitz.Rect
+    circle: fitz.Rect
+    layer: int
+
+
 def _draw_listing(page: fitz.Page, listing: list[_Entry], offset: float,
                   paper_number: int, paper_matrix: fitz.Matrix,
                   positions: dict[str, tuple[float, float]],
-                  targets: dict[str, tuple[int, fitz.Point]]) -> None:
-    """Link back to the adjacent copy, including on continuation sheets."""
+                  targets: dict[str, tuple[int, fitz.Point]],
+                  layers: dict[int, int]) -> dict[int, _LocalComment]:
+    """Save the first destination and the exact bounds of each visible part."""
+    local = {}
     left, right = offset + MARGIN, offset + A4_W - MARGIN
     if not listing:
         _text(page, left, LIST_TOP + FONT_SIZE, "このページにコメントはありません。", color=_C_MUTED)
@@ -369,7 +379,7 @@ def _draw_listing(page: fitz.Page, listing: list[_Entry], offset: float,
             rule_y = y - COMMENT_GAP / 2
             page.draw_line((left, rule_y), (right, rule_y), color=_C_BLACK, width=0.45)
         targets.setdefault(pin.id, (page.number, fitz.Point(left, y - LINK_VIEW_PADDING)))
-        _draw_number(page, (left + PIN_RADIUS, y + PIN_RADIUS), entry.number, pin)
+        circle = _draw_number(page, (left + PIN_RADIUS, y + PIN_RADIUS), entry.number, pin)
         _draw_blocks(page, left + TEXT_INSET, y, LIST_WIDTH, entry.blocks)
 
         # Only the circle remains interactive on source-only continuations.
@@ -377,6 +387,10 @@ def _draw_listing(page: fitz.Page, listing: list[_Entry], offset: float,
                    if block["kind"] not in {"source_label", "source_box"})
         rect = fitz.Rect(left, y, right if body else left + 2 * PIN_RADIUS,
                          y + max(2 * PIN_RADIUS, body))
+        if entry.number in layers:
+            local[entry.number] = _LocalComment(rect, circle, layers[entry.number])
+            continue
+
         cx, cy = positions[pin.id]
         top = cy - PIN_RADIUS
         if pin.selection:
@@ -385,12 +399,13 @@ def _draw_listing(page: fitz.Page, listing: list[_Entry], offset: float,
             "kind": fitz.LINK_GOTO, "from": rect, "page": paper_number,
             "to": fitz.Point(cx, max(0, top - LINK_VIEW_PADDING)) * paper_matrix,
         })
+    return local
 
 
 def _mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
                    positions: dict[str, tuple[float, float]],
                    targets: dict[str, tuple[int, fitz.Point]],
-                   placement: fitz.Matrix = fitz.Identity) -> None:
+                   placement: fitz.Matrix, local: dict[int, _LocalComment]) -> None:
     # Place in displayed coordinates, then account for a rotated legacy page.
     matrix = placement * page.derotation_matrix
     for _, pin in entries:
@@ -398,13 +413,21 @@ def _mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
             for rect in pin.selection.rects:
                 page.draw_rect(fitz.Rect(rect) * matrix, color=None, fill=_pin_color(pin),
                                fill_opacity=HIGHLIGHT_FILL_OPACITY)
+    pairs = []
     for number, pin in entries:
         center = fitz.Point(positions[pin.id]) * placement
         hitbox = _draw_number(page, center, number, pin, scale=placement.a)
+        if number in local:
+            pairs.append((hitbox, local[number]))
+            continue
         target_page, point = targets[pin.id]
         page.insert_link({
             "kind": fitz.LINK_GOTO, "from": hitbox, "page": target_page, "to": point,
         })
+
+    # Paint above every ordinary pin, including its neighbours in dense text.
+    for hitbox, comment in pairs:
+        pdfhighlight.highlight_pair(page, hitbox, comment.area, comment.circle, comment.layer)
 
 
 def _fit_left(bounds: fitz.Rect) -> fitz.Matrix:
@@ -475,12 +498,14 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             # Copy together to keep original manuscript links and annotations.
             doc.insert_pdf(source)
 
+        layers = pdfhighlight.create_layers(doc, len(record.comments)) if two_up else {}
         sections = []
         placements = []
         for original, paper in enumerate(source):
             entries = groups.get(original, [])
             positions = pin_positions([pin for _, pin in entries], paper)
             targets = {}
+            local_by_sheet = {}
             sheets = []
             placement = _fit_left(paper.rect) if two_up else fitz.Identity
             placements.append(placement)
@@ -501,14 +526,15 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                         page.insert_font(fontname=_FONT_NAME, fontfile=_FONT_FILE)
                     _place_paper(page, paper, placement)
                 _draw_heading(page, title, comment_title, original + 1, bool(sheets), offset)
-                _draw_listing(page, listing, offset, page.number if two_up else original,
-                              placement if two_up else paper.derotation_matrix, positions, targets)
+                local_by_sheet[page.number] = _draw_listing(
+                    page, listing, offset, original, paper.derotation_matrix, positions, targets, layers)
                 sheets.append(page.number)
 
-            # All copies carry every marker. A marker always points to the
-            # first part of its comment, even when it is on a different sheet.
+            # A local continuation takes priority over jumping to part one.
+            # Remote comments always navigate to their first sheet.
             for index in sheets if two_up else [original]:
-                _mark_original(doc[index], entries, positions, targets, placement)
+                _mark_original(doc[index], entries, positions, targets, placement,
+                               local_by_sheet.get(index, {}))
             sections.append(sheets if two_up else [original, *sheets])
 
         if two_up:

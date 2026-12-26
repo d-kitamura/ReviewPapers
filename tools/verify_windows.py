@@ -101,12 +101,19 @@ def verify(app: Path, work: Path) -> None:
                 assert sheet.rect.width > sheet.rect.height
                 assert f"Sample {index + 1}" in sheet.get_text()
                 assert "数式を確認" in sheet.get_text() and "エラー" not in sheet.get_text()
-                assert len(sheet.get_links()) == 4
-                assert all(link["page"] == index for link in sheet.get_links())
+                # SetOCGState actions are not included in Page.get_links().
+                refs = [ref for ref, kind, _ in sheet.annot_xrefs() if kind == fitz.PDF_ANNOT_LINK]
+                assert len(refs) == 4 and not sheet.get_links()
+                assert all(doc.xref_get_key(ref, "A/S")[1] == "/SetOCGState" for ref in refs)
+                actions = [doc.xref_get_key(ref, "A/State")[1] for ref in refs]
+                assert len(set(actions)) == 2 and all(actions.count(a) == 2 for a in actions)
+            layers = list(doc.get_ocgs())
+            assert len(layers) == 4 and doc.get_layer()["off"] == layers
+            assert doc.get_layer()["rbgroups"] == [layers]
             assert INLINE in doc[0].get_text()
         reopened.publish(output, two_up=False)
         with fitz.open(output) as doc:
-            assert len(doc) == 4
+            assert len(doc) == 4 and not doc.get_ocgs()
             for index in (1, 3):
                 text = doc[index].get_text()
                 assert "数式を確認" in text and "エラー" not in text, text
@@ -117,7 +124,7 @@ def verify(app: Path, work: Path) -> None:
             assert INLINE in doc[1].get_text()
         assert list(home.rglob("*.fmt")), "No fresh Tectonic format"
         assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 4
-        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages and 16 links.")
+        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages, 8 highlight actions and 8 jumps.")
 
 
 if __name__ == "__main__":
