@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import groupby
 import os
 from pathlib import Path
@@ -18,19 +19,22 @@ from packages.review.selection import PIN_RADIUS_PT, pin_positions
 
 A4_W, A4_H = 595, 842
 MARGIN = 36
-FONT_SIZE = 9
-CODE_FONT_SIZE = 7.5
-SMALL_FONT_SIZE = 8
-TITLE_FONT_SIZE = 13
-LINE_HEIGHT = 15
-CODE_LINE_HEIGHT = 11
-SOURCE_LABEL_HEIGHT = 17
+FONT_SIZE = 11
+CODE_FONT_SIZE = 9
+SMALL_FONT_SIZE = 9
+TITLE_FONT_SIZE = 16
+LINE_HEIGHT = 18
+CODE_LINE_HEIGHT = 13
+SOURCE_LABEL_HEIGHT = 19
 SOURCE_PADDING = 12
-COMMENT_GAP = 14
-LIST_TOP = 83
-LIST_BOTTOM = A4_H - MARGIN
+COMMENT_GAP = 20
+LIST_TOP = 102
+NAV_GAP = 14
+NAV_HEIGHT = 34
+# Reserve space before pagination so even a full page can carry both controls.
+LIST_BOTTOM = A4_H - 26 - NAV_GAP - NAV_HEIGHT
 LIST_HEIGHT = LIST_BOTTOM - LIST_TOP
-TEXT_INSET = 24
+TEXT_INSET = 26
 LIST_WIDTH = A4_W - 2 * MARGIN - TEXT_INSET
 PIN_RADIUS = PIN_RADIUS_PT
 PIN_FILL_OPACITY = 0.5
@@ -38,7 +42,13 @@ HIGHLIGHT_FILL_OPACITY = 0.35
 LINK_VIEW_PADDING = 6
 
 _C_BLACK = (0, 0, 0)
-_C_MUTED = (0.3, 0.38, 0.45)
+_C_INK = (0.07, 0.16, 0.215)
+_C_ACCENT = (0.01, 0.35, 0.38)
+_C_NAV = (0.91, 0.96, 0.955)
+_C_MUTED = (0.28, 0.36, 0.40)
+_C_REMOTE = (0.91, 0.92, 0.93)
+_C_REMOTE_RANGE = (0.68, 0.72, 0.76)
+_C_REMOTE_OUTLINE = (0.43, 0.49, 0.53)
 _C_RULE = (0.81, 0.86, 0.89)
 _C_CODE_BG = (0.95, 0.95, 0.95)
 _C_CODE_BORDER = (0.78, 0.78, 0.78)
@@ -65,12 +75,16 @@ _FONT_FILE = _find_japanese_font()
 
 
 def _text(page: fitz.Page, x: float, y: float, text: str,
-          fontsize: float = FONT_SIZE, color: tuple = _C_BLACK, *, rotate: int = 0) -> None:
+          fontsize: float = FONT_SIZE, color: tuple = _C_BLACK, *, rotate: int = 0,
+          bold: bool = False) -> None:
     options: dict = {"fontsize": fontsize, "color": color, "rotate": rotate}
     if _FONT_FILE:
         options.update({"fontname": _FONT_NAME, "fontfile": _FONT_FILE})
     else:
-        options["fontname"] = "helv"
+        options["fontname"] = "helv" if text.isascii() else "japan"
+    if bold:
+        # Keep headings searchable without embedding another full Japanese font.
+        options.update(render_mode=2, border_width=0.018, fill=color)
     page.insert_text(fitz.Point(x, y), text, **options)
 
 
@@ -80,12 +94,25 @@ def _code_text(page: fitz.Page, x: float, y: float, text: str) -> None:
         fontname="cour", color=_C_BLACK)
 
 
+@lru_cache(maxsize=1)
+def _font_metrics(path: str) -> fitz.Font:
+    return fitz.Font(fontfile=path)
+
+
+def _text_width(text: str, fontsize: float) -> float:
+    if not _FONT_FILE:
+        if text.isascii():
+            return fitz.get_text_length(text, fontname="helv", fontsize=fontsize)
+        return len(text) * fontsize
+    return _font_metrics(_FONT_FILE).text_length(text, fontsize=fontsize)
+
+
 def _character_width(character: str, fontsize: float = FONT_SIZE) -> float:
-    if character == "\t":
-        return fontsize * 2
-    if character.isspace():
-        return fontsize * 0.42
-    return fontsize * (0.56 if ord(character) < 128 else 1.0)
+    # Use the actual embedded glyph advances, especially for wide Latin letters.
+    if not _FONT_FILE:
+        # Built-in CJK fonts use fixed-width character codes in insert_text.
+        return fontsize
+    return _font_metrics(_FONT_FILE).glyph_advance(ord(character)) * fontsize
 
 
 def _append_text_run(runs: list[dict], character: str, width: float) -> None:
@@ -100,7 +127,8 @@ def _append_text_run(runs: list[dict], character: str, width: float) -> None:
 def _formula_run(source: str, maximum_width: float) -> dict:
     try:
         artifact = texrender.render_formula(source)
-        scale = min(1.0, maximum_width / artifact.width, (LIST_HEIGHT - 8) / artifact.height)
+        # Grow the vector equation with the body while keeping large align blocks on the sheet.
+        scale = min(FONT_SIZE / 9, maximum_width / artifact.width, (LIST_HEIGHT - 8) / artifact.height)
         return {
             "kind": "formula",
             "value": artifact,
@@ -179,6 +207,12 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
             continue
 
         formula = _formula_run(segment.source, maximum_width)
+        if formula["kind"] == "error":
+            # Diagnostics can be much wider than one line, especially at 11 pt.
+            flush_line()
+            for block in _plain_text_blocks(formula["value"], maximum_width):
+                blocks.append({**block, "color": _C_ERROR})
+            continue
         if segment.kind == "display_math":
             flush_line()
             blocks.append({"kind": "display", "run": formula,
@@ -213,9 +247,6 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
 
 
 def _draw_formula(page: fitz.Page, x: float, y: float, run: dict) -> None:
-    if run["kind"] == "error":
-        _text(page, x, y + FONT_SIZE + 1, run["value"], color=_C_ERROR)
-        return
     artifact = run["value"]
     rect = fitz.Rect(x, y, x + run["width"], y + run["height"])
     with fitz.open(artifact.pdf_path) as formula_document:
@@ -245,8 +276,7 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
             _draw_formula(page, formula_x, y + 4, run)
             y += block["height"]
         elif kind == "source_label":
-            _text(page, x, y + FONT_SIZE + 1, "TeXソース（コピー用）:",
-                  fontsize=SMALL_FONT_SIZE)
+            _text(page, x, y + FONT_SIZE + 1, "TeXソース（コピー用）", SMALL_FONT_SIZE, _C_MUTED)
             y += block["height"]
         elif kind == "source_box":
             box = fitz.Rect(x, y, x + maximum_width, y + block["height"])
@@ -259,16 +289,99 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
     return y
 
 
-def _draw_heading(page: fitz.Page, title: str, comment_title: str,
-                  original_number: int, continuation: bool, offset: float) -> None:
-    left = offset + MARGIN
-    heading = f"原稿 {original_number}頁　{comment_title}" + ("（続き）" if continuation else "")
-    _text(page, left, 42, heading, TITLE_FONT_SIZE)
-    # The source name is secondary and may be a very long thesis filename.
-    limit = int((A4_W - 2 * MARGIN) / SMALL_FONT_SIZE)
-    short_title = title if len(title) <= limit else title[:limit - 1] + "…"
-    _text(page, left, 60, short_title, SMALL_FONT_SIZE, _C_MUTED)
-    page.draw_line((left, 69), (offset + A4_W - MARGIN, 69), color=_C_RULE, width=0.6)
+def _range_label(first: int, last: int) -> str:
+    """Match the pins up to Unicode's ㊿. Never mix formats across that boundary."""
+    def label(n: int) -> str:
+        if last > 50:
+            return str(n)
+        if n <= 20:
+            return chr(ord("①") + n - 1)
+        if n <= 35:
+            return chr(ord("㉑") + n - 21)
+        return chr(ord("㊱") + n - 36)
+
+    return label(first) if first == last else f"{label(first)}〜{label(last)}"
+
+
+def _draw_heading(page: fitz.Page, offset: float, title: str, comment_title: str,
+                  page_label: str, total: int, ranges: list[str], index: int,
+                  has_remote: bool) -> None:
+    left, right = offset + MARGIN, offset + A4_W - MARGIN
+    # Leave the wide line to the document name, including long thesis filenames.
+    short_title = title
+    if _text_width(title, SMALL_FONT_SIZE) > right - left:
+        available = right - left - _text_width("…", SMALL_FONT_SIZE)
+        for i, char in enumerate(title):
+            available -= _character_width(char, SMALL_FONT_SIZE)
+            if available < 0:
+                short_title = title[:i] + "…"
+                break
+    _text(page, left, 29, short_title, SMALL_FONT_SIZE, _C_MUTED)
+    if not total:
+        _text(page, left, 56, page_label, TITLE_FONT_SIZE, _C_INK, bold=True)
+        page.draw_line((left, 72), (right, 72), color=_C_ACCENT, width=1.1)
+        return
+
+    heading = f"{page_label}　{comment_title} {ranges[index]}"
+    count = f"全{total}件"
+    if len(ranges) > 1:
+        count += f"　一覧 {index + 1} / {len(ranges)}"
+    count_x = right - _text_width(count, FONT_SIZE)
+    heading_size = min(TITLE_FONT_SIZE, (count_x - left - 15) / _text_width(heading, 1))
+    _text(page, left, 56, heading, heading_size, _C_INK, bold=True)
+    _text(page, count_x, 55, count, FONT_SIZE, _C_ACCENT, bold=True)
+    if has_remote:
+        hint = "色付きの番号はこの一覧の指摘です。グレーの番号をクリックすると、対応する一覧に移動します。"
+    elif offset:
+        hint = "Adobe Readerでは、丸数字かコメントをクリックすると左右の番号が赤い輪で囲まれます。"
+    else:
+        hint = "丸数字かコメントをクリックすると、原稿の指摘箇所に移動します。"
+    _text(page, left, 78, hint, 10, _C_MUTED)
+    page.draw_line((left, 88), (right, 88), color=_C_ACCENT, width=1.1)
+
+
+def _draw_navigation(page: fitz.Page, offset: float, bottom: float, page_label: str,
+                     sheets: list[int], ranges: list[str], index: int) -> None:
+    """Link only after both neighbours exist. Never cover a source box or a pin."""
+    if len(sheets) < 2:
+        return
+    left, right = offset + MARGIN, offset + A4_W - MARGIN
+    top = bottom + NAV_GAP
+    mid = (left + right) / 2
+    page.draw_rect((left, top, right, top + NAV_HEIGHT), fill=_C_NAV, color=None)
+
+    def button(x0: float, x1: float, label: str, dest: int) -> None:
+        x = x0 + 12 if dest < index else x1 - 12 - _text_width(label, FONT_SIZE)
+        _text(page, x, top + 21, label, FONT_SIZE, _C_ACCENT, bold=True)
+        page.insert_link({"kind": fitz.LINK_GOTO,
+                          "from": fitz.Rect(x0, top, x1, top + NAV_HEIGHT),
+                          "page": sheets[dest], "to": fitz.Point(0, 0)})
+
+    if index:
+        button(left, mid, f"←　前の一覧　{ranges[index - 1]}", index - 1)
+    else:
+        _text(page, left + 12, top + 21, f"{page_label} のコメントは次のページに続きます。", 10, _C_INK)
+    if index + 1 < len(sheets):
+        button(mid, right, f"次の一覧　{ranges[index + 1]}　→", index + 1)
+    else:
+        end = f"{page_label} のコメントはここまでです。"
+        _text(page, right - 12 - _text_width(end, 10), top + 21, end, 10, _C_INK)
+
+
+def _add_bookmarks(toc: list, first_page: int, page_label: str,
+                   count: int, ranges: list[str]) -> None:
+    """Use final, 1-based listing pages. Repeated parts count as one comment."""
+    if not count:
+        return
+
+    def add(level: int, label: str, page: int) -> None:
+        toc.append([level, label, page,
+                    {"kind": fitz.LINK_GOTO, "to": fitz.Point(0, 0), "zoom": 0}])
+
+    add(1, f"{page_label}（{count}件）", first_page)
+    if len(ranges) > 1:
+        for i, numbers in enumerate(ranges):
+            add(2, f"一覧 {i + 1} / {len(ranges)}　{numbers}", first_page + i)
 
 
 def _pin_color(pin: CommentPin) -> tuple[float, ...]:
@@ -276,12 +389,13 @@ def _pin_color(pin: CommentPin) -> tuple[float, ...]:
 
 
 def _draw_number(page: fitz.Page, point: tuple[float, float], number: int,
-                 pin: CommentPin, *, scale: float = 1) -> fitz.Rect:
+                 pin: CommentPin, *, scale: float = 1, remote: bool = False) -> fitz.Rect:
     """Draw identical vector circles on paper and list, including numbers above 20."""
     matrix = page.derotation_matrix
     center = fitz.Point(point) * matrix
     radius = scale * PIN_RADIUS
-    page.draw_circle(center, radius, fill=_pin_color(pin), color=_C_BLACK,
+    page.draw_circle(center, radius, fill=_C_REMOTE if remote else _pin_color(pin),
+                     color=_C_REMOTE_OUTLINE if remote else _C_BLACK,
                      width=0.9 * scale, fill_opacity=PIN_FILL_OPACITY)
     digits = str(number)
     # Size to the inner diameter. Center the actual digit width for all lengths.
@@ -289,7 +403,7 @@ def _draw_number(page: fitz.Page, point: tuple[float, float], number: int,
     size = scale * min(SMALL_FONT_SIZE + 1, (2 * PIN_RADIUS - 3) / unit_width)
     baseline = fitz.Point(point[0] - size * unit_width / 2, point[1] + 0.35 * size)
     page.insert_text(baseline * matrix, digits, fontname="helv", fontsize=size,
-                     color=_C_BLACK, rotate=page.rotation)
+                     color=_C_MUTED if remote else _C_BLACK, rotate=page.rotation)
     return fitz.Rect(center.x - radius, center.y - radius,
                      center.x + radius, center.y + radius)
 
@@ -335,6 +449,10 @@ class _Entry:
     y: float
     blocks: list[dict]
 
+    @property
+    def bottom(self) -> float:
+        return self.y + max(2 * PIN_RADIUS, sum(block["height"] for block in self.blocks))
+
 
 def _paginate(entries: list[tuple[int, CommentPin]]) -> Iterator[list[_Entry]]:
     """Share the exact line breaks and page breaks between the two formats."""
@@ -349,7 +467,7 @@ def _paginate(entries: list[tuple[int, CommentPin]]) -> Iterator[list[_Entry]]:
                 listing = []
                 y = LIST_TOP
             listing.append(_Entry(number, pin, y, part))
-            y += height + COMMENT_GAP
+            y = listing[-1].bottom + COMMENT_GAP
     if listing:
         yield listing
 
@@ -408,15 +526,19 @@ def _mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
                    placement: fitz.Matrix, local: dict[int, _LocalComment]) -> None:
     # Place in displayed coordinates, then account for a rotated legacy page.
     matrix = placement * page.derotation_matrix
-    for _, pin in entries:
+    # Only repeated two-up sheets have a nonempty subset of local comments.
+    # Paint remote ranges first so they cannot mute an overlapping local range.
+    for number, pin in sorted(entries, key=lambda entry: entry[0] in local):
         if pin.selection:
+            fill = _C_REMOTE_RANGE if local and number not in local else _pin_color(pin)
             for rect in pin.selection.rects:
-                page.draw_rect(fitz.Rect(rect) * matrix, color=None, fill=_pin_color(pin),
+                page.draw_rect(fitz.Rect(rect) * matrix, color=None, fill=fill,
                                fill_opacity=HIGHLIGHT_FILL_OPACITY)
     pairs = []
     for number, pin in entries:
         center = fitz.Point(positions[pin.id]) * placement
-        hitbox = _draw_number(page, center, number, pin, scale=placement.a)
+        hitbox = _draw_number(page, center, number, pin, scale=placement.a,
+                              remote=bool(local) and number not in local)
         if number in local:
             pairs.append((hitbox, local[number]))
             continue
@@ -501,6 +623,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         layers = pdfhighlight.create_layers(doc, len(record.comments)) if two_up else {}
         sections = []
         placements = []
+        toc = []
+        output_pages = 0
         for original, paper in enumerate(source):
             entries = groups.get(original, [])
             positions = pin_positions([pin for _, pin in entries], paper)
@@ -511,8 +635,12 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             placements.append(placement)
             offset = A4_W if two_up else 0
             # A page without comments still occupies exactly one sheet.
-            lists = _paginate(entries) if entries else ([[]] if two_up else [])
-            for listing in lists:
+            lists = list(_paginate(entries)) if entries else ([[]] if two_up else [])
+            page_label = f"p. {original + 1}"
+            ranges = [_range_label(items[0].number, items[-1].number) for items in lists if items]
+            # In the legacy layout each original precedes its own first listing.
+            _add_bookmarks(toc, output_pages + (1 if two_up else 2), page_label, len(entries), ranges)
+            for index, listing in enumerate(lists):
                 page = doc.new_page(width=offset + A4_W, height=A4_H)
                 if two_up:
                     # PyMuPDF detects font names inside imported forms too.
@@ -525,7 +653,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                     if _FONT_FILE:
                         page.insert_font(fontname=_FONT_NAME, fontfile=_FONT_FILE)
                     _place_paper(page, paper, placement)
-                _draw_heading(page, title, comment_title, original + 1, bool(sheets), offset)
+                _draw_heading(page, offset, title, comment_title, page_label, len(entries),
+                              ranges, index, two_up and len(listing) < len(entries))
                 local_by_sheet[page.number] = _draw_listing(
                     page, listing, offset, original, paper.derotation_matrix, positions, targets, layers)
                 sheets.append(page.number)
@@ -535,12 +664,20 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             for index in sheets if two_up else [original]:
                 _mark_original(doc[index], entries, positions, targets, placement,
                                local_by_sheet.get(index, {}))
+            if len(sheets) > 1:
+                for index, sheet in enumerate(sheets):
+                    _draw_navigation(doc[sheet], offset, lists[index][-1].bottom,
+                                     page_label, sheets, ranges, index)
             sections.append(sheets if two_up else [original, *sheets])
+            output_pages += len(sections[-1])
 
         if two_up:
             _copy_paper_links(source, doc, sections, placements)
         elif record.comments:
             doc.select([index for section in sections for index in section])
+        # set_toc expects the final page order, after legacy pages were interleaved.
+        if toc:
+            doc.set_toc(toc)
         output_dir = os.path.dirname(output_path)
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)

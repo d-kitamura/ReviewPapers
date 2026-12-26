@@ -51,13 +51,19 @@ class InterleavedTests(unittest.TestCase):
             listing = doc[i + 1]
             self.assertIn(f"Part{i}Line29", listing.get_text())
             self.assertNotIn("SecondPageComment", listing.get_text())
-            link, = listing.get_links()
+            link, *nav = listing.get_links()
+            self.assertEqual([item["page"] for item in nav], [[2], [1, 3], [2]][i])
+            self.assertTrue(all(item["from"].y0 > link["from"].y1 for item in nav))
             self.assertEqual(link["page"], 0)
             self.assertAlmostEqual(link["to"].y, 100 + i * 60 - PIN_RADIUS - LINK_VIEW_PADDING)
         self.assertIn("SecondPageComment", doc[5].get_text())
         self.assertEqual(doc[4].get_links()[0]["page"], 5)
         self.assertEqual(doc[5].get_links()[0]["page"], 4)
         self.assertFalse(doc[6].get_links())
+        self.assertEqual(doc.get_toc(), [
+            [1, "p. 1（3件）", 2], [2, "一覧 1 / 3　①", 2], [2, "一覧 2 / 3　②", 3],
+            [2, "一覧 3 / 3　③", 4], [1, "p. 2（1件）", 6],
+        ])
 
     def test_single_oversized_comment_breaks_without_lost_lines_or_empty_page(self):
         body = "\n".join(f"unique{i:03d}" for i in range(105))
@@ -113,6 +119,7 @@ class InterleavedTests(unittest.TestCase):
 
     def test_no_annotations_only_emits_original_pages(self):
         doc = self.publish()
+        self.assertFalse(doc.get_toc())
         self.assertEqual(len(doc), len(self.paper))
         for index, page in enumerate(doc):
             self.assertEqual(page.get_text(), self.paper[index].get_text())

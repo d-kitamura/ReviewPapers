@@ -88,7 +88,12 @@ class SpreadTests(unittest.TestCase):
             pin, comment = toggles(page)[layer]
             self.assertIn((150, 140 + i * 80), pin)
             self.assertIn((A4_W + MARGIN + PIN_RADIUS, LIST_TOP + PIN_RADIUS), comment)
-            self.assertEqual(len(links), 4)
+            nav = [link for link in links if link["from"].x0 >= A4_W]
+            self.assertEqual([link["page"] for link in nav], [[1], [0, 2], [1]][i])
+            for link in nav:
+                self.assertEqual(link["to"], fitz.Point(0, 0))
+                self.assertTrue(comment.y1 < link["from"].y0 < link["from"].y1 < A4_H)
+            self.assertEqual(len(links), 4 + len(nav))
             for j in range(3):
                 if j == i:
                     continue
@@ -99,8 +104,11 @@ class SpreadTests(unittest.TestCase):
             self.assertEqual(page.get_xobjects()[-1][0], result[0].get_xobjects()[-1][0])
         self.assertIn("Page2Comment", result[3].get_text())
         self.assertFalse(result[4].get_links())
-        if result[4].search_for("原稿"):
-            self.assertIn("コメントはありません", result[4].get_text())
+        self.assertIn("コメントはありません", result[4].get_text())
+        self.assertEqual(result.get_toc(), [
+            [1, "p. 1（3件）", 1], [2, "一覧 1 / 3　①", 1], [2, "一覧 2 / 3　②", 2],
+            [2, "一覧 3 / 3　③", 3], [1, "p. 2（1件）", 4],
+        ])
 
     def test_single_oversized_entry_reuses_one_toggle_on_all_visible_parts(self):
         text = "\n".join(f"Line{i:03d}" for i in range(110))
@@ -115,10 +123,13 @@ class SpreadTests(unittest.TestCase):
             pin, row = toggles(page)[layer]
             self.assertIn((140, 145), pin)
             self.assertEqual(row.y0, LIST_TOP)
-            self.assertFalse(page.get_links())
+            self.assertEqual([link["page"] for link in page.get_links()], [[1], [0, 2], [1]][i])
+            self.assertTrue(all(link["from"].y0 > row.y1 for link in page.get_links()))
+            self.assertEqual(doc.get_toc()[i + 1], [2, f"一覧 {i + 1} / 3　①", i + 1])
             self.assertFalse(self.rules(page))
             self.assertEqual(page.get_text().splitlines().count("1"), 2)
             self.assertTrue(any(f[4] == "helv" and f[-1] == 0 for f in page.get_fonts(full=True)))
+        self.assertEqual(doc.get_toc()[0], [1, "p. 1（1件）", 1])
         self.assertEqual(lines, text.splitlines())
 
     @staticmethod
@@ -150,6 +161,51 @@ class SpreadTests(unittest.TestCase):
                     self.assertEqual((line.x0, line.x1), (offset + MARGIN, offset + A4_W - MARGIN))
                     self.assertTrue(rects[i].y1 < line.y0 < rects[i + 1].y0)
                 self.assertGreater(rules[1]["rect"].y0, box.y1)
+
+    def test_only_remote_pins_and_ranges_are_gray_and_colors_survive_reexport(self):
+        self.pins = [new_comment_pin(1, 80, y, "\n".join(["Text"] * 30),
+                                    TextSelection("Text", [(80, y, 130, y + 12)]), color)
+                     for y, color in [(150, "green"), (260, "pink")]]
+        doc = self.publish()
+        legacy = self.publish(two_up=False)
+        for page, local in [(doc[1], 0), (doc[2], 1), (legacy[1], None)]:
+            shapes = [s for s in page.get_drawings() if s["fill"] and s["rect"].x1 < A4_W]
+            for opacity in (PIN_FILL_OPACITY, HIGHLIGHT_FILL_OPACITY):
+                marks = sorted((s for s in shapes if abs(s["fill_opacity"] - opacity) < 0.001),
+                               key=lambda s: s["rect"].y0)
+                self.assertEqual(len(marks), 2)
+                for i, mark in enumerate(marks):
+                    channels = mark["fill"]
+                    if local is None or local == i:
+                        self.assertEqual(tuple(round(c * 255) for c in channels), self.pins[i].rgb)
+                    else:
+                        self.assertLess(max(channels) - min(channels), 0.1)
+        self.assertEqual(doc.get_toc()[0], [1, "p. 2（2件）", 2])
+        self.assertEqual(legacy.get_toc()[0], [1, "p. 2（2件）", 3])
+        self.assertEqual([pin.color for pin in self.pins], ["green", "pink"])
+
+    def test_full_list_navigation_and_ranges_past_fifty(self):
+        self.pins = [new_comment_pin(0, 80 + 35 * (i % 12), 140 + 40 * (i // 12), f"Row{i}")
+                     for i in range(105)]
+        doc = self.publish()
+        toc = doc.get_toc()
+        self.assertEqual(toc[0], [1, "p. 1（105件）", 1])
+        self.assertEqual(toc[1], [2, "一覧 1 / 6　①〜⑱", 1])
+        self.assertEqual(toc[3], [2, "一覧 3 / 6　37〜54", 3])
+        self.assertEqual(toc[-1], [2, "一覧 6 / 6　91〜105", 6])
+        nav, = [link["from"] for link in doc[0].get_links() if link["from"].x0 >= A4_W]
+        self.assertTrue(nav.y1 < A4_H)
+        self.assertGreater(nav.y0, max(row.y1 for _, row in toggles(doc[0]).values()))
+
+    def test_long_formula_error_wraps_within_listing_and_keeps_source(self):
+        self.pins = [new_comment_pin(0, 100, 140, "Inline $x$")]
+        with patch("packages.review.reportpdf.texrender.render_formula",
+                   side_effect=ValueError("W" * 120 + " end")):
+            page = self.publish()[0]
+        self.assertIn("end", page.get_text())
+        self.assertIn("$x$", page.get_text())
+        for rect in page.search_for("W"):
+            self.assertLessEqual(rect.x1, 2 * A4_W - MARGIN + 0.1)
 
     def test_rotated_cropped_original_has_matching_text_highlight_and_link(self):
         for rotation in (0, 90, 180, 270):
@@ -232,14 +288,16 @@ class SpreadTests(unittest.TestCase):
         huge = [{"kind": "source_box", "lines": ["source"] * 120}]
         with patch("packages.review.reportpdf._build_comment_blocks", return_value=(huge, 0)):
             doc = self.publish()
-        # 120 lines occupy two comment sheets, then the two blank originals.
-        self.assertEqual(len(doc), 4)
-        for index in range(2):
+        # 120 lines occupy three comment sheets, then the two blank originals.
+        self.assertEqual(len(doc), 5)
+        for index in range(3):
             page = doc[index]
             (pin, area), = toggles(page).values()
             self.assertEqual(area.width, 2 * PIN_RADIUS)
             self.assertEqual(area.height, 2 * PIN_RADIUS)
             self.assertTrue(page.search_for("source"))
+            self.assertTrue(all(link["from"].y0 > box.y1 for link in page.get_links()
+                                for box in page.search_for("source")))
             self.assertFalse(any(area.intersects(box) for box in page.search_for("source")))
 
     def test_blank_and_unannotated_manuscripts_keep_all_sheets(self):
@@ -247,6 +305,7 @@ class SpreadTests(unittest.TestCase):
         out = self.publish()
         self.assertEqual(len(out), 4)
         self.assertTrue(all(p.rect.width == 2 * A4_W for p in out))
+        self.assertFalse(out.get_toc())
         self.assertFalse(out.get_ocgs())
         self.assertFalse(any(p.annot_xrefs() for p in out))
         self.assertFalse(out[3].get_text(clip=fitz.Rect(0, 0, A4_W, A4_H)))

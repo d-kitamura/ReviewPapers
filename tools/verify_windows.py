@@ -97,10 +97,16 @@ def verify(app: Path, work: Path) -> None:
         reopened.publish(output)
         with fitz.open(output) as doc:
             assert len(doc) == 2
+            assert doc.get_toc() == [[1, "p. 1（2件）", 1], [1, "p. 2（2件）", 2]]
             for index, sheet in enumerate(doc):
                 assert sheet.rect.width > sheet.rect.height
                 assert f"Sample {index + 1}" in sheet.get_text()
                 assert "数式を確認" in sheet.get_text() and "エラー" not in sheet.get_text()
+                assert f"p. {index + 1}" in sheet.get_text().replace("\xa0", " ")
+                spans = [s for b in sheet.get_text("dict")["blocks"]
+                         for line in b.get("lines", []) for s in line["spans"]]
+                assert any("数式を確認" in s["text"] and s["size"] == 11 for s in spans)
+                assert any("\\" in s["text"] and s["size"] == 9 for s in spans)
                 # SetOCGState actions are not included in Page.get_links().
                 refs = [ref for ref, kind, _ in sheet.annot_xrefs() if kind == fitz.PDF_ANNOT_LINK]
                 assert len(refs) == 4 and not sheet.get_links()
@@ -114,6 +120,7 @@ def verify(app: Path, work: Path) -> None:
         reopened.publish(output, two_up=False)
         with fitz.open(output) as doc:
             assert len(doc) == 4 and not doc.get_ocgs()
+            assert doc.get_toc() == [[1, "p. 1（2件）", 2], [1, "p. 2（2件）", 4]]
             for index in (1, 3):
                 text = doc[index].get_text()
                 assert "数式を確認" in text and "エラー" not in text, text
