@@ -296,6 +296,7 @@ LINK_VIEW_PADDING = 6ポイント
 21. 同日、原稿上の丸数字と色付き範囲からの直接編集に対応し、[v0.1.2](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.2) を正式公開。タグは `3f917f5` を指す。操作の判定は6.1節、旧版との双方向の互換性は[公開記録](windows_portable.md#v012-の公開記録)を参照。
 22. 同日、数式を含む吹き出し、閲覧位置と倍率の復元を追加し、[v0.1.3](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.3) を正式公開。タグは `781ba64` を指す。今後は利用者向けの [Update notes](../UPDATE_NOTES.md) にも版ごとの変更点を追記する。
 23. 同日、[v0.1.4](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.4) を一般公開。タグは `1479195` を指す。コメントの操作履歴、間隔を指定できる自動バックアップと下書き復元を追加し、起動画面の説明文を削除した。設計は3.1・3.2節、検証結果は[公開記録](windows_portable.md#v014-の公開記録)に記載。
+24. 同日、[v0.1.5](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.5) を一般公開。タグは `3ef1175` を指す。Windowsの日本語入力でピリオドなどの半角記号が消える問題を修正した。入力処理は6.4節、検証結果は[公開記録](windows_portable.md#v015-の公開記録)に記載。
 
 ## 13. 開発時の注意
 

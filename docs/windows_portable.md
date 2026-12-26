@@ -60,6 +60,13 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.5-Windows-x64.zip -Algorithm 
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
 
+### v0.1.5 の公開記録
+
+- 2026-12-26 に [v0.1.5](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.5) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/3ef1175c392d57a94667babdbebeb4042c81ad86) は `3ef1175`。
+- Windows x64版は93,850,755バイト。SHA-256 は `415a6c0883553d13b1bc74c2c71f8aa110e8c691df29f94e1035830e3fdec6d7`。公開前に添付ファイルを照合し、公開後は未ログインでZIP、検証ファイル、タグのソースを再取得して確認した。
+- v0.1.4 のコメント入力欄で Windows の WM_UNICHAR を使い、`Fig. 2.3` が `Fig 23` に変わる現象を再現。v0.1.5 では全83件のテストに成功。Pixiから起動したGUIでも入力、プレビュー、バックアップ、途中保存、再読込、PDF発行の各段階で両方のピリオドが保持された。Windowsのロック中だったため、日本語IMEで変換候補を選んでEnterを押す手動試験は未実施。
+- v0.1.0〜v0.1.4 で作ったファイルをv0.1.5で編集し、旧5版で再保存する25通りを検証した。配布exe内のモジュールをビルド用Pythonに読み込み、旧5版の位置・範囲コメントへの追記と数式プレビュー、発行PDFの文字列を確認し、35件のテストに成功。オフラインのビルド検証は4式、4ページ、リンク8件。
+
 ### v0.1.4 の公開記録
 
 - 2026-12-26 に [v0.1.4](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.4) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/14791957bf5926dc6c9b46b0f1060d126bba0c0b) は `1479195`。
