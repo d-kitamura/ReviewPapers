@@ -60,6 +60,13 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.6-Windows-x64.zip -Algorithm 
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
 
+### v0.1.6 の公開記録
+
+- 2026-12-26 に [v0.1.6](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.6) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/29e0a06d68816e19eb90bcd7c6514eb1e76fbb32) は `29e0a06`。
+- Windows x64版は93,867,606バイト。SHA-256 は `9f78c1f176623ba44bd843ec21bb0c78344b06c947e9ccde2fb1cb3ff0879b65`。下書きと公開後の両方で配布物を再ダウンロードし、ZIPと検証ファイルを照合した。未ログインでタグのソースも取得し、テスト、検索機能、ライセンス、更新履歴とビルド手順を確認した。
+- Windowsで全97件のテストに成功。PixiのGUIをテスト用プロファイルで起動し、本文・TeX原文・半角ピリオドを含むコメントの検索、結果からの編集、途中保存、PDF発行をアプリ内の自動操作で検証した。合成した100ページの原稿では4,200件の一致を確認した。
+- 旧6版（v0.1.0〜v0.1.5）で作ったファイルをv0.1.6で編集して旧6版で再保存する36通りを検証。配布exe内のアプリコードでも各版のファイルを読み込み、本文とコメントの検索、移動・再編集、TeX、途中保存と発行を確認した。配布コードでの回帰テストは49件成功。オフラインのビルド検証は4式、4ページ、リンク8件。Windowsのロック中のため、実際のマウスやキーボードによる手動試験は行っていない。
+
 ### v0.1.5 の公開記録
 
 - 2026-12-26 に [v0.1.5](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.5) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/3ef1175c392d57a94667babdbebeb4042c81ad86) は `3ef1175`。
