@@ -5,6 +5,8 @@
 
 ## Windows版ZIPから起動
 
+[**Windows x64版をダウンロード（v0.1.0、約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.0/ReviewPapers-v0.1.0-Windows-x64.zip)　[リリース情報・SHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0)
+
 1. `ReviewPapers-v0.1.0-Windows-x64.zip` を右クリックし、**すべて展開** を選びます。
 2. 展開先の `ReviewPapers` フォルダを開き、**ReviewPapers.exe** をダブルクリックします。
 
@@ -12,7 +14,7 @@
 初回の数式プレビューとPDF発行もオフラインで利用できます。起動用のショートカットを作る場合も、
 exeと同じ場所に `_internal` を残してください。作業ファイルは配布フォルダの外に保存することをおすすめします。
 
-配布用ZIPはビルドしたPCの `dist/` に生成されます。GitHubの「Download ZIP」は開発用ソースです。
+実行ファイルは未署名です。GitHubの「Code → Download ZIP」は開発用ソースです。
 
 ### バージョンの確認
 
@@ -120,6 +122,12 @@ pixi run make-fixtures
 ```
 
 ダミー原稿は「PDFを開く」で `fixtures/dev_root/` から1件選びます。
+
+## ライセンスと原作
+
+ReviewPapers は [Yusaku Maeda 氏の ReviewPDF](https://github.com/yusaku-m/ReviewPDF) を基に開発しました。
+原作者の許諾を得て、ReviewPapers 本体を [GNU AGPLv3](LICENSE)（`AGPL-3.0-only`）で配布します。
+改変内容と同梱ライブラリの入手先は [NOTICE.md](NOTICE.md) を参照してください。
 
 ## 開発・引き継ぎ資料
 

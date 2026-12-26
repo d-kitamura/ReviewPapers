@@ -9,7 +9,8 @@ import fitz
 import pefile
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 from packages.review import APP_ICON, APP_NAME, APP_TITLE, __version__
 
 INLINE = r"$\bm{x}_{ij}=\bm{A}_i\bm{s}_{ij}$"
@@ -25,7 +26,13 @@ def verify_identity(app: Path) -> None:
     icon = app / "_internal/packages/review" / APP_ICON.name
     artwork = icon.read_bytes()
     assert artwork == APP_ICON.read_bytes()
-    assert (app / "はじめに.txt").read_text(encoding="utf-8").startswith(APP_TITLE)
+    readme = (app / "はじめに.txt").read_text(encoding="utf-8")
+    assert readme.startswith(APP_TITLE)
+    source = f"https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v{__version__}.zip"
+    assert source in readme and "AGPL-3.0-only" in readme
+    assert (app / "LICENSE.txt").read_bytes() == (ROOT / "LICENSE").read_bytes()
+    assert (app / "NOTICE.md").read_bytes() == (ROOT / "NOTICE.md").read_bytes()
+    assert source in (app / "NOTICE.md").read_text(encoding="utf-8")
     with pefile.PE(str(app / f"{APP_NAME}.exe"), fast_load=True) as exe:
         exe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
         resources = {entry.id: entry.directory for entry in exe.DIRECTORY_ENTRY_RESOURCE.entries}

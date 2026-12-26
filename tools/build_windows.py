@@ -85,6 +85,9 @@ def build_app(work: Path, tl: Path) -> Path:
 
 def add_notices(app: Path, tl: Path) -> None:
     """Collect notices for native binaries from their matching conda packages."""
+    # Keep the app license next to the executable, separate from dependency notices.
+    shutil.copyfile(ROOT / "LICENSE", app / "LICENSE.txt")
+    shutil.copyfile(ROOT / "NOTICE.md", app / "NOTICE.md")
     dest = app / "licenses"
     dest.mkdir()
     names = {p.name.lower() for p in (app / "_internal").rglob("*")
@@ -135,7 +138,9 @@ def add_notices(app: Path, tl: Path) -> None:
                     archive.write(path, path.relative_to(tree))
     shutil.copytree(tl / "texmf-dist/doc/fonts/haranoaji", dest / "HaranoAji")
     readme = (TOOLS / "portable_readme.txt").read_text(encoding="utf-8")
-    (app / "はじめに.txt").write_text(readme.replace("{APP_TITLE}", APP_TITLE), encoding="utf-8")
+    # Only expand these markers. The TeX examples also contain literal braces.
+    readme = readme.replace("{APP_TITLE}", APP_TITLE).replace("{VERSION}", __version__)
+    (app / "はじめに.txt").write_text(readme, encoding="utf-8")
 
 
 def verify_package(app: Path, work: Path) -> None:

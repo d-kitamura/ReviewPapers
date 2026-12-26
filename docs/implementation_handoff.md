@@ -225,7 +225,7 @@ LINK_VIEW_PADDING = 6ポイント
 - TeXマクロのユーザー定義、図、表、任意パッケージ、`$$...$$` は非対応。
 - 長いTeXソースはPDF上で固定文字数ごとに折り返すため、コピー時に改行が含まれる可能性がある。
 - Linuxの日本語フォント選択は未整備。
-- 2026-12-26の確認時点で [ReviewPDFの元コミット](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) に再配布条件の明記がなく、`pdfview.py` などに共通部分がある。ReviewPapers本体にも `LICENSE` がない。改変・再配布の許諾と、PyMuPDF・MuPDFを組み込んだ配布のライセンス方針は別々に確認する。詳細は [GitHub Releasesの手順](windows_portable.md#github-releasesの準備と公開) を参照。
+- 2026-12-26、利用者から原作者の許諾を得ている旨とAGPLv3での配布方針を確認。ReviewPapers本体には [AGPL-3.0-only](../LICENSE) を適用し、[原作・改変の表示とソース入手先](../NOTICE.md) もWindows版に同梱する。配布更新時は [GitHub Releasesの手順](windows_portable.md#github-releasesの準備と公開) を参照。
 
 ## 12. ここまでの変更履歴
 
@@ -248,6 +248,7 @@ LINK_VIEW_PADDING = 6ポイント
 15. 同日、Windows x64用のZIPを作成。配布版のTeX処理と日本語フォントを同梱し、初回のプレビューと直接発行の両方を空のキャッシュで検証した。
 16. 同日、原稿と丸数字のアイコンを追加。起動画面、タイトルバー、exeの製品情報、配布ZIPの名前にバージョンを表示。
 17. 同日、`b085f6a` のWindows版をGitHub Releasesの下書きに添付。ZIPとSHA-256ファイルの再取得・照合まで完了した。下書きと公開済みのリリースは区別する。
+18. 同日、公開用に本体のライセンスと原作表示を追加し、配布ZIP内の文書を自動検証するようにした。
 
 ## 13. 開発時の注意
 

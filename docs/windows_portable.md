@@ -2,7 +2,7 @@
 
 ## 使い方
 
-1. `dist/ReviewPapers-v0.1.0-Windows-x64.zip` を使うPCへコピーし、Windowsの「すべて展開」を選ぶ。
+1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0) から `ReviewPapers-v0.1.0-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
 3. 「PDFを開く」または「途中から再開」で開始する。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) を参照。
 
@@ -15,6 +15,7 @@ Python、Pixi、TeX Liveのセットアップやインターネット接続は�
 | 項目 | 役割 |
 | --- | --- |
 | `ReviewPapers.exe` | PyInstallerのフォルダ形式、コンソールなしの起動ファイル。アイコンと日本語の製品情報を埋め込む |
+| `LICENSE.txt`、`NOTICE.md` | ReviewPapers本体のAGPLv3全文、原作と改変の表示、対応するソースの入手先 |
 | `_internal/packages/review/ReviewPapers.ico` | 起動画面と各ウィンドウに使う、exeと同じ10サイズのアイコン |
 | `_internal/` | Python、Tcl/Tk、Pillow、PyMuPDF、Tectonic、依存DLLと下記の組版用ファイル |
 | `_internal/review-math.zip` | 数式専用のローカルバンドル。展開せずに使用する |
@@ -59,6 +60,9 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.0-Windows-x64.zip -Algorithm 
 5. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を更新する。
 
 ## 版番号とアイコンの更新
+
+配布版の更新時には [NOTICE.md](../NOTICE.md) の改変日、タグ、依存ライブラリの版とソース入手先も確認する。
+`tools/verify_windows.py` はZIPから取り出したライセンスと原作表示をリポジトリのファイルと照合し、同梱文書のソースURLに対象の版番号が入っているか検証する。
 
 - `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `0.1.0`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
 - 画面、配布名、同梱の「はじめに.txt」、exeの「プロパティ → 詳細」は共通の `__version__` を使う。Windows内部の数値表現には末尾に0を加える。タスクバー用アプリIDは版をまたいで固定する。

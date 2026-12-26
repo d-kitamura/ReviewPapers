@@ -1,0 +1,31 @@
+# ReviewPapers のライセンスと原作
+
+ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発行を行うアプリです。
+
+- 原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) は Yusaku Maeda（[yusaku-m](https://github.com/yusaku-m)）によるものです。
+- ReviewPapers の改変を [d-kitamura](https://github.com/d-kitamura) が行いました。2026年12月26日版では、原稿を1件ずつ扱う画面、文字範囲の指定と色分け、TeX数式の表示、作業ファイル、原稿の各ページに続くコメント一覧、Windows向けの配布機能を追加しました。
+- 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
+
+ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
+全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
+
+## v0.1.0 のソースコード
+
+[ReviewPapers v0.1.0 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v0.1.0.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v0.1.0/docs/windows_portable.md)を公開しています。
+`pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
+
+## 同梱ソフトウェア
+
+各ライブラリ、フォント、TeX関連ファイルにはそれぞれのライセンスが適用されます。
+Windows版の `licenses/` にライセンス文書、`licenses/versions.txt` に各パッケージの版、
+`licenses/TeX-Live.zip` にTeX関連の資料とソースを収録しています。
+
+| ライブラリ | 上流のソース | ビルド手順・パッチ |
+| --- | --- | --- |
+| MuPDF | [1.28.0](https://www.mupdf.com/downloads/archive/mupdf-1.28.0-source.tar.gz) | [mupdf-feedstock](https://github.com/conda-forge/mupdf-feedstock/tree/34936f2298dfbf81f6b76451db55a662456638fc/recipe) |
+| PyMuPDF | [1.28.0](https://github.com/pymupdf/PyMuPDF/archive/1.28.0.tar.gz) | [pymupdf-feedstock](https://github.com/conda-forge/pymupdf-feedstock/tree/a6cc1edf683f7540f72db7d94af1765afe20eadd/recipe) |
+| GLib | [2.88.3](https://download.gnome.org/sources/glib/2.88/glib-2.88.3.tar.xz) | [glib-feedstock](https://github.com/conda-forge/glib-feedstock/tree/bfc54bf0d1de954c3fffee2ba3d7b1163fa9fdfe/recipe) |
+| libiconv | [1.18](https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz) | [libiconv-feedstock](https://github.com/conda-forge/libiconv-feedstock/tree/c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538/recipe) |
+| gettext (libintl) | [0.22.5](https://ftp.gnu.org/pub/gnu/gettext/gettext-0.22.5.tar.xz) | [gettext-feedstock](https://github.com/conda-forge/gettext-feedstock/tree/1487679bc84082e2dcb723afd61fe7da3a3a6e2d/recipe) |
+| Graphite2 | [1.3.15](https://github.com/silnrsi/graphite/releases/download/1.3.15/graphite2-1.3.15.tgz) | [graphite2-feedstock](https://github.com/conda-forge/graphite2-feedstock/tree/ba0a8e0362b411f2fa172e105d805270ac086509/recipe) |

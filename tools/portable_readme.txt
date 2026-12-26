@@ -21,4 +21,9 @@
 数式の処理結果は %LOCALAPPDATA%\ReviewPapers\tex-cache\offline-v1 に保存されます。
 アプリを閉じてこのキャッシュを削除しても、次回、同梱データから再生成できます。
 
+ReviewPapers は Yusaku Maeda 氏の ReviewPDF を基に開発しました。
+本体は GNU AGPLv3（AGPL-3.0-only）で配布しています。適用法令の許す限り無保証です。
+ライセンス全文は LICENSE.txt、原作・改変内容と同梱物の入手先は NOTICE.md を参照してください。
+この版のソースコードとビルド手順は次のZIPに含まれます。
+https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v{VERSION}.zip
 同梱ライブラリ、TeX、フォントのライセンス資料は licenses フォルダを参照してください。
