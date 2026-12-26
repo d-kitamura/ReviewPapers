@@ -253,7 +253,10 @@ class SpreadTests(unittest.TestCase):
         self.assertEqual(set(toggles(page)), set(groups[:2]))
         self.assertEqual(list(toggles(doc[1])), groups[2:])
         self.assertFalse(page.get_links())
-        for ref, _, _ in page.annot_xrefs():
+        for ref, kind, _ in page.annot_xrefs():
+            if kind != fitz.PDF_ANNOT_LINK:
+                self.assertEqual(kind, fitz.PDF_ANNOT_WIDGET)
+                continue
             self.assertEqual(doc.xref_get_key(ref, "A/PreserveRB")[1], "true")
             self.assertEqual(doc.xref_get_key(ref, "H")[1], "/N")
             self.assertEqual(doc.xref_get_key(ref, "A/Next")[0], "null")

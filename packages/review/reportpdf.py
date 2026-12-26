@@ -13,7 +13,7 @@ from typing import Optional
 
 import fitz
 
-from packages.review import pdfhighlight, pdfview, texrender
+from packages.review import pdfchecks, pdfhighlight, pdfview, texrender
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.selection import PIN_RADIUS_PT, pin_positions
 
@@ -337,6 +337,11 @@ def _draw_heading(page: fitz.Page, offset: float, title: str, comment_title: str
     else:
         hint = "丸数字かコメントをクリックすると、原稿の指摘箇所に移動します。"
     _text(page, left, 78, hint, 10, _C_MUTED)
+    _text(page, right + pdfchecks.CENTER - 12, 78, "修正済", 8, _C_ACCENT, bold=True)
+    # Below the lowest possible navigation strip, including a full source box.
+    _text(page, left, A4_H - 12,
+          "修正を終えたら、各コメントの先頭行の右端にチェックを入れ、PDFを別名で保存してください。",
+          SMALL_FONT_SIZE, _C_MUTED)
     page.draw_line((left, 88), (right, 88), color=_C_ACCENT, width=1.1)
 
 
@@ -448,6 +453,7 @@ class _Entry:
     pin: CommentPin
     y: float
     blocks: list[dict]
+    first_part: bool
 
     @property
     def bottom(self) -> float:
@@ -466,7 +472,7 @@ def _paginate(entries: list[tuple[int, CommentPin]]) -> Iterator[list[_Entry]]:
                 yield listing
                 listing = []
                 y = LIST_TOP
-            listing.append(_Entry(number, pin, y, part))
+            listing.append(_Entry(number, pin, y, part, first_part=part_index == 0))
             y = listing[-1].bottom + COMMENT_GAP
     if listing:
         yield listing
@@ -499,6 +505,8 @@ def _draw_listing(page: fitz.Page, listing: list[_Entry], offset: float,
         targets.setdefault(pin.id, (page.number, fitz.Point(left, y - LINK_VIEW_PADDING)))
         circle = _draw_number(page, (left + PIN_RADIUS, y + PIN_RADIUS), entry.number, pin)
         _draw_blocks(page, left + TEXT_INSET, y, LIST_WIDTH, entry.blocks)
+        if not entry.first_part:
+            _text(page, right + pdfchecks.CENTER - 8, y + 11, "続き", 8, _C_MUTED)
 
         # Only the circle remains interactive on source-only continuations.
         body = sum(block["height"] for block in entry.blocks
@@ -625,6 +633,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         placements = []
         toc = []
         output_pages = 0
+        # Page numbers here refer to the final file, not the temporary append order.
+        check_rows: dict[int, list[tuple[int, float]]] = {}
         for original, paper in enumerate(source):
             entries = groups.get(original, [])
             positions = pin_positions([pin for _, pin in entries], paper)
@@ -639,7 +649,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             page_label = f"p. {original + 1}"
             ranges = [_range_label(items[0].number, items[-1].number) for items in lists if items]
             # In the legacy layout each original precedes its own first listing.
-            _add_bookmarks(toc, output_pages + (1 if two_up else 2), page_label, len(entries), ranges)
+            first_list = output_pages + (0 if two_up else 1)
+            _add_bookmarks(toc, first_list + 1, page_label, len(entries), ranges)
             for index, listing in enumerate(lists):
                 page = doc.new_page(width=offset + A4_W, height=A4_H)
                 if two_up:
@@ -657,6 +668,10 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                               ranges, index, two_up and len(listing) < len(entries))
                 local_by_sheet[page.number] = _draw_listing(
                     page, listing, offset, original, paper.derotation_matrix, positions, targets, layers)
+                # A long comment has a single completion state on its first sheet.
+                rows = [(entry.number, entry.y) for entry in listing if entry.first_part]
+                if rows:
+                    check_rows[first_list + index] = rows
                 sheets.append(page.number)
 
             # A local continuation takes priority over jumping to part one.
@@ -674,7 +689,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         if two_up:
             _copy_paper_links(source, doc, sections, placements)
         elif record.comments:
-            doc.select([index for section in sections for index in section])
+            pdfchecks.interleave(doc, [index for section in sections for index in section])
+        pdfchecks.add_boxes(doc, check_rows, MARGIN)
         # set_toc expects the final page order, after legacy pages were interleaved.
         if toc:
             doc.set_toc(toc)

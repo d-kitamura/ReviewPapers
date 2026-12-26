@@ -51,6 +51,24 @@ def verify_identity(app: Path) -> None:
     print(f"{APP_TITLE}: verified {len(frames)} embedded icons and Windows version information.")
 
 
+def verify_checks(output: Path, sheets: tuple[int, int]) -> None:
+    """Save a student's copy and reopen it independently of the project."""
+    copy = output.with_name("修正状況.pdf")
+    with fitz.open(output) as doc:
+        assert doc.is_form_pdf == 4
+        for index in sheets:
+            page = doc[index]
+            boxes = list(page.widgets())
+            assert len(boxes) == 2 and all(box.field_value == "Off" for box in boxes)
+            assert page.search_for("別名で保存")
+            boxes[0].field_value = True
+            boxes[0].update()
+        doc.save(copy)
+    with fitz.open(copy) as doc:
+        assert [w.field_value for p in doc for w in p.widgets()] == ["Yes", "Off"] * 2
+        assert INLINE in doc[sheets[0]].get_text()
+
+
 def verify(app: Path, work: Path) -> None:
     verify_identity(app)
     runtime = app / "_internal"
@@ -117,6 +135,7 @@ def verify(app: Path, work: Path) -> None:
             assert len(layers) == 4 and doc.get_layer()["off"] == layers
             assert doc.get_layer()["rbgroups"] == [layers]
             assert INLINE in doc[0].get_text()
+        verify_checks(output, (0, 1))
         reopened.publish(output, two_up=False)
         with fitz.open(output) as doc:
             assert len(doc) == 4 and not doc.get_ocgs()
@@ -129,9 +148,10 @@ def verify(app: Path, work: Path) -> None:
                 assert len(doc[index].get_links()) == len(doc[index - 1].get_links()) == 2
                 assert all(link["page"] == index for link in doc[index - 1].get_links())
             assert INLINE in doc[1].get_text()
+        verify_checks(output, (1, 3))
         assert list(home.rglob("*.fmt")), "No fresh Tectonic format"
         assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 4
-        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages, 8 highlight actions and 8 jumps.")
+        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages, 8 highlight actions, 8 jumps, 8 checkboxes.")
 
 
 if __name__ == "__main__":
