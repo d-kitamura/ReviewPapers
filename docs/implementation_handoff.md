@@ -334,6 +334,7 @@ LINK_VIEW_PADDING = 6ポイント
 27. 同日、[v0.1.8](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.8) を一般公開。タグは `88da5d5` を指す。2アップ形式を標準にし、従来形式の選択とコメント間の細い黒線を追加。実装は8.1節、互換性と配布物の検証は[公開記録](windows_portable.md#v018-の公開記録)に記載。
 28. 同日、[v0.1.9](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.9) を一般公開。タグは `bc8f17d` を指す。2アップPDFで対応する丸数字を同時に強調し、別の用紙へのジャンプを維持した。実装は8.4節、互換性と配布物の検証は[公開記録](windows_portable.md#v019-の公開記録)に記載。
 29. 同日、[v0.1.10](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.10) を一般公開。タグは `b743972` を指す。添削PDFの一覧に原稿ページ・番号の範囲・続きのリンクを表示し、文字と行間を拡大。2アップでは別の一覧にある指摘をグレーにし、両形式にしおりを追加した。実装は8.1〜8.4節、互換性と配布物の検証は[公開記録](windows_portable.md#v0110-の公開記録)に記載。
+30. 同日、[v0.1.11](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.11) を一般公開。タグは `5a8d498` を指す。学生が各指摘の修正状況を保存できる標準のPDFフォームを両形式に追加した。実装は8.5節、互換性と配布版の検証は[公開記録](windows_portable.md#v0111-の公開記録)に記載。
 
 ## 13. 開発時の注意
 
