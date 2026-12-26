@@ -2,7 +2,7 @@
 
 ## 使い方
 
-1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.6) から `ReviewPapers-v0.1.6-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
+1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.7) から `ReviewPapers-v0.1.7-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
 3. 「PDFを開く」または「途中から再開」で開始する。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) を参照。
 
@@ -43,7 +43,7 @@ pixi run --as-is test
 .\.pixi\envs\default\python.exe -m venv --system-site-packages build\builder
 .\build\builder\Scripts\python.exe -m pip install "pyinstaller==6.22.3" "pyinstaller-hooks-contrib==2026.11"
 .\build\builder\Scripts\python.exe -B -X utf8 tools\build_windows.py --texlive C:\texlive\2020
-Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.6-Windows-x64.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.7-Windows-x64.zip -Algorithm SHA256
 ```
 
 `tools/build_windows.py` はビルド専用の一時フォルダを作る。Tectonicをバイナリとして指定し、PyInstallerがそのDLLを収集する。
@@ -54,7 +54,7 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.6-Windows-x64.zip -Algorithm 
 ## GitHub Releasesの準備と公開
 
 1. ビルドしたコミットのID、アプリの版番号、ZIP名を照合する。ZIPの中に原稿や作業記録、キャッシュ、開発用設定が入っていないことを確認する。
-2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v0.1.6` のように設定し、対象は検証したコミットに固定する。
+2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v0.1.7` のように設定し、対象は検証したコミットに固定する。
 3. Windows x64用ZIPと同名の `.sha256` を添付する。説明には展開方法、対応環境、署名の有無、ソースコード、同梱ライブラリの入手先、ビルド手順を記載する。両ファイルを別のフォルダへ再ダウンロードして配布元とSHA-256を照合する。
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
@@ -114,7 +114,7 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.6-Windows-x64.zip -Algorithm 
 配布版の更新時には [NOTICE.md](../NOTICE.md) の改変日、タグ、依存ライブラリの版とソース入手先も確認する。
 `tools/verify_windows.py` はZIPから取り出したライセンスと原作表示をリポジトリのファイルと照合し、同梱文書のソースURLに対象の版番号が入っているか検証する。
 
-- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `0.1.6`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
+- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `0.1.7`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
 - 画面、配布名、同梱の「はじめに.txt」、exeの「プロパティ → 詳細」は共通の `__version__` を使う。Windows内部の数値表現には末尾に0を加える。タスクバー用アプリIDは版をまたいで固定する。
 - 原画は `packages/review/ReviewPapers.svg`。図柄を変更したときだけ下記のコマンドでICOを再生成し、SVGとICOを一緒にコミットする。通常のビルドとアプリの実行にはSVG変換用のライブラリは不要。
 
@@ -125,6 +125,7 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.6-Windows-x64.zip -Algorithm 
 
 ## 検証手順と今回の結果
 
+- v0.1.7 では `test_manipulation.py` で選択ボタンのキー操作、ズーム・スクロール後の移動、両端の調整、取り消し、旧形式の座標照合、保存と発行PDFの位置を確認する。旧版の試験には各タグから合成PDFを使って新規作成した `.rps` を使う。
 - v0.1.6 では `test_search.py` で本文とコメントの同時検索、絞り込み、ズーム時の位置、編集・取り消し後の結果、キー入力と競合を検証する。検索欄のIME記号入力は `test_editor_ime.py` も参照。
 - v0.1.5 では `test_editor_ime.py` で半角記号の入力・確定、選択の置き換え、Delete、Undo・Redo、途中保存とPDF発行を試験する。手動では日本語IMEで `Fig. 2.3` を入力し、Enterで変換を確定したときにピリオドと後続文字が残ることを確認する。
 - v0.1.4 の検証は実際の復元データに触れないよう一時プロファイルで行う。新旧コメントの入力中に記録してから試験プロセスを終了し、別プロセスで下書き・確定済みコメントの区別と保存を確認する。起動中の他の原稿を復元しないこと、取り消し・やり直しと保存状態も検査する。

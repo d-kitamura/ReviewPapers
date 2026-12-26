@@ -38,8 +38,8 @@ class CommentHistory:
                new: CommentPin | None) -> bool:
         if old == new:
             return False
-        # Text and color are editable. Coordinates and selection rectangles
-        # are immutable for the lifetime of a pin and can be shared.
+        # Range edits replace TextSelection as a unit. Never mutate a saved
+        # rectangle list, since snapshots share it with the original pin.
         step = _Change(len(pins) if old is None else pins.index(old),
                        replace(old) if old else None, replace(new) if new else None)
         if self._saved is not None and self._saved > self._cursor:
@@ -65,5 +65,7 @@ class CommentHistory:
         else:
             pin = pins[step.index]
             pin.text, pin.color = new.text, new.color
+            pin.page, pin.pdf_x, pin.pdf_y = new.page, new.pdf_x, new.pdf_y
+            pin.selection = new.selection
         self._cursor += 1 if redo else -1
         return True

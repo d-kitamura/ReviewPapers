@@ -74,6 +74,76 @@ class PageText:
             abs(x - (line.chars[i].box.x0 + line.chars[i].box.x1) / 2)))
         return line_index, char_index
 
+    def step(self, end: Position, direction: int) -> Position:
+        """Move the active end by one visible glyph. Keep it on this page."""
+        if direction not in (-1, 1):
+            raise ValueError("Expected one step left or right")
+        row, index = end
+        origin = self.lines[row].box
+        index += direction
+        while 0 <= row < len(self.lines):
+            line = self.lines[row]
+            # Like select(), avoid stepping into an interleaved second column.
+            if row == end[0] or (line.box.x0 < origin.x1 and line.box.x1 > origin.x0):
+                while 0 <= index < len(line.chars):
+                    # select() trims spaces at its edges, so skip invisible steps.
+                    if line.chars[index].text.strip():
+                        return row, index
+                    index += direction
+            row += direction
+            if 0 <= row < len(self.lines):
+                index = 0 if direction > 0 else len(self.lines[row].chars) - 1
+        return end
+
+    def endpoints(self, selection: TextSelection) -> tuple[Position, Position] | None:
+        """Recover glyphs from v1 work files, without persisting extraction indices.
+
+        A repeated phrase, a different extraction order or a second text layer
+        can make a text-only match unsafe. Require the entire original geometry
+        and text to round-trip before making either end draggable.
+        """
+        def matches(a, b):
+            return all(abs(x - y) <= 0.1 for x, y in zip(a, b))
+
+        def span(text, rect):
+            found = None
+            bounds = fitz.Rect(rect)
+            for i, line in enumerate(self.lines):
+                if not line.box.intersects(bounds):
+                    continue
+                for j, char in enumerate(line.chars):
+                    if not char.text or not text.startswith(char.text):
+                        continue
+                    if not bounds.intersects(char.box):
+                        continue
+                    length = 0
+                    for k in range(j, len(line.chars)):
+                        part = line.chars[k].text
+                        if not text.startswith(part, length):
+                            break
+                        length += len(part)
+                        if length == len(text):
+                            candidate = self.select((i, j), (i, k))
+                            if candidate.rects and matches(candidate.rects[0], rect):
+                                if found is not None:
+                                    return None
+                                found = (i, j), (i, k)
+                            break
+            return found
+
+        parts = selection.text.split("\n")
+        if len(parts) != len(selection.rects):
+            return None
+        first = span(parts[0], selection.rects[0])
+        last = first if len(parts) == 1 else span(parts[-1], selection.rects[-1])
+        if not first or not last or first[0] > last[1]:
+            return None
+        rebuilt = self.select(first[0], last[1])
+        if (rebuilt.text == selection.text and len(rebuilt.rects) == len(parts)
+                and all(map(matches, rebuilt.rects, selection.rects))):
+            return first[0], last[1]
+        return None
+
     def select(self, start: Position, end: Position) -> TextSelection:
         """Include both end characters, even on a short or reversed drag."""
         (first, left), (last, right) = sorted((start, end))

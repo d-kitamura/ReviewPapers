@@ -43,6 +43,7 @@ class ViewportTests(unittest.TestCase):
         app._comment_items = {}
         app._preview = Mock()
         app._initial_view = None
+        app.status = Mock()
         app._selection_menu = Mock()
         app._selection_menu.winfo_reqwidth.return_value = 100
         app._selection_menu.winfo_reqheight.return_value = 32

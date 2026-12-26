@@ -18,6 +18,7 @@ from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as
 from packages.review import recovery
 from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
+from packages.review.manipulation import BLUE, PinDrag, RangeHandles
 from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
@@ -67,6 +68,8 @@ class ReviewApp:
 
     # Created on demand. A session has at most one search bar and one PDF.
     search: SearchBar | None = None
+    _handles: RangeHandles | None = None
+    _pin_drag: PinDrag | None = None
 
     def __init__(self, root: tk.Tk, *, recovery_folder: Path | None = None):
         self.root = root
@@ -410,7 +413,8 @@ class ReviewApp:
         # An actual function key, unlike that character, carries no text.
         self.root.bind("<F3>", lambda e: None if e.char else self._step_search(1))
         self.root.bind("<Shift-F3>", lambda e: None if e.char else self._step_search(-1))
-        self.root.bind("<Escape>", lambda _: self.search.hide() if self.search else None, add="+")
+        self.root.bind("<Escape>", self._escape, add="+")
+        self.canvas.bind("<FocusOut>", self._cancel_gesture, add="+")
         self.root.bind("<Control-0>", lambda _: self._zoom_center(100))
         for key in ("plus", "equal", "KP_Add"):
             self.root.bind(f"<Control-{key}>", lambda _: self._zoom_center(self._next_zoom(1)))
@@ -422,8 +426,10 @@ class ReviewApp:
         self._selection_menu = ttk.Button(self.canvas, text="コメントをつける",
                                           cursor="arrow", command=self._comment_selection)
         self._selection_menu.bind("<ButtonPress>", self._on_menu_press)
-        self._selection_menu.bind("<Escape>", lambda _: self._clear_selection())
+        self._selection_menu.bind("<Escape>", self._escape)
         self._selection_menu.bind("<Return>", lambda _: self._comment_selection())
+        self._selection_menu.bind("<Shift-Left>", lambda _: self._step_selection(-1))
+        self._selection_menu.bind("<Shift-Right>", lambda _: self._step_selection(1))
         self._selection_menu.bind("<FocusOut>", lambda _: self._clear_selection())
         if self.root.tk.call("tk", "windowingsystem") == "win32":
             self.root.bind("<Unmap>", self._on_workspace_hidden, add="+")
@@ -486,8 +492,11 @@ class ReviewApp:
     def _on_workspace_hidden(self, event: tk.Event) -> None:
         # A temporary selection button also uses a local grab. Dismiss it
         # when Windows minimizes the manuscript, even if FocusOut was missed.
-        if event.widget is self.root and self._selection_menu.winfo_manager():
-            self._clear_selection()
+        if event.widget is self.root:
+            if self._selection_menu.winfo_manager():
+                self._clear_selection()
+            elif self._drag_start is not None:
+                self._cancel_gesture()
 
     def _hint(self) -> None:
         self.status.configure(text="クリックで追加　ドラッグで選択　丸数字・色付き範囲で編集　Ctrl＋ホイールでズーム")
@@ -579,6 +588,8 @@ class ReviewApp:
         """Pause edits while a worker owns the project. Only Tk polls the queue."""
         if self.busy:
             return
+        if self.project is not None:
+            self._cancel_gesture()
         self.busy = True
         for button in self.actions:
             button.state(["disabled"])
@@ -665,7 +676,10 @@ class ReviewApp:
             page = None
 
         self._clear_selection()
-        self._drag_start = None
+        if self._pin_drag:
+            self._hint()
+        self._drag_start = self._pin_drag = self._handles = None
+        self._is_dragging = False
         gap = self.px(PAGE_GAP_PX)
         self.canvas.delete("all")
         self._photos.clear()
@@ -746,6 +760,7 @@ class ReviewApp:
 
     def _draw_pins(self) -> None:
         self._preview.hide()
+        self._hide_handles()
         self.canvas.delete("pin")
         self.canvas.delete("highlight")
         self._comment_items.clear()
@@ -769,16 +784,23 @@ class ReviewApp:
             x, y_in_page = pdfview.pdf_point_to_canvas(*self._pin_centers[pin.id], self.zoom)
             x += self.page_layout[pin.page]["x0"]
             y = self.page_layout[pin.page]["y0"] + y_in_page
-            radius = self._pin_radius(number)
-            circle = self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                             fill=COLORS[pin.color][1], outline=style.INK, tags=("pin",))
-            font_px = min(self.px(12), int(radius * min(1.25, 2.4 / len(str(number)))))
-            label = self.canvas.create_text(x, y, text=str(number), fill=style.INK,
-                                            font=(style.FAMILY, -max(1, font_px), "bold"), tags=("pin",))
-            self._comment_items[circle] = self._comment_items[label] = pin
+            self._draw_number(pin, number, x, y)
         if self.search and self.search.active:
             self._show_search_hit(self.search.active, jump=False)
         self._update_cursor()
+
+    def _draw_number(self, pin: CommentPin, number: int, x: float, y: float, *,
+                     preview: bool = False) -> None:
+        radius = self._pin_radius(number)
+        tag = "selection" if preview else "pin"
+        circle = self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
+                                         fill=COLORS[pin.color][1], outline=BLUE if preview else style.INK,
+                                         width=2 if preview else 1, tags=tag)
+        font_px = min(self.px(12), int(radius * min(1.25, 2.4 / len(str(number)))))
+        label = self.canvas.create_text(x, y, text=str(number), fill=style.INK,
+                                        font=(style.FAMILY, -max(1, font_px), "bold"), tags=tag)
+        if not preview:
+            self._comment_items[circle] = self._comment_items[label] = pin
 
     def _pin_radius(self, number: int) -> int:
         # Respect the same spacing as the PDF, even when the view is zoomed out.
@@ -804,18 +826,20 @@ class ReviewApp:
             if pin is not None:
                 self._comment_items[item] = pin
 
-    def _show_selection_menu(self, x: int, y: int) -> None:
+    def _show_selection_menu(self, x: int, y: int, *, clearance: int = 0) -> None:
         menu = self._selection_menu
         width, height = menu.winfo_reqwidth(), menu.winfo_reqheight()
-        offset = self.px(12)
+        offset = max(self.px(12), clearance + self.px(3))
         if y + offset + height > self.canvas.winfo_height():
             y -= height + offset
         else:
             y += offset
         menu.place(x=max(0, min(x, self.canvas.winfo_width() - width)), y=max(0, y))
         menu.lift()
-        menu.grab_set()
-        menu.focus_set()
+        if menu.grab_current() != menu:
+            menu.grab_set()
+            menu.focus_set()
+            self.status.configure(text="Shift＋←／→ で選択の終点を調整　Enter でコメント　Esc で解除")
 
     def _on_menu_press(self, event) -> str | None:
         # A local grab redirects presses outside the button to this widget.
@@ -831,6 +855,7 @@ class ReviewApp:
         if menu.winfo_manager():
             menu.grab_release()
             menu.place_forget()
+            self._hint()
             if menu.focus_get() == menu:
                 self.canvas.focus_set()
         self.canvas.delete("selection")
@@ -889,9 +914,17 @@ class ReviewApp:
             self._drag_start = None
             return
         self._clear_selection()
-        if self.search and self.search.winfo_manager():
-            self.canvas.focus_set()
+        self.canvas.focus_set()
         self._drag_start = (event.x, event.y)
+        self._pin_drag = None
+        side = self._handle_at(event.x, event.y)
+        if side is not None:
+            self._pin_drag = PinDrag.resize(self._handles, side)
+        else:
+            self._hide_handles()
+            pin = self._comment_at(event.x, event.y)
+            if pin and pin.selection is None:
+                self._pin_drag = PinDrag(pin, self._pin_centers[pin.id])
         self._is_dragging = False
         self.canvas.scan_mark(event.x, event.y)
 
@@ -910,17 +943,29 @@ class ReviewApp:
     def _on_leave(self, _event) -> None:
         self._preview.hide()
         self._pointer = None
-        self.canvas.configure(cursor="arrow")
+        if self._drag_start is None:
+            self._hide_handles()
+            self.canvas.configure(cursor="arrow")
 
     def _update_cursor(self) -> CommentPin | None:
         # A drag owns its starting page until selection or panning ends.
         if self._pointer is None or self._drag_start is not None or self._selection:
             return
         pin = self._comment_at(*self._pointer)
-        if pin is not None:
+        if self._handle_at(*self._pointer) is not None:
+            # Do not let the tooltip cover the active handle.
+            cursor, pin = "sb_h_double_arrow", None
+        elif pin is not None and pin.selection:
+            self._show_handles(pin)
             cursor = "hand2"
         else:
-            cursor = "xterm" if self._text_at(*self._pointer) is not None else "arrow"
+            if pin is not None or (self._handles and not self._handles.nearby(
+                    self.canvas.canvasx(self._pointer[0]), self.canvas.canvasy(self._pointer[1]))):
+                self._hide_handles()
+            if pin is not None:
+                cursor = "fleur"
+            else:
+                cursor = "xterm" if self._text_at(*self._pointer) is not None else "arrow"
         if self.canvas.cget("cursor") != cursor:
             self.canvas.configure(cursor=cursor)
         return pin
@@ -941,11 +986,94 @@ class ReviewApp:
         page = self._page_at_canvas_y(self.canvas.canvasy(y))
         if page is None or self.doc is None:
             return None
-        # Hover and drag use exactly the same glyph hit test and page cache.
+        return self._text_for(page).locate(*self._page_point(x, y, page))
+
+    def _text_for(self, page: int) -> PageText:
         if self._text_page != page or self._page_text is None:
             self._page_text = PageText(self.doc[page])
             self._text_page = page
-        return self._page_text.locate(*self._page_point(x, y, page))
+        return self._page_text
+
+    def _hide_handles(self) -> None:
+        if self._handles is not None:
+            self.canvas.delete("grip")
+            self._handles = None
+
+    def _show_handles(self, pin: CommentPin) -> None:
+        if self._handles and self._handles.pin is pin:
+            return
+        self._hide_handles()
+        text = self._text_for(pin.page)
+        ends = text.endpoints(pin.selection)
+        # Cache a failed match for this hover too. The comment can still be
+        # clicked and edited safely even if its PDF text cannot be recovered.
+        self._handles = RangeHandles(pin, text, ends, max(4, self.px(6)))
+        if ends:
+            self._handles.draw(self.canvas, pin.selection, self.page_layout[pin.page], self.zoom)
+
+    def _handle_at(self, x: int, y: int) -> int | None:
+        if self._handles is None:
+            return None
+        return self._handles.hit(self.canvas.canvasx(x), self.canvas.canvasy(y))
+
+    def _escape(self, _event) -> str | None:
+        if self._drag_start is not None:
+            self._cancel_gesture()
+        elif self._selection:
+            self._clear_selection()
+        else:
+            return self.search.hide() if self.search else None
+        return "break"
+
+    def _cancel_gesture(self, _event=None) -> None:
+        if self._drag_start is None:
+            return
+        self._drag_start = None
+        self._is_dragging = False
+        if self._pin_drag:
+            self._finish_pin_drag(commit=False)
+        else:
+            self._clear_selection()
+
+    def _preview_pin_drag(self, x: int, y: int) -> None:
+        drag = self._pin_drag
+        page = drag.pin.page
+        bounds = self.doc[page].rect
+        px, py = self._page_point(x, y, page)
+        candidate = None
+        if (0 <= px <= bounds.width and 0 <= py <= bounds.height
+                and 0 <= x < self.canvas.winfo_width() and 0 <= y < self.canvas.winfo_height()):
+            start_x, start_y = self._page_point(*self._drag_start, page)
+            candidate = drag.target(px - start_x, py - start_y, bounds)
+        if candidate is not None and candidate == drag.candidate:
+            return
+        drag.candidate = candidate
+        self.canvas.delete("selection")
+        self._selection_photos.clear()
+        self.canvas.delete("grip")
+        if candidate is None:
+            self.status.configure(text="ページ外です　このまま離すと変更を取り消します")
+            return
+        self.status.configure(text="マウスを離して確定　Esc で中止")
+        layout = self.page_layout[page]
+        if candidate.selection:
+            self._draw_range(page, candidate.selection)
+            drag.handles.draw(self.canvas, candidate.selection, layout, self.zoom)
+        # Resolve collisions once on commit, never extract page words per frame.
+        self._draw_number(candidate, drag.number,
+                          layout["x0"] + candidate.pdf_x * self.zoom,
+                          layout["y0"] + candidate.pdf_y * self.zoom, preview=True)
+
+    def _finish_pin_drag(self, *, commit: bool) -> None:
+        drag, self._pin_drag = self._pin_drag, None
+        self._clear_selection()
+        if (commit and drag.candidate is not None
+                and self.history.change(self.record.comments, drag.pin, drag.candidate)):
+            self._changed()
+            self._checkpoint()
+        else:
+            self._draw_pins()
+            self._hint()
 
     def _update_selection(self, event) -> None:
         if self._page_text is None or self._text_page is None or self._selection_start is None:
@@ -954,11 +1082,49 @@ class ReviewApp:
         end = self._page_text.locate(*point, nearest=True)
         if end is None or end == self._selection_end:
             return
+        # Match the visible edge when the pointer lands on trailing space.
+        # The first arrow press can then move the highlight immediately.
+        row, index = end
+        if not self._page_text.lines[row].chars[index].text.strip():
+            end = self._page_text.step(end, -1 if end > self._selection_start else 1)
+        self._select_to(end)
+
+    def _select_to(self, end: Position) -> None:
         self._selection_end = end
         self._selection = self._page_text.select(self._selection_start, end)
         self.canvas.delete("selection")
         self._selection_photos.clear()
         self._draw_range(self._text_page, self._selection)
+
+    def _step_selection(self, direction: int) -> str:
+        # Only the focused action button owns Shift+arrows. Selection in
+        # search fields and comment editors keeps the native Tk bindings.
+        if self._selection is None or self._selection_end is None:
+            return "break"
+        end = self._page_text.step(self._selection_end, direction)
+        if end == self._selection_end:
+            return "break"
+        self._select_to(end)
+        row, column = end
+        glyph = self._page_text.lines[row].chars[column].box
+        layout = self.page_layout[self._text_page]
+        x = layout["x0"] + (glyph.x0 + glyph.x1) * self.zoom / 2
+        y = layout["y0"] + (glyph.y0 + glyph.y1) * self.zoom / 2
+        canvas = self.canvas
+        dx, dy = x - canvas.canvasx(0), y - canvas.canvasy(0)
+        margin = max(self.px(12), round(glyph.height * self.zoom / 2))
+        if not (margin <= dx < canvas.winfo_width() - margin
+                and margin <= dy < canvas.winfo_height() - margin):
+            self._scroll_to_point(x, y)
+        # Show which edge is moving even for a backwards drag or a line wrap.
+        left = end < self._selection_start or (end == self._selection_start and direction < 0)
+        edge = layout["x0"] + (glyph.x0 if left else glyph.x1) * self.zoom
+        self.canvas.create_line(edge, layout["y0"] + glyph.y0 * self.zoom,
+                                edge, layout["y0"] + glyph.y1 * self.zoom,
+                                width=self.px(2), fill=BLUE, tags="selection")
+        self._show_selection_menu(round(x - canvas.canvasx(0)), round(y - canvas.canvasy(0)),
+                                  clearance=margin)
+        return "break"
 
     def _comment_selection(self) -> None:
         if (self.record is None or self._selection is None or
@@ -979,8 +1145,20 @@ class ReviewApp:
             if abs(event.x - start_x) + abs(event.y - start_y) <= DRAG_THRESHOLD_PX * self.UI_SCALE:
                 return
             self._is_dragging = True
-            self._selection_start = self._text_at(start_x, start_y)
-        if self._selection_start is not None:
+            if self._pin_drag:
+                # Keep the record and the PDF rendering untouched until drop.
+                drag = self._pin_drag
+                drag.number = record_mod.sorted_pins(self.record.comments).index(drag.pin) + 1
+                for item, owner in self._comment_items.items():
+                    if owner is drag.pin:
+                        self.canvas.itemconfigure(item, state="hidden")
+                self.canvas.delete("search")
+                self.canvas.configure(cursor="sb_h_double_arrow" if drag.handles else "fleur")
+            else:
+                self._selection_start = self._text_at(start_x, start_y)
+        if self._pin_drag:
+            self._preview_pin_drag(event.x, event.y)
+        elif self._selection_start is not None:
             self._update_selection(event)
         else:
             self.canvas.scan_dragto(event.x, event.y, gain=1)
@@ -994,6 +1172,15 @@ class ReviewApp:
         was_dragging = self._is_dragging
         self._drag_start = None
         self._is_dragging = False
+        if self._pin_drag:
+            if was_dragging:
+                self._pointer = (event.x, event.y)
+                self._finish_pin_drag(commit=True)
+                return
+            # A click on a grip must never create or open a comment.
+            drag, self._pin_drag = self._pin_drag, None
+            if drag.handles:
+                return
         if self._selection:
             self._show_selection_menu(event.x, event.y)
             return
@@ -1019,6 +1206,8 @@ class ReviewApp:
 
     def _on_mousewheel(self, event) -> str:
         self._preview.hide()
+        if self._drag_start is not None:
+            return "break"
         if event.num in (4, 5):
             steps = 1 if event.num == 4 else -1
         elif event.delta:

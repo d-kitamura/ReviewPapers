@@ -175,7 +175,8 @@ class HoverPreview:
         def px(value):
             return round(value * self.scale)
 
-        gap, pad = px(14), px(10)
+        # Leave room for the grips just outside a selected line.
+        gap, pad = px(32 if self.pin.selection else 14), px(10)
         cw, ch = canvas.winfo_width(), canvas.winfo_height()
         room = max(self._y, ch - self._y) - gap - 4
         if room < px(68) or cw < px(130):
@@ -185,12 +186,17 @@ class HoverPreview:
                                    highlightbackground="#AABBC2", takefocus=False)
         accent = COLORS[self.pin.color][1]
         tk.Frame(box, bg=accent, width=px(4)).pack(side="left", fill="y")
-        caption = tk.Label(box, text="数式を準備中…" if pending else "クリックで編集",
+        hint = "クリックで編集"
+        if not self.pin.selection:
+            hint += "　ドラッグで移動"
+        elif canvas.find_withtag("grip"):
+            hint += "　青いつまみで範囲を調整"
+        caption = tk.Label(box, text="数式を準備中…" if pending else hint,
                            bg="white", fg=style.MUTED, anchor="w",
                            font=(style.FAMILY, 9), padx=0, pady=0)
         caption.pack(side="bottom", fill="x", padx=pad, pady=(0, pad))
         face = font.Font(root=canvas, family=style.FAMILY, size=11)
-        width = min(cw - 10, px(430), max(px(170), max(
+        width = min(cw - 10, px(430), max(caption.winfo_reqwidth() + 3 * pad, px(170), max(
             (face.measure(line[:80]) for line in text.splitlines()[:12]), default=0
         ) + 3 * pad, px(340) if parts or pending else 0))
         body = tk.Text(box, bg="white", fg=style.INK, bd=0, highlightthickness=0,
