@@ -20,7 +20,9 @@
 | Pillow 10以上 | PDFページと数式プレビューの画像表示 |
 | Tectonic 0.17系 | TeX数式の安全なコンパイル |
 
-Pixi環境は win-64、linux-64 が対象。GUIの手動検証はWindowsで実施。新しいパッケージの追加はない。
+Pixi環境は win-64、linux-64 が対象。GUIの手動検証はWindowsで実施。
+Windows x64版はPyInstallerのフォルダ形式で配布できる。利用者側にはPixiやTeX Liveは不要。
+ビルド専用の依存関係、同梱物、検証方法は [Windows版の作成手順](windows_portable.md) を参照。
 
 ## 3. 操作と状態
 
@@ -132,7 +134,9 @@ let, futurelet, special, loop
 - Windows: `%LOCALAPPDATA%\ReviewPapers\tex-cache`
 - その他: `$XDG_CACHE_HOME/ReviewPapers/tex-cache` または `~/.cache/ReviewPapers/tex-cache`
 
-コンパイルのタイムアウトは240秒。初回はTectonicのサポートファイル取得で時間がかかることがある。
+コンパイルのタイムアウトは240秒。Pixi版の初回はTectonicのサポートファイル取得で時間がかかることがある。
+exe版は `tex-cache/offline-v1` を使い、同梱のTectonicを `--only-cached --bundle file:///...` で実行する。
+初回は同梱の組版用ZIPから `tectonic/formats` にフォーマットを生成する。既存のPixi版キャッシュやオンライン取得には依存しない。
 プリアンブルやレンダリング結果へ影響する変更をした場合は `_RENDERER_VERSION` を更新し、古い
 キャッシュと衝突しないようにする。キャッシュは派生物であり削除しても再生成できる。
 
@@ -150,7 +154,7 @@ let, futurelet, special, loop
 
 通常のコメントは途中で分割せず、残りの高さが足りなければ次のページへ送る。1件で1ページを超える場合は `_comment_parts` で本文やTeXソースを行単位で分け、各ページに同じ丸数字を付ける。ソースの見出しと枠は常に一緒に置く。
 
-日本語本文は、Windows上でメイリオ、游ゴシック等を順に探索して埋め込む。数式はTectonicが作った
+日本語本文は、exe版では同梱の原ノ味角ゴシック、Pixi版ではWindows上のメイリオ、游ゴシック等を順に探索して埋め込む。数式はTectonicが作った
 PDFを `show_pdf_page` で配置するためベクトルのまま維持される。
 
 ### 8.2 数式とコピー用ソース
@@ -237,6 +241,7 @@ LINK_VIEW_PADDING = 6ポイント
 12. 同日、起動ごとに原稿1件を扱う画面へ変更。6色のコメント、単独で再開できる `.rps`、保存先を選べる発行機能を追加。
 13. 同日、ポインタ位置を基準にしたズーム、文字上でのI字型ポインタ、メニュー外クリックでの選択解除を追加。`tests/test_viewport.py` に座標・描画・操作の検証を収録。
 14. 同日、原稿ページごとの一覧挿入と丸数字の統一を実装。編集画面と発行PDFで選択箇所の近くに番号を配置し、番号同士の重なりを避けるようにした。
+15. 同日、Windows x64用のZIPを作成。配布版のTeX処理と日本語フォントを同梱し、初回のプレビューと直接発行の両方を空のキャッシュで検証した。
 
 ## 13. 開発時の注意
 

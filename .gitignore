@@ -4,6 +4,10 @@
 __pycache__/
 *.pyc
 
+# Windows packaging tools, intermediates and local deliverables
+/build/
+/dist/
+
 # Generated and private review data
 *.pdf
 *.rps

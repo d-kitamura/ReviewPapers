@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,13 +171,33 @@ def _document_source(formula_source: str) -> str:
     ])
 
 
-def _tectonic_executable() -> str:
+def _compiler(cache: Path) -> tuple[list[str], dict[str, str] | None]:
+    """Keep the portable edition independent of PATH, Pixi and user TeX settings."""
+    if getattr(sys, "frozen", False):
+        resources = Path(sys._MEIPASS)
+        executable = resources / "tectonic.exe"
+        bundle = resources / "review-math.zip"
+        font_config = resources / "fonts.conf"
+        for path in (executable, bundle, font_config):
+            if not path.is_file():
+                # Never try an online bundle or another executable on this PC.
+                raise TeXRenderError(
+                    f"{path.name} がありません。配布ZIPをフォルダごと展開し直してください。")
+        env = os.environ.copy()
+        env["TECTONIC_CACHE_DIR"] = str((cache / "tectonic").resolve())
+        env["FONTCONFIG_FILE"] = str(font_config)
+        env.pop("FONTCONFIG_PATH", None)
+        # A plain drive letter is parsed as a URL scheme by Tectonic.
+        # A file URI also handles spaces and Japanese names.
+        return [str(executable), "-X", "compile", "--untrusted", "--only-cached",
+                "--bundle", bundle.as_uri()], env
+
     executable = shutil.which("tectonic")
     if not executable:
         raise TeXRenderError(
             "Tectonicが見つかりません。ReviewPapersフォルダで pixi install を実行してください。"
         )
-    return executable
+    return [executable, "-X", "compile", "--untrusted"], None
 
 
 def render_formula(source: str, cache_dir: str | None = None,
@@ -185,6 +206,9 @@ def render_formula(source: str, cache_dir: str | None = None,
     display = source.startswith(r"\begin{align")
     validate_formula_source(source, display=display)
     cache = Path(cache_dir or default_cache_dir())
+    # Avoid reusing a Pixi preview in a fresh portable installation.
+    if getattr(sys, "frozen", False):
+        cache = cache / "offline-v1"
     cache.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(
         (_RENDERER_VERSION + "\0" + source).encode("utf-8")
@@ -199,13 +223,12 @@ def render_formula(source: str, cache_dir: str | None = None,
             output_dir.mkdir()
             tex_path.write_text(_document_source(source), encoding="utf-8")
             creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            command, environment = _compiler(cache)
             try:
                 completed = subprocess.run(
-                    [
-                        _tectonic_executable(), "-X", "compile", "--untrusted",
-                        "--outdir", str(output_dir), str(tex_path),
-                    ],
+                    [*command, "--outdir", str(output_dir), str(tex_path)],
                     cwd=temporary,
+                    env=environment,
                     capture_output=True,
                     text=True,
                     encoding="utf-8",
@@ -216,6 +239,8 @@ def render_formula(source: str, cache_dir: str | None = None,
                 )
             except subprocess.TimeoutExpired as exc:
                 raise TeXRenderError("数式のコンパイルが時間切れになりました。") from exc
+            except OSError as exc:
+                raise TeXRenderError(f"数式処理を起動できませんでした。{exc}") from exc
             generated_pdf = output_dir / "formula.pdf"
             if completed.returncode != 0 or not generated_pdf.exists():
                 details = (completed.stderr or completed.stdout or "不明なTeXエラー").strip()

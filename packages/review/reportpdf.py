@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from itertools import groupby
 import os
+from pathlib import Path
+import sys
 from typing import Optional
 
 import fitz
@@ -42,6 +44,11 @@ _FONT_NAME = "JaFont"
 
 
 def _find_japanese_font() -> Optional[str]:
+    # Keep PDF text independent of optional Windows language packs.
+    if getattr(sys, "frozen", False):
+        bundled = Path(sys._MEIPASS) / "HaranoAjiGothic-Regular.otf"
+        if bundled.is_file():
+            return str(bundled)
     candidates = [
         r"C:\Windows\Fonts\meiryo.ttc",
         r"C:\Windows\Fonts\YuGothR.ttc",
