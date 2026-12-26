@@ -48,7 +48,15 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.0-Windows-x64.zip -Algorithm 
 `tools/build_windows.py` はビルド専用の一時フォルダを作る。Tectonicをバイナリとして指定し、PyInstallerがそのDLLを収集する。
 同梱元に対応するライセンスとフォントの資料を加え、ZIP化して日本語と空白を含む別フォルダへ展開する。
 検証に成功したら `dist/ReviewPapers-v<版番号>-Windows-x64.zip` を更新し、隣に `.zip.sha256` を保存する。
-`build/` と `dist/` はGit管理外。GitHubのソースZIPには実行ファイルが入らない。外部配布の前には元のReviewPDFと依存ライブラリの再配布条件も確認する。
+`build/` と `dist/` はGit管理外。GitHubのソースZIPには実行ファイルが入らない。
+
+## GitHub Releasesの準備と公開
+
+1. ビルドしたコミットのID、アプリの版番号、ZIP名を照合する。ZIPの中に原稿や作業記録、キャッシュ、開発用設定が入っていないことを確認する。
+2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v0.1.0` のように設定し、対象は検証したコミットに固定する。
+3. Windows x64用ZIPと同名の `.sha256` を添付する。説明には展開方法、対応環境、署名の有無、ソースコード、同梱ライブラリの入手先、ビルド手順を記載する。両ファイルを別のフォルダへ再ダウンロードして配布元とSHA-256を照合する。
+4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
+5. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を更新する。
 
 ## 版番号とアイコンの更新
 

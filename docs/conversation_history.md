@@ -181,3 +181,15 @@ Python、Pixi、TeX Liveのインストールは不要です。数式の初回�
 更新版は `dist/ReviewPapers-v0.1.0-Windows-x64.zip`（約94MB）です。旧版のZIPも残しています。新しいZIPを別フォルダにすべて展開し、`ReviewPapers.exe` をダブルクリックしてください。これまでの `.rps` も引き続き使えます。
 
 自動テストは全43件が通りました。このPCでPixi版と展開したexeの画面を確認し、exeでは作業の再開、初回の数式プレビュー、途中保存、PDF発行も確認しました。ソースと手順書はGitHubで管理し、配布用ZIPはローカルに保存しています。
+
+## 2026-12-26　第4段階　GitHub Releasesへの公開準備
+
+### ユーザーの依頼
+
+では，次に第4段階のGitHub Releasesへの公開をお願いします．
+
+### Codexの回答
+
+GitHub ReleasesにReviewPapers v0.1.0の非公開下書きを作成しました。Windows x64用のZIPと検証用の `.sha256` を添付し、両方を再ダウンロードして手元のファイルと一致することを確認しました。
+
+一般公開とタグ作成は保留しています。元のReviewPDFに再配布条件の記載が見当たらず、ReviewPapersにも一部のコードが残っています。原作者からの改変・再配布許諾の範囲と、同梱のPyMuPDF・MuPDFに合わせてReviewPapersをAGPLv3で配布してよいかを確認しています。
