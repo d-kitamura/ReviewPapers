@@ -59,6 +59,13 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.1-Windows-x64.zip -Algorithm 
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を更新する。
 
+### v0.1.1 の公開記録
+
+- 2026-12-26 に [v0.1.1](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.1) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/edb09a01ef16894b651ee846e0c87d4b5e8b7201) は `edb09a0`。
+- Windows版ZIPは 93,764,874 バイト。SHA-256 は `be7db13e46acb3fd8e495ab1da744ff4d904f2466647b1a73a4890c5d2e04fb4`。
+- 下書きと公開後の両方でZIPと検証ファイルを再取得して照合した。公開後は未ログインでタグのソースも取得し、修正した画面のコード、復元テスト、ビルド手順、ライセンス、原作表示を確認した。
+- Windows 11で検証用ウィンドウを最小化し、Windowsの復元要求を送って、v0.1.0 では復元できず、v0.1.1 では未確定の編集を続けられることを確認した。Win + D キーの操作自体は行っていない。
+
 ### v0.1.0 の公開記録
 
 - 2026-12-26 に [v0.1.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/24e03d29f38bb3bcbf77f2b883d1a2bd1be6d92b) は `24e03d2`。

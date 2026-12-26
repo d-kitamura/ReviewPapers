@@ -206,3 +206,25 @@ GitHub ReleasesにReviewPapers v0.1.0の非公開下書きを作成しました�
 [Windows x64版のZIP](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.0/ReviewPapers-v0.1.0-Windows-x64.zip) は約94 MBです。「すべて展開」を選び、展開先の `ReviewPapers.exe` をダブルクリックしてください。実行ファイルは未署名です。
 
 本体のライセンスをAGPLv3（`AGPL-3.0-only`）とし、原作の表示、変更内容、対応するソースの入手先をZIPにも同梱しました。全43件のテストが通り、公開後に未ログインでZIP、チェックサム、タグのソースを再取得して照合しました。タグは `24e03d2` を指しています。
+
+## 2026-12-26　Windowsでコメント編集中に最小化した後の復元と v0.1.1 の公開
+
+### ユーザーの報告
+
+Windows11でReviewPapersを操作中にWin+Dを押して全て最小化したところ，添付図のタスクバーのアイコンをクリックしても表示されず触れなくなりました．Alt+Tabで選択してももう一度Win＋Dを押してもReviewPapersの画面が出てきません．Win+Dを押す直前はコメントを書いている画面でした（コメントを確定はしていない状態）．
+
+タスクマネージャーからタスク終了しました．
+
+### Codexの確認とユーザーの回答
+
+今回の修正版はv0.1.1として、このPC用のZIPを作成し、ソースを自動コミット・プッシュします。前回のv0.1.0とは別の一般公開になるため、GitHub Releasesにも新版を公開しますか？
+
+検証後にv0.1.1を一般公開する
+
+### Codexの回答
+
+Windowsでコメント入力中に最小化した後、タスクバーから原稿と入力画面に戻れなくなる問題を修正し、[ReviewPapers v0.1.1](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.1) を一般公開しました。[Windows x64版ZIP](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.1/ReviewPapers-v0.1.1-Windows-x64.zip) を新しいフォルダにすべて展開し、展開先の `ReviewPapers.exe` を起動してください。従来の `.rps` も開けます。
+
+検証用ウィンドウに最小化と復元の要求を送り、旧版で症状を再現しました。新版では新規コメントと既存コメントをそれぞれ2回復元し、本文、カーソル位置、色を保ったまま追記・確定できました。Win + D キー自体は送っていません。全48件のテストが通り、配布版で数式プレビュー、途中保存・再開、PDF発行も確認しました。タグは `edb09a0` を指し、公開した配布ファイルとソースを未ログインで取得して照合しました。
+
+今回の強制終了で失われた未確定コメントは復元できません。作業を続けるには最後に途中保存した `.rps` を開き、コメントの確定後に Ctrl + S で途中保存してください。

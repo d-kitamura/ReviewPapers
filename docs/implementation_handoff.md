@@ -258,6 +258,7 @@ LINK_VIEW_PADDING = 6ポイント
 17. 同日、`b085f6a` のWindows版をGitHub Releasesの下書きに添付。ZIPとSHA-256ファイルの再取得・照合まで完了した。下書きと公開済みのリリースは区別する。
 18. 同日、公開用に本体のライセンスと原作表示を追加し、配布ZIP内の文書を自動検証するようにした。
 19. 同日、[v0.1.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0) を正式公開。リリースのタグは `24e03d2` を指す。未ログインで配布物とタグのソースを取得して照合した。
+20. 同日、Windowsでコメント編集中に最小化すると原稿を復元できなくなる問題を修正し、[v0.1.1](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.1) を正式公開。タグは `edb09a0` を指す。再現方法と対処は6.3節、配布物の検証結果は[公開記録](windows_portable.md#v011-の公開記録)を参照。
 
 ## 13. 開発時の注意
 
