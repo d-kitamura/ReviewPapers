@@ -9,6 +9,7 @@ from zipfile import ZipFile
 
 import fitz
 
+from packages.review import __version__
 from packages.review.app import ReviewApp
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, TextSelection, load_record, new_comment_pin
@@ -123,6 +124,16 @@ class SessionTests(unittest.TestCase):
         self.app._refresh = Mock()
         self.app._run = lambda _, run, done: done(run())
         self.app.status = Mock()
+
+    def test_review_title_keeps_version_and_unsaved_indicator(self):
+        app = self.app
+        app.record.comments = []
+        app.list_button = Mock()
+        app.save_status = Mock()
+        app.comment_window = None
+        for app.dirty, prefix in [(True, "* "), (False, "")]:
+            ReviewApp._refresh(app)
+            app.root.title.assert_called_with(f"{prefix}sample.pdf  —  ReviewPapers v{__version__}")
 
     @patch("packages.review.app.ImageTk.PhotoImage")
     def test_long_document_scroll_keeps_only_nearby_images_and_offsets(self, photo):

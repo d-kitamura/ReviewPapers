@@ -1,4 +1,7 @@
-ReviewPapers　Windows 64ビット版
+{APP_TITLE}　Windows 64ビット版
+
+起動画面の下部と、添削中のタイトルバーでバージョンを確認できます。
+起動前は ReviewPapers.exe を右クリックし「プロパティ」の「詳細」を開いてください。
 
 1. ZIPを右クリックし「すべて展開」を選んでください。
 2. 展開した ReviewPapers フォルダの ReviewPapers.exe をダブルクリックします。

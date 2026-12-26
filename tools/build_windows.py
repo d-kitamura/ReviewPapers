@@ -17,10 +17,40 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from math_bundle import build_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from packages.review import APP_ICON, APP_NAME as NAME, APP_TITLE, __version__
+
 PREFIX = Path(sys.base_prefix)
 TOOLS = ROOT / "tools"
-NAME = "ReviewPapers"
 JAPANESE_FONT = "HaranoAjiGothic-Regular.otf"
+
+
+def version_file(work: Path) -> Path:
+    """Windows stores four 16-bit components alongside localized display strings."""
+    from PyInstaller.utils.win32 import versioninfo as vi
+
+    parts = tuple(map(int, __version__.split(".")))
+    if len(parts) != 3 or any(not 0 <= n <= 65535 for n in parts):
+        raise ValueError(f"Invalid Windows version: {__version__}")
+    numeric = (*parts, 0)
+    fields = {
+        "FileDescription": NAME,
+        "FileVersion": __version__,
+        "InternalName": NAME,
+        "OriginalFilename": f"{NAME}.exe",
+        "ProductName": NAME,
+        "ProductVersion": __version__,
+    }
+    # Japanese (0x0411), Unicode (0x04B0). Keep the translation and table in sync.
+    strings = [vi.StringStruct(key, value) for key, value in fields.items()]
+    info = vi.VSVersionInfo(
+        ffi=vi.FixedFileInfo(filevers=numeric, prodvers=numeric),
+        kids=[vi.StringFileInfo([vi.StringTable("041104B0", strings)]),
+              vi.VarFileInfo([vi.VarStruct("Translation", [1041, 1200])])],
+    )
+    path = work / "version.txt"
+    path.write_text(str(info), encoding="utf-8")
+    return path
 
 
 def build_app(work: Path, tl: Path) -> Path:
@@ -43,6 +73,8 @@ def build_app(work: Path, tl: Path) -> Path:
     # Treat Tectonic as a binary so PyInstaller follows its DLL imports.
     subprocess.run([
         sys.executable, "-m", "PyInstaller", "--onedir", "--windowed", "--noupx",
+        "--icon", APP_ICON, "--version-file", version_file(work),
+        "--add-data", f"{APP_ICON};packages/review",
         "--name", NAME, "--specpath", work, "--workpath", work / "build",
         "--distpath", work / "dist", "--add-binary", f"{library / 'bin/tectonic.exe'};.",
         "--add-data", f"{bundle};.", "--add-data", f"{TOOLS / 'fonts.conf'};.",
@@ -102,7 +134,8 @@ def add_notices(app: Path, tl: Path) -> None:
                 if path.is_file() and path.suffix.lower() in ("", ".md", ".txt"):
                     archive.write(path, path.relative_to(tree))
     shutil.copytree(tl / "texmf-dist/doc/fonts/haranoaji", dest / "HaranoAji")
-    shutil.copy2(TOOLS / "portable_readme.txt", app / "はじめに.txt")
+    readme = (TOOLS / "portable_readme.txt").read_text(encoding="utf-8")
+    (app / "はじめに.txt").write_text(readme.replace("{APP_TITLE}", APP_TITLE), encoding="utf-8")
 
 
 def verify_package(app: Path, work: Path) -> None:
@@ -127,7 +160,7 @@ def main() -> None:
         parser.error("Use a 64-bit Windows venv created from the ReviewPapers Pixi environment.")
     out = ROOT / "dist"
     out.mkdir(exist_ok=True)
-    target = out / "ReviewPapers-Windows-x64.zip"
+    target = out / f"{NAME}-v{__version__}-Windows-x64.zip"
     # Publish only a complete, re-opened ZIP. Never clean a user's dist folder.
     with tempfile.TemporaryDirectory(dir=out, prefix="rp-") as temp:
         work = Path(temp)

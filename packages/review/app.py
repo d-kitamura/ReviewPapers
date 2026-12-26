@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from packages.review import pdfview, record as record_mod, style
+from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
 from packages.review.editor import CommentEditor
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
@@ -24,15 +24,22 @@ RESIZE_DEBOUNCE_MS = 150
 DRAG_THRESHOLD_PX = 4
 ZOOM_LEVELS = (50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 350, 400)
 CONTROL_MASK = 0x0004
+HOME_VERSION = f"バージョン {__version__}"
 
 
-def ensure_dpi_awareness() -> None:
+def configure_windows() -> None:
+    """Set process-wide properties before Tk creates its first window."""
     if sys.platform != "win32":
         return
     import ctypes
+    # Keep taskbar grouping stable across updates and separate from python.exe.
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("d-kitamura.ReviewPapers")
+    except (AttributeError, OSError):
+        pass
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
-    except Exception:
+    except (AttributeError, OSError):
         pass
 
 
@@ -53,7 +60,7 @@ class ReviewApp:
 
     def __init__(self, root: tk.Tk):
         self.root = root
-        root.title("ReviewPapers")
+        root.title(APP_TITLE)
         self.UI_SCALE = detect_os_scale_factor()
         style.setup(root, self.UI_SCALE)
         width = min(self.px(1040), int(root.winfo_screenwidth() * 0.92))
@@ -97,7 +104,7 @@ class ReviewApp:
         self.home = ttk.Frame(self.root, padding=(self.px(54), self.px(32)))
         self.home.place(relx=0.5, rely=0.5, anchor="center")
         style.paper_icon(self.home, self.UI_SCALE).pack()
-        ttk.Label(self.home, text="ReviewPapers", font=("Segoe UI", 24, "bold")).pack(pady=(6, 0))
+        ttk.Label(self.home, text=APP_NAME, font=("Segoe UI", 24, "bold")).pack(pady=(6, 0))
         ttk.Label(self.home, text="PDFにコメントを付けて、添削結果を発行",
                   style="Muted.TLabel").pack(pady=(4, self.px(24)))
         self.open_button = ttk.Button(self.home, text="PDFを開く", width=30,
@@ -105,8 +112,8 @@ class ReviewApp:
         self.open_button.pack(fill="x")
         self.resume_button = ttk.Button(self.home, text="途中から再開", command=self._resume)
         self.resume_button.pack(fill="x", pady=(self.px(10), 0))
-        self.status = ttk.Label(self.home, style="Muted.TLabel")
-        self.status.pack(pady=(10, 0))
+        self.status = ttk.Label(self.home, text=HOME_VERSION, style="Muted.TLabel", anchor="center")
+        self.status.pack(pady=(self.px(16), 0))
         self.actions = [self.open_button, self.resume_button]
         self.root.bind("<Control-o>", lambda _: self._open())
         self.open_button.focus_set()
@@ -234,7 +241,7 @@ class ReviewApp:
 
     def _refresh(self) -> None:
         self.list_button.configure(text=f"コメント一覧  {len(self.record.comments)}")
-        self.root.title(f"{'* ' if self.dirty else ''}{self.record.pdf_relpath}  —  ReviewPapers")
+        self.root.title(f"{'* ' if self.dirty else ''}{self.record.pdf_relpath}  —  {APP_TITLE}")
         if self.dirty:
             status = "未保存の変更があります"
         elif self.work_path:
@@ -321,7 +328,7 @@ class ReviewApp:
             if self.project:
                 self._hint()
             else:
-                self.status.configure(text="")
+                self.status.configure(text=HOME_VERSION)
             try:
                 if error:
                     raise error

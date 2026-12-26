@@ -2,7 +2,7 @@
 
 ## 使い方
 
-1. `dist/ReviewPapers-Windows-x64.zip` を使うPCへコピーし、Windowsの「すべて展開」を選ぶ。
+1. `dist/ReviewPapers-v0.1.0-Windows-x64.zip` を使うPCへコピーし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
 3. 「PDFを開く」または「途中から再開」で開始する。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) を参照。
 
@@ -14,7 +14,8 @@ Python、Pixi、TeX Liveのセットアップやインターネット接続は�
 
 | 項目 | 役割 |
 | --- | --- |
-| `ReviewPapers.exe` | PyInstallerのフォルダ形式、コンソールなしの起動ファイル |
+| `ReviewPapers.exe` | PyInstallerのフォルダ形式、コンソールなしの起動ファイル。アイコンと日本語の製品情報を埋め込む |
+| `_internal/packages/review/ReviewPapers.ico` | 起動画面と各ウィンドウに使う、exeと同じ10サイズのアイコン |
 | `_internal/` | Python、Tcl/Tk、Pillow、PyMuPDF、Tectonic、依存DLLと下記の組版用ファイル |
 | `_internal/review-math.zip` | 数式専用のローカルバンドル。展開せずに使用する |
 | `_internal/fonts.conf` | Tectonicでホストのフォント探索に依存しないための設定 |
@@ -41,18 +42,31 @@ pixi run --as-is test
 .\.pixi\envs\default\python.exe -m venv --system-site-packages build\builder
 .\build\builder\Scripts\python.exe -m pip install "pyinstaller==6.22.3" "pyinstaller-hooks-contrib==2026.11"
 .\build\builder\Scripts\python.exe -B -X utf8 tools\build_windows.py --texlive C:\texlive\2020
-Get-FileHash -LiteralPath .\dist\ReviewPapers-Windows-x64.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.0-Windows-x64.zip -Algorithm SHA256
 ```
 
 `tools/build_windows.py` はビルド専用の一時フォルダを作る。Tectonicをバイナリとして指定し、PyInstallerがそのDLLを収集する。
 同梱元に対応するライセンスとフォントの資料を加え、ZIP化して日本語と空白を含む別フォルダへ展開する。
-検証に成功したら `dist/ReviewPapers-Windows-x64.zip` を更新し、隣に `.zip.sha256` を保存する。
+検証に成功したら `dist/ReviewPapers-v<版番号>-Windows-x64.zip` を更新し、隣に `.zip.sha256` を保存する。
 `build/` と `dist/` はGit管理外。GitHubのソースZIPには実行ファイルが入らない。外部配布の前には元のReviewPDFと依存ライブラリの再配布条件も確認する。
+
+## 版番号とアイコンの更新
+
+- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `0.1.0`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
+- 画面、配布名、同梱の「はじめに.txt」、exeの「プロパティ → 詳細」は共通の `__version__` を使う。Windows内部の数値表現には末尾に0を加える。タスクバー用アプリIDは版をまたいで固定する。
+- 原画は `packages/review/ReviewPapers.svg`。図柄を変更したときだけ下記のコマンドでICOを再生成し、SVGとICOを一緒にコミットする。通常のビルドとアプリの実行にはSVG変換用のライブラリは不要。
+
+```powershell
+.\build\builder\Scripts\python.exe -m pip install "resvg-py==0.6.0"
+.\build\builder\Scripts\python.exe tools\build_icon.py
+```
 
 ## 検証手順と今回の結果
 
-- `pixi run --as-is test` で全40件成功。配布版のローカル指定、同梱ファイル欠損時の動作、日本語フォント、Pixi版の動作を `tests/test_portable.py` に追加した。
+- `pixi run --as-is test` で全43件成功。アイコンの各サイズと背景の透過、Pixiとの版番号の一致、保存前後のタイトルバーも検査する。
+- `tools/verify_windows.py` は展開済みexeのアイコン10サイズと製品名・ファイルバージョン・製品バージョン、Tk用ICO、同梱手順書を照合する。v0.1.0ではWindowsから取得した製品バージョンとファイルバージョンがともに `0.1.0` であることを確認した。
+- Pixiからテスト原稿を開き、展開したexeでは作業ファイルから再開した。両方で起動画面と添削中のタイトルを確認。exeではコメント編集画面のアイコン、数式の初回プレビュー、未保存マークの表示と途中保存後の消去、PDF発行を確認した。出力した2ページに2式のTeXソースと往復4件のリンクがあった。
 - `tools/verify_windows.py` はビルド用Pythonから展開済みTectonicを使い、空のキャッシュで4式を組版する。プレビュー、途中保存・再開、未プレビュー式の発行、4ページの結果、8件のリンクとTeX文字列を検査した。この検査とexeの手動試験は別に行う。
 - 実行ファイルの手動試験では、展開済みのexeを新規のテスト用プロファイルで起動。子プロセスのPATHをWindowsのシステムディレクトリだけに絞り、Pixi、Python、TeX Live、TectonicがPATH上に存在しないことを確認した。HTTP、HTTPS、ALLのプロキシには接続不能なローカルアドレスを指定。Windowsのネットワーク設定は変更していない。
-- 1回目は架空の原稿の `.rps` を開いて `align*` の総和・分数をプレビューし、途中保存して未プレビューのインライン式を含むPDFを発行した。2回目は別の空のプロファイルで保存済み `.rps` を開き、プレビューを一度も開かずに発行した。2件の出力を全ページ描画して一致を確認し、組版済み数式、コピー用TeXソースと双方向リンクを確認した。
+- 前回のオフライン対応時には、架空の原稿の `.rps` からプレビューを経由して発行した場合と、別の空のプロファイルでプレビューを一度も開かずに発行した場合の出力を全ページ描画して一致を確認した。
 - 2026-12-26の検証は同一のWindows PC上で実施。Pixi未導入で物理的にネットワークを切断した別PCでの試験は未実施。次回の配布検証でも、空のプロファイルには通常の `Desktop`、`Documents`、`AppData/Local`、`AppData/Roaming` を作ってから試す。

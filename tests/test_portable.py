@@ -7,7 +7,29 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from packages.review import reportpdf, texrender
+from PIL import Image
+
+from packages.review import APP_ICON, APP_TITLE, __version__, reportpdf, texrender
+
+
+class AppIdentityTests(unittest.TestCase):
+    def test_app_version_agrees_with_pixi(self):
+        manifest = Path(__file__).resolve().parents[1] / "pixi.toml"
+        # Keep this check usable on Python 3.10, before tomllib.
+        workspace = manifest.read_text(encoding="utf-8").split("[workspace]", 1)[1].split("\n[", 1)[0]
+        self.assertIn(f'version = "{__version__}"', workspace.splitlines())
+        self.assertRegex(__version__, r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertEqual(APP_TITLE, f"ReviewPapers v{__version__}")
+
+    def test_icon_contains_transparent_shell_and_home_sizes(self):
+        with Image.open(APP_ICON) as icon:
+            for size in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256):
+                with self.subTest(size=size):
+                    self.assertIn((size, size), icon.ico.sizes())
+                    frame = icon.ico.getimage((size, size))
+                    # Allow the faint antialiasing fringe in the smallest frames.
+                    self.assertLess(frame.getpixel((0, 0))[3], 5)
+                    self.assertEqual(frame.getpixel((size // 2, size // 2))[3], 255)
 
 
 class PortableTests(unittest.TestCase):

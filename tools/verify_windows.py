@@ -6,8 +6,11 @@ import sys
 from unittest.mock import patch
 
 import fitz
+import pefile
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from packages.review import APP_ICON, APP_NAME, APP_TITLE, __version__
 
 INLINE = r"$\bm{x}_{ij}=\bm{A}_i\bm{s}_{ij}$"
 ALIGN = r"""\begin{align*}
@@ -17,7 +20,32 @@ y_{12} &= \sum_{i=1}^{N}\frac{\sqrt{2\pi}}{\sigma_i^2}
 NUMBERED = r"\begin{align}z &= \bm{\theta}_7 + \alpha \leq \infty\end{align}"
 
 
+def verify_identity(app: Path) -> None:
+    """Check the shell resources separately from the file loaded by Tk."""
+    icon = app / "_internal/packages/review" / APP_ICON.name
+    artwork = icon.read_bytes()
+    assert artwork == APP_ICON.read_bytes()
+    assert (app / "はじめに.txt").read_text(encoding="utf-8").startswith(APP_TITLE)
+    with pefile.PE(str(app / f"{APP_NAME}.exe"), fast_load=True) as exe:
+        exe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+        resources = {entry.id: entry.directory for entry in exe.DIRECTORY_ENTRY_RESOURCE.entries}
+        assert pefile.RESOURCE_TYPE["RT_GROUP_ICON"] in resources
+        # Each RT_ICON must match a PNG frame from the original multi-size ICO.
+        frames = set()
+        for entry in resources[pefile.RESOURCE_TYPE["RT_ICON"]].entries:
+            data = entry.directory.entries[0].data.struct
+            frames.add(exe.get_data(data.OffsetToData, data.Size))
+        with Image.open(icon) as source:
+            assert len(frames) == len(source.ico.sizes())
+        assert all(frame in artwork for frame in frames)
+        fields = exe.FileInfo[0][0].StringTable[0].entries
+        assert fields[b"ProductName"].decode() == APP_NAME
+        assert fields[b"ProductVersion"] == fields[b"FileVersion"] == __version__.encode()
+    print(f"{APP_TITLE}: verified {len(frames)} embedded icons and Windows version information.")
+
+
 def verify(app: Path, work: Path) -> None:
+    verify_identity(app)
     runtime = app / "_internal"
     home = work / "初回 利用"
     local = home / "AppData/Local"

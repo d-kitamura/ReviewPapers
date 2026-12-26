@@ -2,11 +2,11 @@
 
 import tkinter as tk
 
-from packages.review.app import ReviewApp, ensure_dpi_awareness
+from packages.review.app import ReviewApp, configure_windows
 
 
 def main() -> None:
-    ensure_dpi_awareness()
+    configure_windows()
     root = tk.Tk()
     ReviewApp(root)
     root.mainloop()

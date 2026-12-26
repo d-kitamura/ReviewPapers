@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ReviewPapers</title>
+  <defs>
+    <linearGradient id="tile" x1=".15" x2=".78" y2="1">
+      <stop stop-color="#16b9aa"/>
+      <stop offset=".52" stop-color="#007c78"/>
+      <stop offset="1" stop-color="#004460"/>
+    </linearGradient>
+    <linearGradient id="paper" x1=".36" y1=".23" x2=".84" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#d0e9f1"/>
+    </linearGradient>
+    <linearGradient id="fold" x2=".68" y2=".82">
+      <stop stop-color="#79bfcc"/>
+      <stop offset="1" stop-color="#c8f3f6"/>
+    </linearGradient>
+    <linearGradient id="pin" x1=".38" x2=".68" y2="1">
+      <stop stop-color="#ffed76"/>
+      <stop offset="1" stop-color="#ffb520"/>
+    </linearGradient>
+    <filter id="shadow" x="-35%" y="-35%" width="170%" height="180%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <path id="sheet" d="M67 33h81l43 43v118a14 14 0 0 1-14 14H67a14 14 0 0 1-14-14V47a14 14 0 0 1 14-14Z"/>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="56" fill="url(#tile)"/>
+  <rect x="5" y="5" width="246" height="246" rx="55" fill="none" stroke="#004759" stroke-opacity=".18" stroke-width="2"/>
+  <g transform="rotate(-7 122 120)">
+    <use href="#sheet" y="8" filter="url(#shadow)" fill="#00273d" opacity=".55"/>
+    <use href="#sheet" fill="url(#paper)"/>
+    <path d="M148 33v32a11 11 0 0 0 11 11h32Z" fill="url(#fold)"/>
+    <rect x="75" y="64" width="51" height="13" rx="6.5" fill="#006f68"/>
+    <rect x="68" y="116" width="106" height="25" rx="5" fill="#ffdf51"/>
+    <path d="M80 99h83m-83 29h73m-73 29h41" fill="none" stroke="#43617a" stroke-width="10" stroke-linecap="round"/>
+  </g>
+  <circle cx="178" cy="185" r="53" filter="url(#shadow)" fill="#001f37" opacity=".38"/>
+  <circle cx="178" cy="178" r="50" fill="url(#pin)" stroke="#fffae0" stroke-width="6"/>
+  <!-- Outlined numeral keeps the pin identical with and without system fonts. -->
+  <path d="M159 164l17-13h10v54h-15v-35l-6 5Z" fill="#122f48"/>
+</svg>

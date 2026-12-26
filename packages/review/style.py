@@ -7,6 +7,7 @@ from tkinter import font, ttk
 
 from PIL import Image, ImageDraw, ImageTk
 
+from packages.review import APP_ICON
 from packages.review.record import COLORS
 
 INK = "#172B42"
@@ -21,6 +22,11 @@ FAMILY = "Yu Gothic UI"
 
 def setup(root: tk.Tk, scale: float) -> None:
     global FAMILY
+    # Tk snapshots the images and also applies this default to new dialogs.
+    with Image.open(APP_ICON) as icon:
+        photos = [ImageTk.PhotoImage(icon.ico.getimage(size), master=root)
+                  for size in sorted(icon.ico.sizes())]
+        root.iconphoto(True, *photos)
     if FAMILY not in font.families(root):
         FAMILY = font.nametofont("TkDefaultFont").actual("family")
     root.configure(bg=DESK)
@@ -50,23 +56,14 @@ def setup(root: tk.Tk, scale: float) -> None:
     style.configure("Sash", sashthickness=round(6 * scale), gripcount=0)
 
 
-def paper_icon(parent: tk.Widget, scale: float) -> tk.Canvas:
-    """Paper, highlight and comment number, drawn at the current display DPI."""
-    c = tk.Canvas(parent, width=round(138 * scale), height=round(108 * scale),
-                  highlightthickness=0, background=PAPER)
-    c.create_oval(12, 5, 119, 104, fill="#E3F5F2", outline="")
-    c.create_polygon(37, 14, 86, 14, 104, 32, 104, 99, 37, 99, fill="#B0D9D5", outline="")
-    c.create_polygon(32, 9, 81, 9, 99, 27, 99, 94, 32, 94,
-                     fill=PAPER, outline=TEAL, width=2 * scale)
-    c.create_polygon(81, 9, 81, 27, 99, 27, fill="#B4EBE1", outline=TEAL, width=2 * scale)
-    c.create_rectangle(42, 48, 91, 59, fill="#FFEF87", outline="")
-    for y, end in [(30, 66), (42, 85), (54, 88), (66, 83), (78, 69)]:
-        c.create_line(45, y, end, y, fill=TEAL if y == 30 else "#608397",
-                      width=(4 if y == 30 else 2) * scale, capstyle="round")
-    c.create_oval(88, 39, 116, 67, fill=TEAL, outline=PAPER, width=2 * scale)
-    c.create_text(102, 52, text="1", fill=PAPER, font=(FAMILY, 11, "bold"))
-    c.scale("all", 0, 0, scale, scale)
-    return c
+def paper_icon(parent: tk.Widget, scale: float) -> ttk.Label:
+    """Show the same artwork as the executable, at the current display DPI."""
+    size = round(96 * scale)
+    with Image.open(APP_ICON) as icon:
+        photo = ImageTk.PhotoImage(icon.resize((size, size), Image.Resampling.LANCZOS), master=parent)
+    label = ttk.Label(parent, image=photo)
+    label.image = photo  # A label, unlike wm iconphoto, needs a live Tk image.
+    return label
 
 
 def _swatch(color: str, size: int, checked: bool) -> ImageTk.PhotoImage:
