@@ -133,6 +133,12 @@ v0.1.1 では `editor._modal_while_visible` が Windows の編集画面自身の
 
 `tests/test_editor_restore.py` は Windows 上でテスト自身の親画面を最小化し、実際の `WM_SYSCOMMAND / SC_RESTORE` を送る。`deiconify()` だけで検証すると問題の経路を通らない。デスクトップ全体には操作を送らない。
 
+### 6.4 WindowsのIME確定と半角記号
+
+Windows版 [Tk 8.6.13 の HandleIMEComposition](https://github.com/tcltk/tk/blob/core-8-6-13/win/tkWinX.c#L1584-L1634) では確定されたUnicode文字の値がキーコードになる。U+0021〜U+002F は [Windowsの仮想キー](https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes) と重なり、半角ピリオド U+002E は Delete として処理され得る。入力欄から消えた文字は途中保存時には判別できない。
+
+`editor._insert_ime_punctuation` はWindowsの入力欄だけに適用する。対象範囲のコードと実際の文字が一致した場合に限り、Tkの通常の文字入力と同じ `tk::TextInsert` を呼んで既定のキー処理を止める。文字を伴わない Delete や方向キーは通常どおり動く。Tk更新時には `tests/test_editor_ime.py` で再検証する。試験はIMEの確定結果と同じ形のイベントを作る WM_UNICHAR を使う。文字列の直接挿入だけではこの問題を再現できない。
+
 ## 7. TeX数式処理
 
 ### 7.1 対応構文

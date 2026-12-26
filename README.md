@@ -5,13 +5,13 @@
 
 ## [Update notes（更新履歴）](UPDATE_NOTES.md)
 
-**v0.1.4**　自動バックアップから添削と下書きを復元できます。コメントを削除しても Ctrl + Z で戻せます。
+**v0.1.5**　Windowsの日本語入力で `Fig. 2.3` を確定したとき、半角ピリオドが消える不具合を修正しました。
 
 ## Windows版ZIPから起動
 
-[**Windows x64版をダウンロード（v0.1.4、約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.4/ReviewPapers-v0.1.4-Windows-x64.zip)　[リリース情報・SHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.4)
+[**Windows x64版をダウンロード（v0.1.5、約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.5/ReviewPapers-v0.1.5-Windows-x64.zip)　[リリース情報・SHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.5)
 
-1. `ReviewPapers-v0.1.4-Windows-x64.zip` を右クリックし、**すべて展開** を選びます。
+1. `ReviewPapers-v0.1.5-Windows-x64.zip` を右クリックし、**すべて展開** を選びます。
 2. 展開先の `ReviewPapers` フォルダを開き、**ReviewPapers.exe** をダブルクリックします。
 
 64ビットのWindows（x64）向けです。Python、Pixi、TeX Liveのインストールは不要です。
@@ -68,7 +68,7 @@ Windows版 v0.1.1 以降では、コメント入力中に Win + D でデスク�
 - 複数行にわたる範囲は、色の付いたどの行からでも開けます。範囲が重なる部分では手前のコメントが開きます。対象を指定するには、そのコメントの丸数字をクリックします。
 - 色の付いた文字からでもドラッグすると新しい範囲を選択できます。
 - **コメント一覧** の行をダブルクリックするか、選択して Enter を押しても編集できます。
-- v0.1.0〜v0.1.3 の `.rps` は **途中から再開** でそのまま開けます。元の作業ファイルを残す場合は Ctrl + Shift + S で別名保存します。
+- v0.1.0〜v0.1.4 の `.rps` は **途中から再開** でそのまま開けます。元の作業ファイルを残す場合は Ctrl + Shift + S で別名保存します。
 
 黄・オレンジ・ピンク・紫・青・緑から選べます。たとえば初回は黄、追加の指摘は青にできます。
 次の新規コメントには直前に追加した色を使います。既存コメントの色は個別に変更できます。
