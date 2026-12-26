@@ -59,6 +59,12 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.0-Windows-x64.zip -Algorithm 
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を更新する。
 
+### v0.1.0 の公開記録
+
+- 2026-12-26 に [v0.1.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/24e03d29f38bb3bcbf77f2b883d1a2bd1be6d92b) は `24e03d2`。
+- Windows版ZIPは 93,763,626 バイト。SHA-256 は `efcc676e7fef36e65e63948e8a8bf1bd95306e595af0426e2be36d749d715457`。
+- 未ログインでZIPと検証ファイルを再取得し、両方のハッシュを照合した。タグのソースZIPでも、本体ライセンス、原作表示、ビルドスクリプト、依存関係、アイコンを確認した。
+
 ## 版番号とアイコンの更新
 
 配布版の更新時には [NOTICE.md](../NOTICE.md) の改変日、タグ、依存ライブラリの版とソース入手先も確認する。

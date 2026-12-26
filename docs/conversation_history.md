@@ -193,3 +193,16 @@ Python、Pixi、TeX Liveのインストールは不要です。数式の初回�
 GitHub ReleasesにReviewPapers v0.1.0の非公開下書きを作成しました。Windows x64用のZIPと検証用の `.sha256` を添付し、両方を再ダウンロードして手元のファイルと一致することを確認しました。
 
 一般公開とタグ作成は保留しています。元のReviewPDFに再配布条件の記載が見当たらず、ReviewPapersにも一部のコードが残っています。原作者からの改変・再配布許諾の範囲と、同梱のPyMuPDF・MuPDFに合わせてReviewPapersをAGPLv3で配布してよいかを確認しています。
+
+## 2026-12-26　第4段階　ReviewPapers v0.1.0 の一般公開
+
+### ユーザーの回答
+
+②はAGPLv3でOKです．①も許諾を得ています．
+
+### Codexの回答
+
+[ReviewPapers v0.1.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0) をGitHub Releasesの最新版として一般公開しました。
+[Windows x64版のZIP](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.0/ReviewPapers-v0.1.0-Windows-x64.zip) は約94 MBです。「すべて展開」を選び、展開先の `ReviewPapers.exe` をダブルクリックしてください。実行ファイルは未署名です。
+
+本体のライセンスをAGPLv3（`AGPL-3.0-only`）とし、原作の表示、変更内容、対応するソースの入手先をZIPにも同梱しました。全43件のテストが通り、公開後に未ログインでZIP、チェックサム、タグのソースを再取得して照合しました。タグは `24e03d2` を指しています。
