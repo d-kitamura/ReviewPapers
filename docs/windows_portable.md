@@ -59,6 +59,13 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.2-Windows-x64.zip -Algorithm 
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を更新する。
 
+### v0.1.2 の公開記録
+
+- 2026-12-26 に [v0.1.2](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.2) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/3f917f516d9fcd73f29873a2ac4520df8d97260c) は `3f917f5`。
+- Windows版ZIPは 93,765,095 バイト。SHA-256 は `5af8779e4d4448378ec4b8dbc1f3ee5146f35abfa36844669d30fe57e9abe16e`。下書きと一般公開後の両方で配布物を再取得して照合した。公開後は未ログインでタグのソースも取得し、変更箇所、依存関係、配布文書を照合した。
+- Windows上で全52件のテストに成功。v0.1.0 と v0.1.1 のタグのコードで作ったテスト用 `.rps` を v0.1.2 で編集・保存し、それぞれを旧2版で開いた。原稿PDFと、編集した本文・色以外の全項目の一致を確認した。
+- 配布exe内のアプリモジュールをビルド用Pythonに読み込み、実際のTk Canvasと編集欄で、ハイライト2行目と位置の丸数字からの編集、数式プレビュー、保存、再読込、PDF発行を自動検証した。配布版コードで編集した結果も旧版で読み込めた。Windowsのロック中だったため、起動したアプリの画面をマウスで操作する確認は行っていない。
+
 ### v0.1.1 の公開記録
 
 - 2026-12-26 に [v0.1.1](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.1) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/edb09a01ef16894b651ee846e0c87d4b5e8b7201) は `edb09a0`。
