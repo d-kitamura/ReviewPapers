@@ -345,32 +345,53 @@ def _draw_heading(page: fitz.Page, offset: float, title: str, comment_title: str
     page.draw_line((left, 88), (right, 88), color=_C_ACCENT, width=1.1)
 
 
-def _draw_navigation(page: fitz.Page, offset: float, bottom: float, page_label: str,
-                     sheets: list[int], ranges: list[str], index: int) -> None:
-    """Link only after both neighbours exist. Never cover a source box or a pin."""
-    if len(sheets) < 2:
+@dataclass(frozen=True)
+class _ListingNav:
+    """One nonempty list in final PDF order. No need to retain rendered blocks."""
+    sheet: int
+    original: int
+    numbers: str
+    bottom: float
+
+
+def _draw_navigation(doc: fitz.Document, listings: list[_ListingNav], offset: float) -> None:
+    """Connect consecutive lists, skipping every unannotated manuscript page."""
+    if len(listings) < 2:
         return
+
     left, right = offset + MARGIN, offset + A4_W - MARGIN
-    top = bottom + NAV_GAP
     mid = (left + right) / 2
-    page.draw_rect((left, top, right, top + NAV_HEIGHT), fill=_C_NAV, color=None)
+    for i, current in enumerate(listings):
+        page = doc[current.sheet]
+        top = current.bottom + NAV_GAP
+        page.draw_rect((left, top, right, top + NAV_HEIGHT), fill=_C_NAV, color=None)
+        for step in (-1, 1):
+            back = step < 0
+            adjacent = i + step
+            if not 0 <= adjacent < len(listings):
+                # Plain text at the ends, without an inactive or wrapping link.
+                if back:
+                    hint = (f"p. {current.original + 1} のコメントは次のページに続きます。"
+                            if listings[1].original == current.original else "最初の指摘ページです。")
+                    _text(page, left + 12, top + 21, hint, 10, _C_INK)
+                else:
+                    hint = "すべての指摘はここまでです。"
+                    _text(page, right - 12 - _text_width(hint, 10), top + 21, hint, 10, _C_INK)
+                continue
 
-    def button(x0: float, x1: float, label: str, dest: int) -> None:
-        x = x0 + 12 if dest < index else x1 - 12 - _text_width(label, FONT_SIZE)
-        _text(page, x, top + 21, label, FONT_SIZE, _C_ACCENT, bold=True)
-        page.insert_link({"kind": fitz.LINK_GOTO,
-                          "from": fitz.Rect(x0, top, x1, top + NAV_HEIGHT),
-                          "page": sheets[dest], "to": fitz.Point(0, 0)})
-
-    if index:
-        button(left, mid, f"←　前の一覧　{ranges[index - 1]}", index - 1)
-    else:
-        _text(page, left + 12, top + 21, f"{page_label} のコメントは次のページに続きます。", 10, _C_INK)
-    if index + 1 < len(sheets):
-        button(mid, right, f"次の一覧　{ranges[index + 1]}　→", index + 1)
-    else:
-        end = f"{page_label} のコメントはここまでです。"
-        _text(page, right - 12 - _text_width(end, 10), top + 21, end, 10, _C_INK)
+            dest = listings[adjacent]
+            # Inside one manuscript page, preserve the familiar range labels.
+            # At a boundary, returning goes back to the sheet just left.
+            if dest.original == current.original:
+                label = f"一覧　{dest.numbers}"
+            else:
+                label = f"指摘ページ　p. {dest.original + 1}"
+            label = f"←　前の{label}" if back else f"次の{label}　→"
+            x = left + 12 if back else right - 12 - _text_width(label, FONT_SIZE)
+            _text(page, x, top + 21, label, FONT_SIZE, _C_ACCENT, bold=True)
+            area = fitz.Rect(left if back else mid, top, mid if back else right, top + NAV_HEIGHT)
+            page.insert_link({"kind": fitz.LINK_GOTO, "from": area,
+                              "page": dest.sheet, "to": fitz.Point(0, 0)})
 
 
 def _add_bookmarks(toc: list, first_page: int, page_label: str,
@@ -635,6 +656,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         output_pages = 0
         # Page numbers here refer to the final file, not the temporary append order.
         check_rows: dict[int, list[tuple[int, float]]] = {}
+        navigation: list[_ListingNav] = []
+        offset = A4_W if two_up else 0
         for original, paper in enumerate(source):
             entries = groups.get(original, [])
             positions = pin_positions([pin for _, pin in entries], paper)
@@ -643,7 +666,6 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             sheets = []
             placement = _fit_left(paper.rect) if two_up else fitz.Identity
             placements.append(placement)
-            offset = A4_W if two_up else 0
             # A page without comments still occupies exactly one sheet.
             lists = list(_paginate(entries)) if entries else ([[]] if two_up else [])
             page_label = f"p. {original + 1}"
@@ -672,6 +694,9 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                 rows = [(entry.number, entry.y) for entry in listing if entry.first_part]
                 if rows:
                     check_rows[first_list + index] = rows
+                if listing:
+                    navigation.append(_ListingNav(first_list + index, original, ranges[index],
+                                                  listing[-1].bottom))
                 sheets.append(page.number)
 
             # A local continuation takes priority over jumping to part one.
@@ -679,10 +704,6 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             for index in sheets if two_up else [original]:
                 _mark_original(doc[index], entries, positions, targets, placement,
                                local_by_sheet.get(index, {}))
-            if len(sheets) > 1:
-                for index, sheet in enumerate(sheets):
-                    _draw_navigation(doc[sheet], offset, lists[index][-1].bottom,
-                                     page_label, sheets, ranges, index)
             sections.append(sheets if two_up else [original, *sheets])
             output_pages += len(sections[-1])
 
@@ -690,6 +711,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             _copy_paper_links(source, doc, sections, placements)
         elif record.comments:
             pdfchecks.interleave(doc, [index for section in sections for index in section])
+        # Both layout modes now use final page numbers for links and form fields.
+        _draw_navigation(doc, navigation, offset)
         pdfchecks.add_boxes(doc, check_rows, MARGIN)
         # set_toc expects the final page order, after legacy pages were interleaved.
         if toc:

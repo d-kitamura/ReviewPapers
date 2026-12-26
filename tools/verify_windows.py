@@ -126,9 +126,11 @@ def verify(app: Path, work: Path) -> None:
                 assert any("数式を確認" in s["text"] and s["size"] == 11 for s in spans)
                 assert any("\\" in s["text"] and s["size"] == 9 for s in spans)
                 # SetOCGState actions are not included in Page.get_links().
-                refs = [ref for ref, kind, _ in sheet.annot_xrefs() if kind == fitz.PDF_ANNOT_LINK]
-                assert len(refs) == 4 and not sheet.get_links()
-                assert all(doc.xref_get_key(ref, "A/S")[1] == "/SetOCGState" for ref in refs)
+                nav, = sheet.get_links()
+                assert nav["page"] == 1 - index and nav["to"] == fitz.Point(0, 0)
+                links = [ref for ref, kind, _ in sheet.annot_xrefs() if kind == fitz.PDF_ANNOT_LINK]
+                refs = [ref for ref in links if doc.xref_get_key(ref, "A/S")[1] == "/SetOCGState"]
+                assert len(links) == 5 and len(refs) == 4
                 actions = [doc.xref_get_key(ref, "A/State")[1] for ref in refs]
                 assert len(set(actions)) == 2 and all(actions.count(a) == 2 for a in actions)
             layers = list(doc.get_ocgs())
@@ -144,14 +146,15 @@ def verify(app: Path, work: Path) -> None:
                 text = doc[index].get_text()
                 assert "数式を確認" in text and "エラー" not in text, text
                 assert len(doc[index].get_xobjects()) >= 2
-                assert all(link["page"] == index - 1 for link in doc[index].get_links())
-                assert len(doc[index].get_links()) == len(doc[index - 1].get_links()) == 2
+                assert sorted(link["page"] for link in doc[index].get_links()) == sorted(
+                    [index - 1, index - 1, 4 - index])
+                assert len(doc[index - 1].get_links()) == 2
                 assert all(link["page"] == index for link in doc[index - 1].get_links())
             assert INLINE in doc[1].get_text()
         verify_checks(output, (1, 3))
         assert list(home.rglob("*.fmt")), "No fresh Tectonic format"
         assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 4
-        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages, 8 highlight actions, 8 jumps, 8 checkboxes.")
+        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages, 8 highlight actions, 8 jumps, 4 navigation links, 8 checkboxes.")
 
 
 if __name__ == "__main__":

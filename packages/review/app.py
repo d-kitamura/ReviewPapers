@@ -134,11 +134,9 @@ class ReviewApp:
         self.open_button.pack(fill="x")
         self.resume_button = ttk.Button(self.home, text="途中から再開", command=self._resume)
         self.resume_button.pack(fill="x", pady=(self.px(10), 0))
-        settings = self._backup_settings(self.home)
-        settings.pack(pady=(self.px(16), 0))
         self.status = ttk.Label(self.home, text=HOME_VERSION, style="Muted.TLabel", anchor="center")
         self.status.pack(pady=(self.px(16), 0))
-        self.actions = [self.open_button, self.resume_button, settings]
+        self.actions = [self.open_button, self.resume_button]
         self.root.bind("<Control-o>", lambda _: self._open())
         self.open_button.focus_set()
 

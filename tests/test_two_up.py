@@ -89,7 +89,7 @@ class SpreadTests(unittest.TestCase):
             self.assertIn((150, 140 + i * 80), pin)
             self.assertIn((A4_W + MARGIN + PIN_RADIUS, LIST_TOP + PIN_RADIUS), comment)
             nav = [link for link in links if link["from"].x0 >= A4_W]
-            self.assertEqual([link["page"] for link in nav], [[1], [0, 2], [1]][i])
+            self.assertEqual([link["page"] for link in nav], [[1], [0, 2], [1, 3]][i])
             for link in nav:
                 self.assertEqual(link["to"], fitz.Point(0, 0))
                 self.assertTrue(comment.y1 < link["from"].y0 < link["from"].y1 < A4_H)
@@ -103,12 +103,59 @@ class SpreadTests(unittest.TestCase):
             # Reuse the original form including its fonts and images on every copy.
             self.assertEqual(page.get_xobjects()[-1][0], result[0].get_xobjects()[-1][0])
         self.assertIn("Page2Comment", result[3].get_text())
+        self.assertEqual([link["page"] for link in result[3].get_links()], [2])
         self.assertFalse(result[4].get_links())
         self.assertIn("コメントはありません", result[4].get_text())
         self.assertEqual(result.get_toc(), [
             [1, "p. 1（3件）", 1], [2, "一覧 1 / 3　①", 1], [2, "一覧 2 / 3　②", 2],
             [2, "一覧 3 / 3　③", 3], [1, "p. 2（1件）", 4],
         ])
+
+    def test_skip_unmarked_pages_and_follow_all_sheets_in_both_directions(self):
+        # Original pages 2, 5 and 6 have 2, 1 and 2 lists respectively.
+        # Include blank originals before, between and after the annotated pages.
+        for _ in range(4):
+            self.paper.new_page(width=A4_W, height=A4_H)
+        for page, count in [(1, 2), (4, 1), (5, 2)]:
+            for k in range(count):
+                self.pins.append(new_comment_pin(page, 110, 120 + k * 60,
+                                                 "\n".join(["Row"] * 30)))
+        for two_up, sheets in [(True, [1, 2, 5, 6, 7]), (False, [2, 3, 7, 9, 10])]:
+            with self.subTest(two_up=two_up):
+                result = self.publish(two_up=two_up)
+                self.assertEqual(len(result), 9 if two_up else 12)
+                self.assertEqual([t[2] - 1 for t in result.get_toc() if t[0] == 1],
+                                 [sheets[0], sheets[2], sheets[3]])
+                self.assertEqual([p.number for p in result if p.first_widget], sheets)
+                for i, sheet in enumerate(sheets):
+                    page = result[sheet]
+                    nav = [link for link in page.get_links() if link["to"] == fitz.Point(0, 0)]
+                    self.assertEqual([link["page"] for link in nav],
+                                     sheets[max(0, i - 1):i] + sheets[i + 1:i + 2])
+                    for link in nav:
+                        rect = link["from"]
+                        label = "".join(page.get_textbox(rect).split())
+                        self.assertGreater(rect.y0, page.first_widget.rect.y1)
+                        self.assertLess(rect.y1, page.search_for("別名で保存")[0].y0)
+                        if link["page"] < sheet:
+                            self.assertIn(["", "前の一覧", "前の指摘ページp.2",
+                                           "前の指摘ページp.5", "前の一覧"][i], label)
+                        else:
+                            self.assertIn(["次の一覧", "次の指摘ページp.5",
+                                           "次の指摘ページp.6", "次の一覧", ""][i], label)
+                for page in result:
+                    if page.number not in sheets:
+                        self.assertFalse(any(link["to"] == fitz.Point(0, 0)
+                                             for link in page.get_links()))
+
+    def test_one_annotated_sheet_needs_no_navigation(self):
+        self.pins = [new_comment_pin(1, 120, 130, "Only")]
+        for two_up in (True, False):
+            doc = self.publish(two_up=two_up)
+            page = doc[1 if two_up else 2]
+            self.assertEqual(len(page.get_links()), 0 if two_up else 1)
+            self.assertFalse(page.search_for("指摘ページ"))
+            self.assertFalse(page.search_for("次の一覧"))
 
     def test_single_oversized_entry_reuses_one_toggle_on_all_visible_parts(self):
         text = "\n".join(f"Line{i:03d}" for i in range(110))
@@ -252,11 +299,16 @@ class SpreadTests(unittest.TestCase):
         page = doc[0]
         self.assertEqual(set(toggles(page)), set(groups[:2]))
         self.assertEqual(list(toggles(doc[1])), groups[2:])
-        self.assertFalse(page.get_links())
+        other_page, = page.get_links()
+        self.assertEqual(other_page["page"], 1)
         for ref, kind, _ in page.annot_xrefs():
-            if kind != fitz.PDF_ANNOT_LINK:
-                self.assertEqual(kind, fitz.PDF_ANNOT_WIDGET)
+            if kind == fitz.PDF_ANNOT_WIDGET:
                 continue
+            self.assertEqual(kind, fitz.PDF_ANNOT_LINK)
+            # get_links() can return xref=0 alongside non-navigable actions.
+            if doc.xref_get_key(ref, "A/S")[1] == "/GoTo":
+                continue
+            self.assertEqual(doc.xref_get_key(ref, "A/S")[1], "/SetOCGState")
             self.assertEqual(doc.xref_get_key(ref, "A/PreserveRB")[1], "true")
             self.assertEqual(doc.xref_get_key(ref, "H")[1], "/N")
             self.assertEqual(doc.xref_get_key(ref, "A/Next")[0], "null")

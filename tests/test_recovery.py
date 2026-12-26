@@ -207,10 +207,15 @@ class RecoveryGuiTests(RecoveryFixture):
 
     def test_new_draft_periodic_timer_cancel_then_confirm_and_discard_on_exit(self):
         app = self.app
-        setting = next(w for w in children(app.home) if isinstance(w, ttk.Menubutton))
+        self.assertEqual(app.actions, [app.open_button, app.resume_button])
+        self.assertFalse(any(isinstance(w, ttk.Menubutton) for w in children(app.home)))
+        app._start(self.project)
+        setting, = [w for w in children(self.root) if isinstance(w, ttk.Menubutton)
+                    and w["text"].startswith("自動バックアップ")]
+        timer = app._backup_timer
         setting.nametowidget(setting["menu"]).invoke(2)
         self.assertEqual(recovery.minutes(self.folder), 5)
-        app._start(self.project)
+        self.assertNotEqual(app._backup_timer, timer)
         app._open_comment_dialog(0, 55, 100, selection=self.pin.selection)
         self.source().insert("1.0", "未確定")
         self.root.after_cancel(app._backup_timer)

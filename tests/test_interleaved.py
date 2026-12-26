@@ -52,13 +52,13 @@ class InterleavedTests(unittest.TestCase):
             self.assertIn(f"Part{i}Line29", listing.get_text())
             self.assertNotIn("SecondPageComment", listing.get_text())
             link, *nav = listing.get_links()
-            self.assertEqual([item["page"] for item in nav], [[2], [1, 3], [2]][i])
+            self.assertEqual([item["page"] for item in nav], [[2], [1, 3], [2, 5]][i])
             self.assertTrue(all(item["from"].y0 > link["from"].y1 for item in nav))
             self.assertEqual(link["page"], 0)
             self.assertAlmostEqual(link["to"].y, 100 + i * 60 - PIN_RADIUS - LINK_VIEW_PADDING)
         self.assertIn("SecondPageComment", doc[5].get_text())
         self.assertEqual(doc[4].get_links()[0]["page"], 5)
-        self.assertEqual(doc[5].get_links()[0]["page"], 4)
+        self.assertEqual([link["page"] for link in doc[5].get_links()], [4, 3])
         self.assertFalse(doc[6].get_links())
         self.assertEqual(doc.get_toc(), [
             [1, "p. 1（3件）", 2], [2, "一覧 1 / 3　①", 2], [2, "一覧 2 / 3　②", 3],
