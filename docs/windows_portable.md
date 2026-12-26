@@ -60,6 +60,13 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.3-Windows-x64.zip -Algorithm 
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
 
+### v0.1.3 の公開記録
+
+- 2026-12-26 に [v0.1.3](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.3) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/781ba649d105794a00842664a381c6469a449da2) は `781ba64`。
+- Windows版ZIPは 93,777,851 バイト。SHA-256 は `b2909402699f8babc5d6232b98229df8393848665d3cf2360a253856e7c4893d`。下書きと一般公開後の両方で再取得し、ZIPと検証ファイルを照合した。公開後は未ログインでタグのソースを取得し、アプリ、テスト、README、更新履歴、ビルドスクリプト、ライセンス類を照合した。
+- Windowsで全62件成功。v0.1.0〜v0.1.2 各版で作ったテスト用ファイルを新版で編集して閲覧位置とともに保存し、3つの旧版で開いて再保存した。全9通りで原稿とコメントが保たれ、旧版で再保存したファイルを新版で読み直せた。旧版で再保存すると任意項目の `view` は消える。
+- exe内のモジュールをビルド用Pythonに読み込み、実際のTk部品で丸数字・ハイライトの吹き出し、数式、直接編集、倍率175%での途中保存、再読込、PDF発行を旧3版のファイルで確認した。表示幅を変更した再開、同じPCでの終了時の位置と、キャッシュのない環境での途中保存時の位置を検証した。Windowsがロック中のためデスクトップ上のマウス操作は未確認。
+
 ### v0.1.2 の公開記録
 
 - 2026-12-26 に [v0.1.2](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.2) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/3f917f516d9fcd73f29873a2ac4520df8d97260c) は `3f917f5`。
