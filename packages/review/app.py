@@ -93,6 +93,8 @@ class ReviewApp:
         self._selection: TextSelection | None = None
         self._highlight_photos: list[ImageTk.PhotoImage] = []
         self._pin_centers: dict[str, tuple[float, float]] = {}
+        # Canvas IDs are local to the current drawing, never part of the .rps.
+        self._comment_items: dict[int, CommentPin] = {}
         self._selection_photos: list[ImageTk.PhotoImage] = []
         self.comment_window: tk.Toplevel | None = None
         self._welcome()
@@ -245,7 +247,7 @@ class ReviewApp:
             self._clear_selection()
 
     def _hint(self) -> None:
-        self.status.configure(text="クリックで位置指定　・　ドラッグで文字選択　・　Ctrl＋ホイールで拡大縮小")
+        self.status.configure(text="クリックで追加　ドラッグで選択　丸数字・色付き範囲で編集　Ctrl＋ホイールでズーム")
 
     def _refresh(self) -> None:
         self.list_button.configure(text=f"コメント一覧  {len(self.record.comments)}")
@@ -456,6 +458,7 @@ class ReviewApp:
     def _draw_pins(self) -> None:
         self.canvas.delete("pin")
         self.canvas.delete("highlight")
+        self._comment_items.clear()
         self._highlight_photos.clear()
         if self.record is None:
             return
@@ -469,7 +472,7 @@ class ReviewApp:
                 self._pin_centers.update(pin_positions(pins, self.doc[page]))
         for pin in ordered:
             if pin.selection and pin.page < len(self.page_layout):
-                self._draw_range(pin.page, pin.selection, rgb=pin.rgb)
+                self._draw_range(pin.page, pin.selection, pin=pin)
         for number, pin in enumerate(ordered, start=1):
             if pin.page >= len(self.page_layout):
                 continue
@@ -477,11 +480,13 @@ class ReviewApp:
             x += self.page_layout[pin.page]["x0"]
             y = self.page_layout[pin.page]["y0"] + y_in_page
             radius = self._pin_radius(number)
-            self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                    fill=COLORS[pin.color][1], outline=style.INK, tags=("pin",))
+            circle = self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
+                                             fill=COLORS[pin.color][1], outline=style.INK, tags=("pin",))
             font_px = min(self.px(12), int(radius * min(1.25, 2.4 / len(str(number)))))
-            self.canvas.create_text(x, y, text=str(number), fill=style.INK,
-                                    font=(style.FAMILY, -max(1, font_px), "bold"), tags=("pin",))
+            label = self.canvas.create_text(x, y, text=str(number), fill=style.INK,
+                                            font=(style.FAMILY, -max(1, font_px), "bold"), tags=("pin",))
+            self._comment_items[circle] = self._comment_items[label] = pin
+        self._update_cursor()
 
     def _pin_radius(self, number: int) -> int:
         # Respect the same spacing as the PDF, even when the view is zoomed out.
@@ -489,21 +494,23 @@ class ReviewApp:
                    max(1, round(PIN_RADIUS_PT * self.zoom)))
 
     def _draw_range(self, page: int, selection: TextSelection, *,
-                    rgb: tuple[int, int, int] | None = None) -> None:
+                    pin: CommentPin | None = None) -> None:
         # Canvas rectangles have no alpha channel. Use small RGBA overlays so
         # dragging never requires rendering the PDF or copying a whole page.
-        preview = rgb is None
+        preview = pin is None
         photos = self._selection_photos if preview else self._highlight_photos
         tag = "selection" if preview else "highlight"
-        color = (60, 145, 255, 85) if rgb is None else (*rgb, 90)
+        color = (60, 145, 255, 85) if pin is None else (*pin.rgb, 90)
         for rect in selection.rects:
             x0, y0, x1, y1 = (round(value * self.zoom) for value in rect)
             size = max(1, x1 - x0), max(1, y1 - y0)
             photo = ImageTk.PhotoImage(Image.new("RGBA", size, color))
             photos.append(photo)
-            self.canvas.create_image(self.page_layout[page]["x0"] + x0,
-                                     self.page_layout[page]["y0"] + y0,
-                                     anchor="nw", image=photo, tags=(tag,))
+            item = self.canvas.create_image(self.page_layout[page]["x0"] + x0,
+                                            self.page_layout[page]["y0"] + y0,
+                                            anchor="nw", image=photo, tags=(tag,))
+            if pin is not None:
+                self._comment_items[item] = pin
 
     def _show_selection_menu(self, x: int, y: int) -> None:
         menu = self._selection_menu
@@ -609,10 +616,24 @@ class ReviewApp:
         # A drag owns its starting page until selection or panning ends.
         if self._pointer is None or self._drag_start is not None or self._selection:
             return
-        over_text = self._text_at(*self._pointer) is not None
-        cursor = "xterm" if over_text else "arrow"
+        if self._comment_at(*self._pointer) is not None:
+            cursor = "hand2"
+        else:
+            cursor = "xterm" if self._text_at(*self._pointer) is not None else "arrow"
         if self.canvas.cget("cursor") != cursor:
             self.canvas.configure(cursor=cursor)
+
+    def _comment_at(self, x: int, y: int) -> CommentPin | None:
+        """Pick the topmost mark at a viewport point, using its drawn geometry."""
+        if not self._comment_items:
+            return None
+        cx, cy = self.canvas.canvasx(x), self.canvas.canvasy(y)
+        # Tk returns items from back to front. Circles sit above highlights,
+        # and each highlighted line is separate so gaps stay clickable.
+        for item in reversed(self.canvas.find_overlapping(cx, cy, cx, cy)):
+            if item in self._comment_items:
+                return self._comment_items[item]
+        return None
 
     def _text_at(self, x: int, y: int) -> Position | None:
         page = self._page_at_canvas_y(self.canvas.canvasy(y))
@@ -666,6 +687,7 @@ class ReviewApp:
         if self._drag_start is None:
             return
         # A quick drag may only deliver a press and a release.
+        start = self._drag_start
         self._on_canvas_b1_motion(event)
         was_dragging = self._is_dragging
         self._drag_start = None
@@ -678,6 +700,12 @@ class ReviewApp:
             return
         if self.doc is None or self.record is None:
             return
+        # Resolve the press only after ruling out a drag. A small movement on
+        # release must not turn a click near a highlight edge into a new note.
+        pin = self._comment_at(*start)
+        if pin is not None:
+            self._open_comment_dialog(pin.page, pin.pdf_x, pin.pdf_y, pin)
+            return
         page = self._page_at_canvas_y(self.canvas.canvasy(event.y))
         if page is None:
             return
@@ -685,16 +713,6 @@ class ReviewApp:
         bounds = self.doc[page].rect
         if not (0 <= pdf_x <= bounds.width and 0 <= pdf_y <= bounds.height):
             return
-        # Existing pins take precedence over new point comments.
-        ordered = record_mod.sorted_pins(self.record.comments)
-        for number, pin in zip(range(len(ordered), 0, -1), reversed(ordered)):
-            if pin.page != page:
-                continue
-            cx, cy = self._pin_centers[pin.id]
-            distance = ((cx - pdf_x)**2 + (cy - pdf_y)**2)**0.5
-            if distance * self.zoom <= self._pin_radius(number):
-                self._open_comment_dialog(page, pin.pdf_x, pin.pdf_y, pin)
-                return
         self._open_comment_dialog(page, pdf_x, pdf_y)
 
     def _on_mousewheel(self, event) -> str:

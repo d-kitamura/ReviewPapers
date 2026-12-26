@@ -40,6 +40,7 @@ class ViewportTests(unittest.TestCase):
         app._photos = {}
         app._rendered_bounds = {}
         app._selection_photos = []
+        app._comment_items = {}
         app._selection_menu = Mock()
         app._selection_menu.winfo_reqwidth.return_value = 100
         app._selection_menu.winfo_reqheight.return_value = 32
