@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from itertools import groupby
@@ -168,6 +168,18 @@ def _plain_text_blocks(text: str, maximum_width: float) -> list[dict]:
 
 
 @dataclass(frozen=True)
+class ExportProgress:
+    """Current item in one real work phase. Final I/O has no known item count."""
+    label: str
+    current: int = 0
+    total: int = 0
+    unit: str = ""
+
+
+ProgressCallback = Callable[[ExportProgress], None]
+
+
+@dataclass(frozen=True)
 class FormulaIssue:
     pin_id: str
     page: int
@@ -182,9 +194,11 @@ class PreparedComments:
     issues: list[FormulaIssue]
 
 
-def prepare_comments(record: ReviewRecord) -> PreparedComments:
+def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = None) -> PreparedComments:
     prepared = PreparedComments({}, [])
     for number, pin in enumerate(sorted_pins(record.comments), 1):
+        if progress:
+            progress(ExportProgress("コメント・数式を確認中", number, len(record.comments), "コメント"))
         blocks, errors = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
         prepared.blocks[pin.id] = blocks
         if errors:
@@ -648,10 +662,13 @@ def _copy_paper_links(source: fitz.Document, doc: fitz.Document,
 
 def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_path: str,
                          title: str, comment_title: str = "コメント一覧", *,
-                         two_up: bool = True, prepared: PreparedComments | None = None) -> None:
+                         two_up: bool = True, prepared: PreparedComments | None = None,
+                         progress: ProgressCallback | None = None) -> None:
     """Publish side by side by default, or insert separate legacy list pages."""
     if prepared is None:
-        prepared = prepare_comments(record)
+        prepared = prepare_comments(record, progress)
+    if progress:
+        progress(ExportProgress("原稿を読み込み中…"))
     with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
         groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
@@ -679,6 +696,9 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         navigation: list[_ListingNav] = []
         offset = A4_W if two_up else 0
         for original, paper in enumerate(source):
+            if progress:
+                # Count original pages, including unmarked ones, not continuation sheets.
+                progress(ExportProgress("原稿ページを作成中", original + 1, len(source), "原稿"))
             entries = groups.get(original, [])
             positions = pin_positions([pin for _, pin in entries], paper)
             targets = {}
@@ -727,6 +747,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             sections.append(sheets if two_up else [original, *sheets])
             output_pages += len(sections[-1])
 
+        if progress:
+            progress(ExportProgress("リンクとチェック欄を作成中…"))
         if two_up:
             _copy_paper_links(source, doc, sections, placements)
         elif record.comments:
@@ -740,4 +762,6 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         output_dir = os.path.dirname(output_path)
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)
+        if progress:
+            progress(ExportProgress("PDFを保存中…"))
         doc.save(output_path, garbage=4, deflate=True)

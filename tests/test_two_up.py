@@ -400,7 +400,7 @@ class PublishMenuTests(unittest.TestCase):
         self.assertIsInstance(options, ttk.Menubutton)
         menu = options.nametowidget(str(options["menu"]))
         app.project.publish = Mock()
-        app._run = lambda _, op, done: done(op())
+        app._run = lambda _, op, done, **kw: done(op())
         save.side_effect = ["spread.pdf", "legacy.pdf", "", "next.pdf"]
         button.invoke()
         menu.invoke(1)

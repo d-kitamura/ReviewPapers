@@ -129,7 +129,8 @@ class Project:
         self._revision = revision
 
     def publish(self, path: Path, *, two_up: bool = True,
-                approved: reportpdf.PreparedComments | None = None) -> reportpdf.PreparedComments | None:
+                approved: reportpdf.PreparedComments | None = None,
+                progress: reportpdf.ProgressCallback | None = None) -> reportpdf.PreparedComments | None:
         """Return problems for a decision before creating or replacing any PDF."""
         if path.suffix.lower() != ".pdf":
             raise ValueError("発行先には拡張子 .pdf を指定してください。")
@@ -139,11 +140,11 @@ class Project:
                 or (path.exists() and path.stat().st_size == len(self.pdf)
                     and path.read_bytes() == self.pdf)):
             raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
-        prepared = approved if approved is not None else reportpdf.prepare_comments(self.record)
+        prepared = approved if approved is not None else reportpdf.prepare_comments(self.record, progress)
         if approved is None and prepared.issues:
             return prepared
         with _atomic_output(path) as temporary:
             reportpdf.generate_comment_pdf(
                 self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}",
-                two_up=two_up, prepared=prepared)
+                two_up=two_up, prepared=prepared, progress=progress)
         return None

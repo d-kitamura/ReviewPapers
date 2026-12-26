@@ -17,7 +17,9 @@ from PIL import Image, ImageTk
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
 from packages.review import decisions, recovery
 from packages.review.revisions import SaveConflict
-from packages.review.reportpdf import PreparedComments
+from packages.review.reportpdf import ExportProgress, PreparedComments
+from packages.review.delivery import ExportStatus
+from packages.review.pager import PagePicker
 from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, RangeHandles
@@ -72,6 +74,8 @@ class ReviewApp:
     search: SearchBar | None = None
     _handles: RangeHandles | None = None
     _pin_drag: PinDrag | None = None
+    _page_request: tuple[int, int] | None = None
+    export_status: ExportStatus | None = None
 
     def __init__(self, root: tk.Tk, *, recovery_folder: Path | None = None):
         self.root = root
@@ -376,19 +380,34 @@ class ReviewApp:
         footer = ttk.Frame(self.root, padding=(self.px(16), self.px(8)))
         footer.pack(side="bottom", fill="x")
         for label, direction in [("‹", -1), ("›", 1)]:
-            ttk.Button(footer, text=label, width=2, style="Small.TButton",
-                       command=lambda d=direction: self._scroll_to_page(d)).pack(side="left")
+            arrow = ttk.Button(footer, text=label, width=2, style="Small.TButton",
+                               command=lambda d=direction: self._scroll_to_page(d))
+            arrow.pack(side="left")
+            self.actions.append(arrow)
             if direction == -1:
-                self.page_label = ttk.Label(footer, text="1 / 1", width=10, anchor="center")
-                self.page_label.pack(side="left", padx=4)
+                self.picker = PagePicker(footer, len(self.doc), self._go_to_page)
+                self.picker.pack(side="left", padx=4)
+                self.page_label = self.picker.display
+                self.actions.append(self.page_label)
+                self.root.bind("<Control-g>", self._choose_page)
         self.zoom_label = ttk.Button(footer, text="100%", width=6, style="Small.TButton",
                                      command=lambda: self._zoom_center(100))
         self.zoom_label.pack(side="left", padx=self.px(12))
         settings = self._backup_settings(footer)
         settings.pack(side="right", padx=(self.px(10), 0))
         self.actions.append(settings)
-        self.status = ttk.Label(footer, style="Muted.TLabel", width=1, anchor="e")
-        self.status.pack(side="right", fill="x", expand=True, padx=(10, 0))
+        # Only one footer message occupies this slot. Leave the canvas size
+        # unchanged while an export runs or the completion actions are visible.
+        slot = ttk.Frame(footer)
+        slot.pack(side="right", fill="both", expand=True, padx=(10, 0))
+        slot.columnconfigure(0, weight=1)
+        slot.rowconfigure(0, weight=1)
+        self.status = ttk.Label(slot, style="Muted.TLabel", width=1, anchor="e")
+        self.status.grid(row=0, column=0, sticky="ew")
+        slot.bind("<Configure>", self._fit_hint)
+        self.export_status = ExportStatus(slot, self.UI_SCALE)
+        self.export_status.grid(row=0, column=0, sticky="ew")
+        self.export_status.grid_remove()
         self._hint()
 
         body = tk.Frame(self.root, background=style.CANVAS, padx=self.px(16), pady=self.px(10))
@@ -507,8 +526,24 @@ class ReviewApp:
             elif self._drag_start is not None:
                 self._cancel_gesture()
 
+    def _message(self, text: str) -> None:
+        if self.export_status:
+            self.export_status.grid_remove()
+        self.status.configure(text=text)
+
+    def _fit_hint(self, _event=None) -> None:
+        if (not self.busy and not self._selection and not self._pin_drag
+                and not self.export_status.winfo_manager()):
+            self._hint()
+
     def _hint(self) -> None:
-        self.status.configure(text="クリックで追加　ドラッグで選択　丸数字・色付き範囲で編集　Ctrl＋ホイールでズーム")
+        if self.export_status and self.export_status.pdf:
+            self.export_status.grid()
+            return
+        hint = "クリックで追加　ドラッグで選択"
+        if self.export_status and self.status.master.winfo_width() >= self.px(515):
+            hint += "　丸数字・色付き範囲で編集　Ctrl＋ホイールでズーム"
+        self._message(hint)
 
     def _refresh(self) -> None:
         self.list_button.configure(text=f"コメント一覧  {len(self.record.comments)}")
@@ -578,6 +613,9 @@ class ReviewApp:
     def _publish(self, *, two_up: bool = True) -> None:
         if self.busy or self.editor.resume_if_open():
             return
+        if self.export_status:
+            self.export_status.clear()
+            self._hint()
         layout = "2アップ" if two_up else "従来形式"
         prefix = "添削結果_2アップ_" if two_up else "添削結果_"
         name = filedialog.asksaveasfilename(
@@ -585,7 +623,16 @@ class ReviewApp:
             initialfile=prefix + self.record.pdf_relpath, filetypes=[("PDF", "*.pdf")])
         if not name:
             return
-        path = Path(name)
+        path = Path(name).absolute()
+
+        def start(approved=None):
+            # Use a separate mailbox for each run, including retries after
+            # approval. No worker touches Tk or schedules UI callbacks.
+            events = queue.SimpleQueue()
+            self._run("PDFを発行中…",
+                      lambda: self.project.publish(path, two_up=two_up, approved=approved,
+                                                   progress=events.put),
+                      finish, progress=events)
 
         def finish(result):
             if isinstance(result, PreparedComments):
@@ -593,14 +640,14 @@ class ReviewApp:
                 if action == "edit":
                     self._edit_pin(pin_id)
                 elif action == "publish":
-                    # Use the exact output already checked, even for slow failures.
-                    self._run("コメント付きPDFを発行中…",
-                              lambda: self.project.publish(path, two_up=two_up, approved=result), finish)
+                    start(result)
                 return
-            self.status.configure(text=f"発行しました　{path.name}")
+            # Only a completed atomic replacement makes this path actionable.
+            if self.export_status:
+                self.export_status.finished(path)
+                self.export_status.grid()
 
-        self._run("数式を確認してPDFを発行中…",
-                  lambda: self.project.publish(path, two_up=two_up), finish)
+        start()
 
     def _close(self) -> None:
         # Windows may send WM_CLOSE from the taskbar while the grab is released.
@@ -631,16 +678,22 @@ class ReviewApp:
         self.root.destroy()
 
     def _run(self, message: str, operation: Callable, on_success: Callable,
-             *, on_error: Callable | None = None) -> None:
+             *, on_error: Callable | None = None,
+             progress: queue.SimpleQueue[ExportProgress] | None = None) -> None:
         """Pause edits while a worker owns the project. Only Tk polls the queue."""
         if self.busy:
             return
         if self.project is not None:
             self._cancel_gesture()
+            self.picker.cancel()
         self.busy = True
         for button in self.actions:
             button.state(["disabled"])
-        self.status.configure(text=message)
+        if progress is not None:
+            self.export_status.progress(ExportProgress(message))
+            self.export_status.grid()
+        else:
+            self._message(message)
         self.root.configure(cursor="watch")
         results = queue.SimpleQueue()
 
@@ -651,11 +704,23 @@ class ReviewApp:
                 results.put((None, exc))
 
         def poll():
+            if progress is not None:
+                # Fast pages can finish between two frames. Paint the latest
+                # status only; never hold back the real completion for animation.
+                latest = None
+                try:
+                    while True:
+                        latest = progress.get_nowait()
+                except queue.Empty:
+                    if latest is not None:
+                        self.export_status.progress(latest)
             try:
                 result, error = results.get_nowait()
             except queue.Empty:
                 self.root.after(60, poll)
                 return
+            if progress is not None:
+                self.export_status.clear()
             self.busy = False
             self.root.configure(cursor="")
             for button in self.actions:
@@ -731,6 +796,7 @@ class ReviewApp:
         self.canvas.delete("all")
         self._photos.clear()
         self._rendered_bounds.clear()
+        self._page_request = None
         self.page_layout.clear()
         sizes = [pdfview.page_size_pt(self.doc, i) for i in range(len(self.doc))]
         scaled_width = round((width - 2) * self.zoom_percent / 100)
@@ -886,7 +952,7 @@ class ReviewApp:
         if menu.grab_current() != menu:
             menu.grab_set()
             menu.focus_set()
-            self.status.configure(text="Shift＋←／→ で選択の終点を調整　Enter でコメント　Esc で解除")
+            self._message("Shift＋←／→ で選択の終点を調整　Enter でコメント　Esc で解除")
 
     def _on_menu_press(self, event) -> str | None:
         # A local grab redirects presses outside the button to this widget.
@@ -916,14 +982,38 @@ class ReviewApp:
                 return index
         return None
 
+    def _choose_page(self, _event=None) -> str:
+        if not self.busy and self._drag_start is None and not self._selection:
+            return self.picker.begin()
+        return "break"
+
     def _scroll_to_page(self, delta: int) -> None:
-        if self.doc is None or not self.page_layout:
+        if self.page_layout:
+            target = max(0, min(len(self.page_layout) - 1, self.page_index + delta))
+            self._go_to_page(target)
+
+    def _go_to_page(self, target: int) -> None:
+        if self.busy or not 0 <= target < len(self.page_layout):
             return
-        target = max(0, min(len(self.doc) - 1, self.page_index + delta))
+        self.canvas.focus_set()
+        self._preview.hide()
         total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
-        fraction = self.page_layout[target]["y0"] / total_height if total_height else 0
-        self.canvas.yview_moveto(fraction)
-        self._update_current_page_label(fraction)
+        box = self.page_layout[target]
+        width = self.canvas.winfo_width()
+        extent = max(width, max(b["width"] for b in self.page_layout))
+        # Keep the zoom. With mixed sizes, a narrow target may otherwise be
+        # completely outside a horizontally scrolled, magnified viewport.
+        left = self.canvas.canvasx(0)
+        if box["width"] < width:
+            left = box["x0"] - (width - box["width"]) / 2
+        else:
+            left = max(box["x0"], min(left, box["x0"] + box["width"] - width))
+        self.canvas.xview_moveto(left / extent)
+        self.canvas.yview_moveto(box["y0"] / max(1, total_height))
+        # A short last page cannot always reach the top. Hold its number until
+        # the user scrolls, even if the viewport centre is still on a prior page.
+        self._page_request = (self.canvas.canvasy(0), target)
+        self._update_current_page_label(self.canvas.yview()[0])
 
     def _on_canvas_xscroll(self, first: str, last: str) -> None:
         self.hsb.set(first, last)
@@ -948,6 +1038,10 @@ class ReviewApp:
         if page is None:
             page = next((i for i, box in enumerate(self.page_layout)
                          if box["y0"] > center_y), len(self.doc) - 1)
+        if self._page_request and self._page_request[0] == self.canvas.canvasy(0):
+            page = self._page_request[1]
+        else:
+            self._page_request = None
         self.page_index = page
         self.page_label.configure(text=f"{page + 1} / {len(self.doc)}")
 
@@ -1099,9 +1193,9 @@ class ReviewApp:
         self._selection_photos.clear()
         self.canvas.delete("grip")
         if candidate is None:
-            self.status.configure(text="ページ外です　このまま離すと変更を取り消します")
+            self._message("ページ外です　このまま離すと変更を取り消します")
             return
-        self.status.configure(text="マウスを離して確定　Esc で中止")
+        self._message("マウスを離して確定　Esc で中止")
         layout = self.page_layout[page]
         if candidate.selection:
             self._draw_range(page, candidate.selection)
@@ -1298,6 +1392,8 @@ class ReviewApp:
                          draft=draft, on_close=self._checkpoint)
 
     def _changed(self) -> None:
+        if self.export_status:
+            self.export_status.clear()
         self.dirty = self.history.dirty
         if self.search:
             self.search.comments_changed()

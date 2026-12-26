@@ -38,6 +38,9 @@ def setup(root: tk.Tk, scale: float) -> None:
                     troughcolor=DESK, focuscolor=TEAL)
     style.configure("Muted.TLabel", foreground=MUTED)
     style.configure("Heading.TLabel", font=(FAMILY, 12, "bold"))
+    style.map("Page.TEntry", fieldbackground=[("invalid", "#FFE4E0")])
+    style.configure("Export.Horizontal.TProgressbar", background=TEAL, troughcolor=DESK,
+                    bordercolor=LINE, lightcolor=TEAL, darkcolor=TEAL)
     style.configure("TButton", padding=(round(13 * scale), round(7 * scale)),
                     font=(FAMILY, 10, "bold"), relief="raised", borderwidth=1, anchor="center")
     style.map("TButton", background=[("pressed", "#D3E6EA"), ("active", "#EFF6F9")],

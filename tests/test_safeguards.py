@@ -50,7 +50,7 @@ class DocumentTests(unittest.TestCase):
         app.record = self.project.record
         app.history = Mock()
         app._refresh = app._checkpoint = app._current_view = Mock(return_value=None)
-        app._run = lambda _, start, done: done(start())
+        app._run = lambda _, start, done, **kw: done(start())
         app.work_path = self.work
         return app
 

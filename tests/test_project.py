@@ -130,7 +130,7 @@ class SessionTests(unittest.TestCase):
         self.app.record = Mock(pdf_relpath="sample.pdf")
         self.app.project = Mock()
         self.app._refresh = Mock()
-        self.app._run = lambda _, run, done: done(run())
+        self.app._run = lambda _, run, done, **kw: done(run())
         self.app.status = Mock()
 
     def test_review_title_keeps_version_and_unsaved_indicator(self):
