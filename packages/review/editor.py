@@ -14,19 +14,53 @@ from packages.review import style, texrender
 from packages.review.record import CommentPin, TextSelection
 
 
+def _modal_while_visible(dialog: tk.Toplevel, source: tk.Text) -> None:
+    """Keep the editor modal without blocking Windows' restore command."""
+    if dialog.tk.call("tk", "windowingsystem") != "win32":
+        dialog.grab_set()
+        source.focus_set()
+        return
+
+    # Tk 8.6.13 rejects SC_RESTORE for a parent outside the grab tree
+    # (Tk ticket ed6c3a). Win+D unmaps the owned dialog before the parent.
+    # The toplevel bind tag also sees events from every child widget.
+    def on_hide(event: tk.Event) -> None:
+        if event.widget is dialog and dialog.grab_current() is dialog:
+            dialog.grab_release()
+
+    def on_show(event: tk.Event) -> None:
+        if event.widget is dialog and dialog.grab_current() is None:
+            dialog.grab_set()
+            source.focus_set()
+
+    dialog.bind("<Unmap>", on_hide, add="+")
+    dialog.bind("<Map>", on_show, add="+")
+
+
 class CommentEditor:
     def __init__(self, root: tk.Tk, scale: float):
         self.root = root
         self.UI_SCALE = scale
         self._comment_dialog_geometry: str | None = None
+        self._active: tk.Toplevel | None = None
+
+    def resume_if_open(self) -> bool:
+        """A hidden draft still owns the session, even without a Tk grab."""
+        if self._active is None:
+            return False
+        if self.root.state() == "iconic":
+            self.root.deiconify()
+        self._active.lift()
+        return True
 
     def open(self, page: int, existing: CommentPin | None, selection: TextSelection | None,
              color: str, commit: Callable[[str, str], None], remove: Callable[[], None]) -> None:
+        if self.resume_if_open():
+            return
         dialog = tk.Toplevel(self.root)
         dialog.configure(bg=style.PAPER)
         dialog.title("コメントを追加" if existing is None else "コメント編集")
         dialog.transient(self.root)
-        dialog.grab_set()
         dialog.resizable(True, True)
         dialog.minsize(int(560 * self.UI_SCALE), int(420 * self.UI_SCALE))
         if self._comment_dialog_geometry:
@@ -218,6 +252,7 @@ class CommentEditor:
             if preview_poll_id[0] is not None:
                 dialog.after_cancel(preview_poll_id[0])
             self._comment_dialog_geometry = dialog.geometry()
+            self._active = None
             dialog.destroy()
 
         def save() -> None:
@@ -250,4 +285,5 @@ class CommentEditor:
         text_widget.edit_modified(False)
         preview_poll_id[0] = dialog.after(50, poll_preview_results)
         preview_after_id[0] = dialog.after(100, start_preview)
-        text_widget.focus_set()
+        self._active = dialog
+        _modal_while_visible(dialog, text_widget)

@@ -5,9 +5,9 @@
 
 ## Windows版ZIPから起動
 
-[**Windows x64版をダウンロード（v0.1.0、約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.0/ReviewPapers-v0.1.0-Windows-x64.zip)　[リリース情報・SHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0)
+[**Windows x64版をダウンロード（v0.1.1、約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v0.1.1/ReviewPapers-v0.1.1-Windows-x64.zip)　[リリース情報・SHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.1)
 
-1. `ReviewPapers-v0.1.0-Windows-x64.zip` を右クリックし、**すべて展開** を選びます。
+1. `ReviewPapers-v0.1.1-Windows-x64.zip` を右クリックし、**すべて展開** を選びます。
 2. 展開先の `ReviewPapers` フォルダを開き、**ReviewPapers.exe** をダブルクリックします。
 
 64ビットのWindows（x64）向けです。Python、Pixi、TeX Liveのインストールは不要です。
@@ -37,6 +37,9 @@ pixi run gui
 2. 原稿をクリックするか、文字をドラッグして **コメントをつける** を選びます。
 3. コメント色を選び、本文を入力して **追加** または **Ctrl + Enter** で確定します。
 4. 必要に応じて **途中保存** します。学生に渡すときは **コメント付きPDFを発行** で保存先を選びます。
+
+Windows版 v0.1.1 では、コメント入力中に Win + D でデスクトップを表示した後も、タスクバーから同じ編集画面に戻れます。
+入力途中の内容は、確定して途中保存するまでファイルには記録されません。
 
 原稿上の丸数字をクリックすると編集・色の変更・削除ができます。**コメント一覧** はボタンを押したときだけ開きます。
 一覧の行をダブルクリックするか、選択して Enter を押しても編集できます。

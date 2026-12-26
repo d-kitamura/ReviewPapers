@@ -116,6 +116,8 @@ class SessionTests(unittest.TestCase):
     def setUp(self):
         self.app = ReviewApp.__new__(ReviewApp)
         self.app.root = Mock()
+        self.app.editor = Mock()
+        self.app.editor.resume_if_open.return_value = False
         self.app.busy = False
         self.app.dirty = True
         self.app.work_path = None
@@ -209,6 +211,14 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(self.app.dirty)
         self.assertEqual(self.app.work_path, Path("notes.rps"))
         self.assertEqual(self.app.project.save.call_count, 2)
+
+    def test_taskbar_close_cannot_discard_an_uncommitted_comment(self):
+        self.app.editor.resume_if_open.return_value = True
+        self.app.dirty = False
+        self.app.doc = Mock()
+        self.app._close()
+        self.app.doc.close.assert_not_called()
+        self.app.root.destroy.assert_not_called()
 
     @patch("packages.review.app.messagebox.askyesnocancel", return_value=True)
     @patch("packages.review.app.filedialog.asksaveasfilename", return_value="")

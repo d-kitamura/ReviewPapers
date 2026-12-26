@@ -235,6 +235,14 @@ class ReviewApp:
         self._selection_menu.bind("<Escape>", lambda _: self._clear_selection())
         self._selection_menu.bind("<Return>", lambda _: self._comment_selection())
         self._selection_menu.bind("<FocusOut>", lambda _: self._clear_selection())
+        if self.root.tk.call("tk", "windowingsystem") == "win32":
+            self.root.bind("<Unmap>", self._on_workspace_hidden, add="+")
+
+    def _on_workspace_hidden(self, event: tk.Event) -> None:
+        # A temporary selection button also uses a local grab. Dismiss it
+        # when Windows minimizes the manuscript, even if FocusOut was missed.
+        if event.widget is self.root and self._selection_menu.winfo_manager():
+            self._clear_selection()
 
     def _hint(self) -> None:
         self.status.configure(text="クリックで位置指定　・　ドラッグで文字選択　・　Ctrl＋ホイールで拡大縮小")
@@ -282,7 +290,8 @@ class ReviewApp:
                       lambda _: self.status.configure(text=f"発行しました　{Path(name).name}"))
 
     def _close(self) -> None:
-        if self.busy:
+        # Windows may send WM_CLOSE from the taskbar while the grab is released.
+        if self.busy or self.editor.resume_if_open():
             return
         if self.dirty:
             choice = messagebox.askyesnocancel(

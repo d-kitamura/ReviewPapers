@@ -97,6 +97,14 @@ DPI補正済みの4ピクセルを超える移動をドラッグとする。ク�
 Tkinterはスレッドセーフではないため、ワーカースレッドから `root.after` やウィジェット操作を
 直接呼ばないこと。`preview_revision` により、入力更新前の古いレンダリング結果は破棄する。
 
+### 6.3 Windowsでの最小化と復元
+
+v0.1.0 に同梱した Tk 8.6.13 では、子ウィンドウが入力を専有したまま親が最小化されると、親への復元要求 `SC_RESTORE` が無視される。[Tkの不具合報告](https://core.tcl-lang.org/tk/tktview/ed6c3a) と同じ現象を Windows 11 で再現した。
+
+v0.1.1 では `editor._modal_while_visible` が Windows の編集画面自身の `<Unmap>` で入力の専有を解き、`<Map>` で再設定する。子部品のイベントや別の画面の専有には干渉しない。編集画面を作り直さないので本文、入力位置、色が残る。専有が解除されている間も `CommentEditor._active` で二重起動や親画面の終了から未確定の編集を守る。文字選択の一時メニューは原稿を隠すと閉じる。保存形式に変更はない。
+
+`tests/test_editor_restore.py` は Windows 上でテスト自身の親画面を最小化し、実際の `WM_SYSCOMMAND / SC_RESTORE` を送る。`deiconify()` だけで検証すると問題の経路を通らない。デスクトップ全体には操作を送らない。
+
 ## 7. TeX数式処理
 
 ### 7.1 対応構文
