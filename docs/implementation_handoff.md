@@ -359,6 +359,7 @@ LINK_VIEW_PADDING = 6ポイント
 30. 同日、[v0.1.11](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.11) を一般公開。タグは `5a8d498` を指す。学生が各指摘の修正状況を保存できる標準のPDFフォームを両形式に追加した。実装は8.5節、互換性と配布版の検証は[公開記録](windows_portable.md#v0111-の公開記録)に記載。
 31. 同日、[v0.1.12](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.12) を一般公開。タグは `40338cc` を指す。原稿の指摘があるページを前後に移動できるリンクを追加し、起動画面から自動バックアップ間隔の設定を外した。実装は8.1節、互換性と配布版の検証は[公開記録](windows_portable.md#v0112-の公開記録)に記載。
 32. 2026-12-27、[v0.1.13](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.13) を一般公開。タグは `074eea0` を指す。作業ファイルの上書き防止、長いTeXの折り返し、発行前の数式確認を追加した。実装は5.1節と8.2節、検証は[公開記録](windows_portable.md#v0113-の公開記録)に記載。
+33. 同日、[v0.1.14](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.14) を一般公開。タグは `86ed358` を指す。発行したPDFと保存先のフォルダを開くボタン、ページ番号による移動、発行中の進捗表示を追加した。実装は6.7節、検証結果は[公開記録](windows_portable.md#v0114-の公開記録)に記載。
 
 ## 13. 開発時の注意
 
