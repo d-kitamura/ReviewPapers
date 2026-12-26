@@ -315,6 +315,7 @@ LINK_VIEW_PADDING = 6ポイント
 23. 同日、[v0.1.4](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.4) を一般公開。タグは `1479195` を指す。コメントの操作履歴、間隔を指定できる自動バックアップと下書き復元を追加し、起動画面の説明文を削除した。設計は3.1・3.2節、検証結果は[公開記録](windows_portable.md#v014-の公開記録)に記載。
 24. 同日、[v0.1.5](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.5) を一般公開。タグは `3ef1175` を指す。Windowsの日本語入力でピリオドなどの半角記号が消える問題を修正した。入力処理は6.4節、検証結果は[公開記録](windows_portable.md#v015-の公開記録)に記載。
 25. 同日、[v0.1.6](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.6) を一般公開。タグは `29e0a06` を指す。PDF本文と確定済みコメントの検索、該当箇所への移動、検索結果からの編集を追加。実装は6.5節、互換性の試験と配布物は[公開記録](windows_portable.md#v016-の公開記録)に記載。
+26. 同日、[v0.1.7](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.7) を一般公開。タグは `704785b` を指す。コメントを付ける前のShift＋左右キーによる選択調整、丸数字の移動、既存範囲の両端の変更を追加。実装は6.6節、互換性と配布物の検証は[公開記録](windows_portable.md#v017-の公開記録)に記載。
 
 ## 13. 開発時の注意
 

@@ -60,6 +60,13 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.7-Windows-x64.zip -Algorithm 
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
 
+### v0.1.7 の公開記録
+
+- 2026-12-26 に [v0.1.7](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.7) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/704785b9d3da320f4f689c1b47cd80279d549fb7) は `704785b`。
+- Windows x64版は93,881,559バイト。SHA-256 は `e6ebb4f8b0d86cc7d1dcb773266042687d6bc15ff5771e2aeffdba9037ba8e4e`。下書きと公開後にZIPと検証ファイルを取得し、両方のハッシュが配布元と一致。未ログインで最新版の表示、READMEのリンク、タグのソースZIP内の主要な実装・テスト・ライセンス・配布文書も照合した。
+- Windowsで `pixi run test` の108件に成功。PixiのGUIを起動し、合成PDFとv0.1.6の作業ファイルで新操作、数式表示、保存、発行を自動検証。2組の出力を全ページ描画して確認した。v0.1.0〜v0.1.6 の各タグで作った作業ファイルに新版で変更を加え、各旧版で再保存する49通りで、原稿PDFとコメントの内容が一致した。
+- 展開した実行ファイルの起動・タイトル・終了、アイコン10サイズ、バージョン表示を検査。同梱資材で4式、4ページ、リンク8件を検証した。exe内のアプリコードをビルド用Pythonからロードした試験で61件が成功した。続けて同一プロセスでGUIを繰り返し生成する試験ではTk変数の破棄時にエラーが発生し、発行がタイムアウトした。通常起動に合わせて原稿ごとに個別のプロセス・空のプロファイル・Tkメインループで再試験し、新規PDFと旧7版の全8件で添削、保存、数式を含むPDF発行に成功。物理的にオフラインの別PCや実マウスでの手動試験は行っていない。
+
 ### v0.1.6 の公開記録
 
 - 2026-12-26 に [v0.1.6](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.6) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/29e0a06d68816e19eb90bcd7c6514eb1e76fbb32) は `29e0a06`。
