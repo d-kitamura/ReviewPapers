@@ -44,6 +44,7 @@ class CommentEditor:
         self.UI_SCALE = scale
         self._comment_dialog_geometry: str | None = None
         self._active: tk.Toplevel | None = None
+        self.read_input: Callable[[], tuple[str, str]] | None = None
 
     def resume_if_open(self) -> bool:
         """A hidden draft still owns the session, even without a Tk grab."""
@@ -55,7 +56,8 @@ class CommentEditor:
         return True
 
     def open(self, page: int, existing: CommentPin | None, selection: TextSelection | None,
-             color: str, commit: Callable[[str, str], None], remove: Callable[[], None]) -> None:
+             color: str, commit: Callable[[str, str], None], remove: Callable[[], None], *,
+             draft: CommentPin | None = None, on_close: Callable[[], None] | None = None) -> None:
         if self.resume_if_open():
             return
         dialog = tk.Toplevel(self.root)
@@ -82,7 +84,8 @@ class CommentEditor:
         pad = round(18 * self.UI_SCALE)
         ttk.Label(dialog, text=heading, width=1, style="Heading.TLabel").grid(
             row=0, column=0, sticky="ew", padx=pad, pady=(pad, 8))
-        selected = tk.StringVar(dialog, value=existing.color if existing else color)
+        initial = draft or existing
+        selected = tk.StringVar(dialog, value=initial.color if initial else color)
         style.color_picker(dialog, selected, self.UI_SCALE).grid(
             row=1, column=0, sticky="w", padx=pad, pady=(0, 8))
         panes = ttk.Panedwindow(dialog, orient="vertical")
@@ -134,8 +137,11 @@ class CommentEditor:
         panes.add(editor, weight=3)
         panes.add(preview_frame, weight=2)
 
-        if existing:
-            text_widget.insert("1.0", existing.text)
+        if initial:
+            text_widget.insert("1.0", initial.text)
+            # Undo in this window must stop at the initial or recovered text.
+            text_widget.edit_reset()
+        self.read_input = lambda: (text_widget.get("1.0", "end-1c"), selected.get())
 
         preview_status = ttk.Label(
             dialog,
@@ -221,7 +227,10 @@ class CommentEditor:
                 dialog.after_cancel(preview_poll_id[0])
             self._comment_dialog_geometry = dialog.geometry()
             self._active = None
+            self.read_input = None
             dialog.destroy()
+            if on_close:
+                on_close()
 
         def save() -> None:
             text = text_widget.get("1.0", "end-1c").strip()

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 import queue
 import sys
@@ -13,7 +15,9 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
+from packages.review import recovery
 from packages.review.editor import CommentEditor
+from packages.review.history import CommentHistory
 from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
@@ -57,9 +61,9 @@ def detect_os_scale_factor() -> float:
 
 
 class ReviewApp:
-    """A session edits exactly one manuscript. Only work files are resumable."""
+    """Edit one manuscript, opened from a PDF, a work file or a crash backup."""
 
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, *, recovery_folder: Path | None = None):
         self.root = root
         root.title(APP_TITLE)
         self.UI_SCALE = detect_os_scale_factor()
@@ -75,6 +79,13 @@ class ReviewApp:
         self._initial_view: ViewState | None = None
         self.dirty = False
         self.busy = False
+        self.recovery_folder = recovery_folder
+        minutes = recovery.minutes(recovery_folder) if recovery_folder else recovery.DEFAULT_MINUTES
+        self.interval = tk.IntVar(root, value=minutes)
+        self.backup: recovery.BackupWriter | None = None
+        self._backup_timer: str | None = None
+        self._backup_poll: str | None = None
+        self.backup_failed = False
         self.color = DEFAULT_COLOR
         self.editor = CommentEditor(root, self.UI_SCALE)
         self.doc = None
@@ -109,19 +120,159 @@ class ReviewApp:
         self.home = ttk.Frame(self.root, padding=(self.px(54), self.px(32)))
         self.home.place(relx=0.5, rely=0.5, anchor="center")
         style.paper_icon(self.home, self.UI_SCALE).pack()
-        ttk.Label(self.home, text=APP_NAME, font=("Segoe UI", 24, "bold")).pack(pady=(6, 0))
-        ttk.Label(self.home, text="PDFにコメントを付けて、添削結果を発行",
-                  style="Muted.TLabel").pack(pady=(4, self.px(24)))
+        ttk.Label(self.home, text=APP_NAME, font=("Segoe UI", 24, "bold")).pack(pady=(6, self.px(24)))
         self.open_button = ttk.Button(self.home, text="PDFを開く", width=30,
                                       style="Primary.TButton", command=self._open)
         self.open_button.pack(fill="x")
         self.resume_button = ttk.Button(self.home, text="途中から再開", command=self._resume)
         self.resume_button.pack(fill="x", pady=(self.px(10), 0))
+        settings = self._backup_settings(self.home)
+        settings.pack(pady=(self.px(16), 0))
         self.status = ttk.Label(self.home, text=HOME_VERSION, style="Muted.TLabel", anchor="center")
         self.status.pack(pady=(self.px(16), 0))
-        self.actions = [self.open_button, self.resume_button]
+        self.actions = [self.open_button, self.resume_button, settings]
         self.root.bind("<Control-o>", lambda _: self._open())
         self.open_button.focus_set()
+
+    def _backup_settings(self, parent: tk.Widget) -> ttk.Menubutton:
+        button = ttk.Menubutton(parent)
+        menu = tk.Menu(button, tearoff=False)
+        button.configure(menu=menu, text=f"自動バックアップ　{self.interval.get()}分")
+
+        def select() -> None:
+            value = self.interval.get()
+            button.configure(text=f"自動バックアップ　{value}分")
+            if self.recovery_folder:
+                try:
+                    recovery.set_minutes(self.recovery_folder, value)
+                except OSError as exc:
+                    messagebox.showwarning("自動バックアップ", f"今回のみ設定を変更します。\n{exc}",
+                                           parent=self.root)
+            self._schedule_backup()
+
+        for minutes in recovery.INTERVALS:
+            menu.add_radiobutton(label=f"{minutes}分ごと", variable=self.interval,
+                                 value=minutes, command=select)
+        return button
+
+    def offer_recovery(self) -> None:
+        if not self.recovery_folder or self.project or self.busy:
+            return
+        try:
+            paths = recovery.candidates(self.recovery_folder)
+        except OSError as exc:
+            messagebox.showwarning("バックアップを確認できません", str(exc), parent=self.root)
+            return
+        for path in paths:
+            session = recovery.Session(path)
+            try:
+                session.acquire()
+            except (OSError, ValueError):
+                continue  # Another instance is still using this manuscript.
+            keep_lock = False
+            try:
+                if not session.state.exists():
+                    continue
+                stamp = datetime.fromtimestamp(session.state.stat().st_mtime)
+                choice = messagebox.askyesnocancel(
+                    "自動バックアップから復元",
+                    f"{session.title()}　{stamp:%Y/%m/%d %H:%M}\n前回の添削を復元しますか？\n\n"
+                    "はい　原稿とコメント、入力中の下書きを開く\n"
+                    "いいえ　このバックアップを破棄する\n"
+                    "キャンセル　次回起動時まで保留する", parent=self.root)
+                if choice is False:
+                    if messagebox.askyesno("バックアップの破棄", "このバックアップを削除しますか？",
+                                           parent=self.root, default="no"):
+                        session.discard()
+                    continue
+                if choice is None:
+                    continue
+                keep_lock = True
+            except (OSError, ValueError) as exc:
+                messagebox.showwarning("バックアップを確認できません", str(exc), parent=self.root)
+                continue
+            finally:
+                if not keep_lock:
+                    session.release()
+            # Keep the original backup locked through the read and the entire
+            # recovered session. A failed restore remains available for retry.
+            def restore(snapshot: recovery.Snapshot) -> None:
+                self._start(snapshot.project, imported=True, recovered=session)
+                draft = snapshot.draft
+                if draft:
+                    pin = next((p for p in self.record.comments if p.id == draft.id), None)
+                    self._open_comment_dialog(draft.page, draft.pdf_x, draft.pdf_y, pin,
+                                              selection=draft.selection, draft=draft)
+
+            self._run("バックアップを復元中…", session.read, restore, on_error=session.release)
+            return
+
+    def _schedule_backup(self) -> None:
+        if self.backup is None:
+            return
+        if self._backup_timer:
+            self.root.after_cancel(self._backup_timer)
+        self._backup_timer = self.root.after(self.interval.get() * 60_000, self._periodic_backup)
+
+    def _periodic_backup(self) -> None:
+        self._backup_timer = None
+        self._schedule_backup()
+        if not self.busy:
+            self._checkpoint()
+
+    def _checkpoint(self) -> None:
+        if self.backup is None:
+            return
+        draft = None
+        if self.editor.read_input:
+            text, color = self.editor.read_input()
+            candidate = replace(self._editing_pin, text=text, color=color)
+            if candidate != self._editing_pin and (self._editing_existing or text):
+                draft = candidate
+        snapshot = (recovery.Snapshot.capture(self.project, self._current_view(), draft)
+                    if self.dirty or draft else None)
+        if not self.backup.submit(snapshot):
+            return
+        if not self._backup_poll:
+            self._backup_poll = self.root.after(120, self._check_backup)
+
+    def _check_backup(self) -> None:
+        future = self.backup.pending
+        if not future.done():
+            self._backup_poll = self.root.after(120, self._check_backup)
+            return
+        self._backup_poll = None
+        self.backup_failed = future.exception() is not None
+        self._save_indicator()
+
+    def _bind_history(self, window: tk.Toplevel | tk.Tk) -> None:
+        # Each toplevel has its own bind tag. Text widgets in the modal editor
+        # keep Tk's native text-level Undo and Redo bindings.
+        window.bind("<Control-z>", lambda _: self._move_history(False))
+        window.bind("<Control-y>", lambda _: self._move_history(True))
+        window.bind("<Control-Shift-Z>", lambda _: self._move_history(True))
+
+    def _move_history(self, redo: bool) -> str:
+        if self.busy or self._drag_start is not None or self.editor.resume_if_open():
+            return "break"
+        if self.history.move(self.record.comments, redo=redo):
+            if self._selection:
+                self._clear_selection()
+            self._changed()
+            self._checkpoint()
+        return "break"
+
+    def _edit_menu(self, parent: tk.Widget) -> ttk.Menubutton:
+        def update() -> None:
+            for index, redo in enumerate((False, True)):
+                menu.entryconfigure(index, state="normal" if self.history.available(redo) else "disabled")
+
+        button = ttk.Menubutton(parent, text="編集")
+        menu = tk.Menu(button, tearoff=False, postcommand=update)
+        menu.add_command(label="元に戻す", accelerator="Ctrl+Z", command=lambda: self._move_history(False))
+        menu.add_command(label="やり直す", accelerator="Ctrl+Y", command=lambda: self._move_history(True))
+        button.configure(menu=menu)
+        return button
 
     def _open(self) -> None:
         if self.busy:
@@ -157,7 +308,8 @@ class ReviewApp:
             self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
                       lambda project: self._start(project, path))
 
-    def _start(self, project: Project, path: Path | None = None, *, imported=False) -> None:
+    def _start(self, project: Project, path: Path | None = None, *, imported=False,
+               recovered: recovery.Session | None = None) -> None:
         self.doc = project.open_document()
         self.project = project
         self.record = project.record
@@ -170,15 +322,22 @@ class ReviewApp:
                 self._initial_view = view
                 self.zoom_percent = view.zoom
                 break
-        self.dirty = imported
+        self.history = CommentHistory(imported=imported)
+        self.dirty = self.history.dirty
+        if self.recovery_folder:
+            self.backup = recovery.BackupWriter(self.recovery_folder, recovered)
+            self._schedule_backup()
         if self.record.comments:
             self.color = self.record.comments[-1].color
         self.home.destroy()
         self.root.unbind("<Control-o>")
         self.root.bind("<Control-s>", lambda _: self._save())
         self.root.bind("<Control-Shift-S>", lambda _: self._save(choose=True))
+        self._bind_history(self.root)
         self._workspace()
         self._refresh()
+        if imported and not recovered:
+            self._checkpoint()
 
     def _workspace(self) -> None:
         top = ttk.Frame(self.root, padding=(self.px(16), self.px(12)))
@@ -192,7 +351,7 @@ class ReviewApp:
         save = ttk.Button(top, text="途中保存", command=self._save)
         publish = ttk.Button(top, text="コメント付きPDFを発行",
                              command=self._publish, style="Primary.TButton")
-        self.actions = [self.list_button, save, publish]
+        self.actions = [self._edit_menu(top), self.list_button, save, publish]
         for column, button in enumerate(self.actions, 1):
             button.grid(row=0, column=column, rowspan=2, padx=(self.px(8), 0))
 
@@ -207,6 +366,9 @@ class ReviewApp:
         self.zoom_label = ttk.Button(footer, text="100%", width=6, style="Small.TButton",
                                      command=lambda: self._zoom_center(100))
         self.zoom_label.pack(side="left", padx=self.px(12))
+        settings = self._backup_settings(footer)
+        settings.pack(side="right", padx=(self.px(10), 0))
+        self.actions.append(settings)
         self.status = ttk.Label(footer, style="Muted.TLabel", width=1, anchor="e")
         self.status.pack(side="right", fill="x", expand=True, padx=(10, 0))
         self._hint()
@@ -265,17 +427,23 @@ class ReviewApp:
     def _refresh(self) -> None:
         self.list_button.configure(text=f"コメント一覧  {len(self.record.comments)}")
         self.root.title(f"{'* ' if self.dirty else ''}{self.record.pdf_relpath}  —  {APP_TITLE}")
-        if self.dirty:
+        self._save_indicator()
+        self._refresh_comment_tree()
+
+    def _save_indicator(self) -> None:
+        if self.backup_failed:
+            status = "自動バックアップ失敗　途中保存してください"
+        elif self.dirty:
             status = "未保存の変更があります"
         elif self.work_path:
             status = f"保存済み　{self.work_path.name}"
         else:
             status = "新規の添削"
-        self.save_status.configure(text=status, foreground="#A04A0A" if self.dirty else style.MUTED)
-        self._refresh_comment_tree()
+        self.save_status.configure(text=status, foreground="#A04A0A"
+                                   if self.dirty or self.backup_failed else style.MUTED)
 
     def _save(self, *, choose=False, close_after=False) -> None:
-        if self.busy:
+        if self.busy or self.editor.resume_if_open():
             return
         path = self.work_path
         if not path or choose:
@@ -293,7 +461,9 @@ class ReviewApp:
         def saved(_result):
             self.work_path = path
             self._view_cache = cache_path(path)
+            self.history.mark_saved()
             self.dirty = False
+            self._checkpoint()
             self._refresh()
             if close_after:
                 self._close()
@@ -326,9 +496,18 @@ class ReviewApp:
             if self.work_path and self._view_cache:
                 remember_local(self._view_cache, self._current_view())
             self.doc.close()
+        if self.backup:
+            for timer in (self._backup_timer, self._backup_poll):
+                if timer:
+                    self.root.after_cancel(timer)
+            try:
+                self.backup.close()
+            except OSError as exc:
+                messagebox.showwarning("自動バックアップを削除できません", str(exc), parent=self.root)
         self.root.destroy()
 
-    def _run(self, message: str, operation: Callable, on_success: Callable) -> None:
+    def _run(self, message: str, operation: Callable, on_success: Callable,
+             *, on_error: Callable | None = None) -> None:
         """Pause edits while a worker owns the project. Only Tk polls the queue."""
         if self.busy:
             return
@@ -364,6 +543,8 @@ class ReviewApp:
                     raise error
                 on_success(result)
             except Exception as exc:
+                if on_error:
+                    on_error()
                 messagebox.showerror("処理を完了できませんでした", str(exc), parent=self.root)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -781,27 +962,35 @@ class ReviewApp:
 
     def _open_comment_dialog(self, page: int, pdf_x: float, pdf_y: float,
                              existing: CommentPin | None = None, *,
-                             selection: TextSelection | None = None) -> None:
-        if self.busy:
+                             selection: TextSelection | None = None,
+                             draft: CommentPin | None = None) -> None:
+        if self.busy or self.editor.resume_if_open():
             return
 
+        # The editor is modal. Keep its uncommitted input out of the record,
+        # even when the periodic backup includes it.
+        base = existing or record_mod.new_comment_pin(page, pdf_x, pdf_y, "", selection, self.color)
+        self._editing_pin = base
+        self._editing_existing = existing is not None
+
         def commit(text: str, color: str) -> None:
-            if existing:
-                existing.text, existing.color = text, color
-            else:
-                self.record.comments.append(
-                    record_mod.new_comment_pin(page, pdf_x, pdf_y, text, selection, color))
-                self.color = color
-            self._changed()
+            updated = replace(base, text=text, color=color)
+            if self.history.change(self.record.comments, existing, updated):
+                if existing is None:
+                    self.color = color
+                self._changed()
 
         def remove() -> None:
-            self.record.comments.remove(existing)
-            self._changed()
+            if existing and self.history.change(self.record.comments, existing, None):
+                self._changed()
 
-        self.editor.open(page, existing, selection, self.color, commit, remove)
+        # Checkpoint after the editor has gone away, including on Cancel.
+        # Otherwise the last periodic draft could reappear after a crash.
+        self.editor.open(page, existing, selection, self.color, commit, remove,
+                         draft=draft, on_close=self._checkpoint)
 
     def _changed(self) -> None:
-        self.dirty = True
+        self.dirty = self.history.dirty
         self._pin_centers = {}
         self._draw_pins()
         self._refresh()
@@ -843,6 +1032,7 @@ class ReviewApp:
         self.comment_tree.bind("<Double-1>", self._on_comment_double_click)
         self.comment_tree.bind("<Return>", self._on_comment_double_click)
         window.bind("<Escape>", lambda _: window.withdraw())
+        self._bind_history(window)
         self.comment_window = window
 
     def _refresh_comment_tree(self) -> None:

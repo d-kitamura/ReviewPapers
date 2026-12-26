@@ -11,6 +11,7 @@ import fitz
 
 from packages.review import __version__
 from packages.review.app import ReviewApp
+from packages.review.history import CommentHistory
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, TextSelection, load_record, new_comment_pin
 from packages.review.reportpdf import HIGHLIGHT_FILL_OPACITY, PIN_FILL_OPACITY
@@ -115,6 +116,9 @@ class ProjectTests(unittest.TestCase):
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.app = ReviewApp.__new__(ReviewApp)
+        self.app.history = CommentHistory()
+        self.app.backup = None
+        self.app.backup_failed = False
         self.app.root = Mock()
         self.app.editor = Mock()
         self.app.editor.resume_if_open.return_value = False
@@ -176,6 +180,7 @@ class SessionTests(unittest.TestCase):
     def test_edit_color_and_delete_preserve_other_comments(self):
         app = self.app
         app.editor = Mock()
+        app.editor.resume_if_open.return_value = False
         app._draw_pins = Mock()
         app._hint = Mock()
         app.color = "yellow"
