@@ -92,7 +92,7 @@ class SelectionTests(unittest.TestCase):
             pin = new_comment_pin(0, x, y, "分かる", selection)
             x, y = pin_positions([pin], self.page)[pin.id]
             record = ReviewRecord("sample", "sample", source.name, comments=[pin])
-            generate_comment_pdf(record, str(source), str(output), "Review")
+            generate_comment_pdf(record, str(source), str(output), "Review", two_up=False)
             self.assertEqual(source.read_bytes(), original)
             with fitz.open(output) as doc:
                 self.assertEqual(len(doc), 2)

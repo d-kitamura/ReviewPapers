@@ -27,7 +27,7 @@ class InterleavedTests(unittest.TestCase):
         self.record = ReviewRecord("draft", "draft", "draft.pdf")
 
     def publish(self):
-        generate_comment_pdf(self.record, self.paper.tobytes(), str(self.output), "Review")
+        generate_comment_pdf(self.record, self.paper.tobytes(), str(self.output), "Review", two_up=False)
         output = fitz.open(self.output)
         self.addCleanup(output.close)
         return output

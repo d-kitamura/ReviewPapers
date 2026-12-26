@@ -290,7 +290,7 @@ class GestureTests(unittest.TestCase):
         # Keep this test independent of the developer's TeX cache.
         again.record.comments[1].text = "Fig. 2.3"
         target = self.folder / "published.pdf"
-        again.publish(target)
+        again.publish(target, two_up=False)
         with fitz.open(target) as doc:
             self.assertEqual(len(doc[1].get_links()), 2)
             for pin in app.record.comments:

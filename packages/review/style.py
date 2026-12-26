@@ -47,6 +47,11 @@ def setup(root: tk.Tk, scale: float) -> None:
     states = [("disabled", "#88ABA9"), ("pressed", "#004F4A"), ("active", "#00847B")]
     style.map("Primary.TButton", background=states, bordercolor=states,
               lightcolor=states, darkcolor=states, foreground=[("disabled", PAPER)])
+    style.configure("Publish.TMenubutton", background=TEAL, foreground=PAPER, arrowcolor=PAPER,
+                    bordercolor=TEAL, lightcolor=TEAL, darkcolor=TEAL,
+                    padding=(round(5 * scale), 0), arrowsize=round(13 * scale))
+    style.map("Publish.TMenubutton", background=states, bordercolor=states,
+              lightcolor=states, darkcolor=states, arrowcolor=[("disabled", PAPER)])
     style.configure("Delete.TButton", foreground="#AB2A45")
     style.configure("Small.TButton", padding=(round(9 * scale), round(3 * scale)))
     style.configure("Treeview", rowheight=round(36 * scale), fieldbackground=PAPER)

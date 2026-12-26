@@ -360,9 +360,18 @@ class ReviewApp:
         publish = ttk.Button(top, text="コメント付きPDFを発行",
                              command=self._publish, style="Primary.TButton")
         find = ttk.Button(top, text="検索", width=5, command=self._open_search)
-        self.actions = [self._edit_menu(top), find, self.list_button, save, publish]
+        # Keep one-click publication. The adjacent menu changes only this
+        # export, not the project or the next click on the primary button.
+        options = ttk.Menubutton(top, style="Publish.TMenubutton", width=0, takefocus=True)
+        menu = tk.Menu(options, tearoff=False)
+        menu.add_command(label="2アップ（左に原稿・右にコメント）", command=self._publish)
+        menu.add_command(label="従来形式（原稿の次にコメント）",
+                         command=lambda: self._publish(two_up=False))
+        options.configure(menu=menu)
+        self.actions = [self._edit_menu(top), find, self.list_button, save, publish, options]
         for column, button in enumerate(self.actions, 1):
-            button.grid(row=0, column=column, rowspan=2, padx=(self.px(8), 0))
+            gap = 1 if button is options else self.px(8)
+            button.grid(row=0, column=column, rowspan=2, padx=(gap, 0), sticky="ns")
 
         footer = ttk.Frame(self.root, padding=(self.px(16), self.px(8)))
         footer.pack(side="bottom", fill="x")
@@ -547,12 +556,14 @@ class ReviewApp:
 
         self._run("作業ファイルを保存中…", lambda: self.project.save(path), saved)
 
-    def _publish(self) -> None:
+    def _publish(self, *, two_up: bool = True) -> None:
+        layout = "2アップ" if two_up else "従来形式"
+        prefix = "添削結果_2アップ_" if two_up else "添削結果_"
         name = filedialog.asksaveasfilename(
-            parent=self.root, title="コメント付きPDFの保存先を選択", defaultextension=".pdf",
-            initialfile="添削結果_" + self.record.pdf_relpath, filetypes=[("PDF", "*.pdf")])
+            parent=self.root, title=f"コメント付きPDFの保存先を選択（{layout}）", defaultextension=".pdf",
+            initialfile=prefix + self.record.pdf_relpath, filetypes=[("PDF", "*.pdf")])
         if name:
-            self._run("コメント付きPDFを発行中…", lambda: self.project.publish(Path(name)),
+            self._run("コメント付きPDFを発行中…", lambda: self.project.publish(Path(name), two_up=two_up),
                       lambda _: self.status.configure(text=f"発行しました　{Path(name).name}"))
 
     def _close(self) -> None:

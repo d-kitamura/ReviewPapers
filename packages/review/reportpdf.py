@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from dataclasses import dataclass
 from itertools import groupby
 import os
 from pathlib import Path
@@ -29,6 +31,7 @@ LIST_TOP = 83
 LIST_BOTTOM = A4_H - MARGIN
 LIST_HEIGHT = LIST_BOTTOM - LIST_TOP
 TEXT_INSET = 24
+LIST_WIDTH = A4_W - 2 * MARGIN - TEXT_INSET
 PIN_RADIUS = PIN_RADIUS_PT
 PIN_FILL_OPACITY = 0.5
 HIGHLIGHT_FILL_OPACITY = 0.35
@@ -256,17 +259,16 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
     return y
 
 
-def _new_comment_page(doc: fitz.Document, title: str, comment_title: str,
-                      original_number: int, continuation: bool) -> fitz.Page:
-    page = doc.new_page(width=A4_W, height=A4_H)
+def _draw_heading(page: fitz.Page, title: str, comment_title: str,
+                  original_number: int, continuation: bool, offset: float) -> None:
+    left = offset + MARGIN
     heading = f"原稿 {original_number}頁　{comment_title}" + ("（続き）" if continuation else "")
-    _text(page, MARGIN, 42, heading, TITLE_FONT_SIZE)
+    _text(page, left, 42, heading, TITLE_FONT_SIZE)
     # The source name is secondary and may be a very long thesis filename.
     limit = int((A4_W - 2 * MARGIN) / SMALL_FONT_SIZE)
     short_title = title if len(title) <= limit else title[:limit - 1] + "…"
-    _text(page, MARGIN, 60, short_title, SMALL_FONT_SIZE, _C_MUTED)
-    page.draw_line((MARGIN, 69), (A4_W - MARGIN, 69), color=_C_RULE, width=0.6)
-    return page
+    _text(page, left, 60, short_title, SMALL_FONT_SIZE, _C_MUTED)
+    page.draw_line((left, 69), (offset + A4_W - MARGIN, 69), color=_C_RULE, width=0.6)
 
 
 def _pin_color(pin: CommentPin) -> tuple[float, ...]:
@@ -274,21 +276,22 @@ def _pin_color(pin: CommentPin) -> tuple[float, ...]:
 
 
 def _draw_number(page: fitz.Page, point: tuple[float, float], number: int,
-                 pin: CommentPin) -> fitz.Rect:
+                 pin: CommentPin, *, scale: float = 1) -> fitz.Rect:
     """Draw identical vector circles on paper and list, including numbers above 20."""
     matrix = page.derotation_matrix
     center = fitz.Point(point) * matrix
-    page.draw_circle(center, PIN_RADIUS, fill=_pin_color(pin), color=_C_BLACK,
-                     width=0.9, fill_opacity=PIN_FILL_OPACITY)
+    radius = scale * PIN_RADIUS
+    page.draw_circle(center, radius, fill=_pin_color(pin), color=_C_BLACK,
+                     width=0.9 * scale, fill_opacity=PIN_FILL_OPACITY)
     digits = str(number)
     # Size to the inner diameter. Center the actual digit width for all lengths.
     unit_width = fitz.get_text_length(digits, fontname="helv", fontsize=1)
-    size = min(SMALL_FONT_SIZE + 1, (2 * PIN_RADIUS - 3) / unit_width)
+    size = scale * min(SMALL_FONT_SIZE + 1, (2 * PIN_RADIUS - 3) / unit_width)
     baseline = fitz.Point(point[0] - size * unit_width / 2, point[1] + 0.35 * size)
     page.insert_text(baseline * matrix, digits, fontname="helv", fontsize=size,
                      color=_C_BLACK, rotate=page.rotation)
-    return fitz.Rect(center.x - PIN_RADIUS, center.y - PIN_RADIUS,
-                     center.x + PIN_RADIUS, center.y + PIN_RADIUS)
+    return fitz.Rect(center.x - radius, center.y - radius,
+                     center.x + radius, center.y + radius)
 
 
 def _comment_parts(blocks: list[dict]):
@@ -324,84 +327,194 @@ def _comment_parts(blocks: list[dict]):
         yield part
 
 
-def _append_comments(doc: fitz.Document, original: int, entries: list[tuple[int, CommentPin]],
-                     positions: dict[str, tuple[float, float]], title: str,
-                     comment_title: str) -> dict[str, tuple[int, float]]:
-    """Append this manuscript page's list, recording the start of each comment."""
-    page = None
-    targets = {}
-    width = A4_W - 2 * MARGIN - TEXT_INSET
+@dataclass
+class _Entry:
+    """One comment (or part of a long comment) placed on one list page."""
+    number: int
+    pin: CommentPin
+    y: float
+    blocks: list[dict]
+
+
+def _paginate(entries: list[tuple[int, CommentPin]]) -> Iterator[list[_Entry]]:
+    """Share the exact line breaks and page breaks between the two formats."""
+    listing = []
     y = LIST_TOP
-    source_matrix = doc[original].derotation_matrix
     for number, pin in entries:
-        blocks, _ = _build_comment_blocks(pin.text or " ", width)
+        blocks, _ = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
         for part_index, part in enumerate(_comment_parts(blocks)):
             height = max(2 * PIN_RADIUS, sum(block["height"] for block in part))
-            if page is None or part_index or y + height > LIST_BOTTOM:
-                page = _new_comment_page(doc, title, comment_title, original + 1, page is not None)
+            if listing and (part_index or y + height > LIST_BOTTOM):
+                yield listing
+                listing = []
                 y = LIST_TOP
-            targets.setdefault(pin.id, (page.number, y - LINK_VIEW_PADDING))
-            _draw_number(page, (MARGIN + PIN_RADIUS, y + PIN_RADIUS), number, pin)
-            _draw_blocks(page, MARGIN + TEXT_INSET, y, width, part)
-
-            # On source-only continuations only the circle is clickable.
-            body_height = sum(block["height"] for block in part
-                              if block["kind"] not in {"source_label", "source_box"})
-            link_rect = fitz.Rect(MARGIN, y, A4_W - MARGIN if body_height else MARGIN + 2 * PIN_RADIUS,
-                                  y + max(2 * PIN_RADIUS, body_height))
-            cx, cy = positions[pin.id]
-            top = cy - PIN_RADIUS
-            if pin.selection:
-                top = min(top, pin.selection.rects[0][1])
-            page.insert_link({
-                "kind": fitz.LINK_GOTO, "from": link_rect, "page": original,
-                "to": fitz.Point(cx, max(0, top - LINK_VIEW_PADDING)) * source_matrix,
-            })
+            listing.append(_Entry(number, pin, y, part))
             y += height + COMMENT_GAP
-    return targets
+    if listing:
+        yield listing
+
+
+def _draw_listing(page: fitz.Page, listing: list[_Entry], offset: float,
+                  paper_number: int, paper_matrix: fitz.Matrix,
+                  positions: dict[str, tuple[float, float]],
+                  targets: dict[str, tuple[int, fitz.Point]]) -> None:
+    """Link back to the adjacent copy, including on continuation sheets."""
+    left, right = offset + MARGIN, offset + A4_W - MARGIN
+    if not listing:
+        _text(page, left, LIST_TOP + FONT_SIZE, "このページにコメントはありません。", color=_C_MUTED)
+    for index, entry in enumerate(listing):
+        pin, y = entry.pin, entry.y
+        if index:
+            # The gap follows the entire previous entry, including its TeX box.
+            rule_y = y - COMMENT_GAP / 2
+            page.draw_line((left, rule_y), (right, rule_y), color=_C_BLACK, width=0.45)
+        targets.setdefault(pin.id, (page.number, fitz.Point(left, y - LINK_VIEW_PADDING)))
+        _draw_number(page, (left + PIN_RADIUS, y + PIN_RADIUS), entry.number, pin)
+        _draw_blocks(page, left + TEXT_INSET, y, LIST_WIDTH, entry.blocks)
+
+        # Only the circle remains interactive on source-only continuations.
+        body = sum(block["height"] for block in entry.blocks
+                   if block["kind"] not in {"source_label", "source_box"})
+        rect = fitz.Rect(left, y, right if body else left + 2 * PIN_RADIUS,
+                         y + max(2 * PIN_RADIUS, body))
+        cx, cy = positions[pin.id]
+        top = cy - PIN_RADIUS
+        if pin.selection:
+            top = min(top, pin.selection.rects[0][1])
+        page.insert_link({
+            "kind": fitz.LINK_GOTO, "from": rect, "page": paper_number,
+            "to": fitz.Point(cx, max(0, top - LINK_VIEW_PADDING)) * paper_matrix,
+        })
 
 
 def _mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
                    positions: dict[str, tuple[float, float]],
-                   targets: dict[str, tuple[int, float]]) -> None:
-    # Paint all translucent selections first so neighboring markers stay readable.
-    matrix = page.derotation_matrix
+                   targets: dict[str, tuple[int, fitz.Point]],
+                   placement: fitz.Matrix = fitz.Identity) -> None:
+    # Place in displayed coordinates, then account for a rotated legacy page.
+    matrix = placement * page.derotation_matrix
     for _, pin in entries:
         if pin.selection:
             for rect in pin.selection.rects:
                 page.draw_rect(fitz.Rect(rect) * matrix, color=None, fill=_pin_color(pin),
                                fill_opacity=HIGHLIGHT_FILL_OPACITY)
     for number, pin in entries:
-        hitbox = _draw_number(page, positions[pin.id], number, pin)
-        target_page, target_y = targets[pin.id]
+        center = fitz.Point(positions[pin.id]) * placement
+        hitbox = _draw_number(page, center, number, pin, scale=placement.a)
+        target_page, point = targets[pin.id]
         page.insert_link({
-            "kind": fitz.LINK_GOTO, "from": hitbox, "page": target_page,
-            "to": fitz.Point(MARGIN, target_y),
+            "kind": fitz.LINK_GOTO, "from": hitbox, "page": target_page, "to": point,
         })
 
 
+def _fit_left(bounds: fitz.Rect) -> fitz.Matrix:
+    """Map displayed manuscript points to the left half without distortion."""
+    scale = min(A4_W / bounds.width, A4_H / bounds.height)
+    return fitz.Matrix(scale, 0, 0, scale, (A4_W - bounds.width * scale) / 2,
+                       (A4_H - bounds.height * scale) / 2)
+
+
+def _place_paper(sheet: fitz.Page, original: fitz.Page, placement: fitz.Matrix) -> None:
+    frame = original.rect * placement
+    rotation = original.rotation
+    # show_pdf_page imports the unrotated content stream. Apply /Rotate
+    # explicitly so cropped and rotated originals match the editor's viewport.
+    if rotation:
+        original.set_rotation(0)
+    try:
+        if original.get_contents():
+            sheet.show_pdf_page(frame, original.parent, original.number, rotate=-rotation)
+    finally:
+        if rotation:
+            original.set_rotation(rotation)
+    sheet.draw_line((A4_W, 0), (A4_W, A4_H), color=_C_RULE, width=0.7)
+
+
+def _copy_paper_links(source: fitz.Document, doc: fitz.Document,
+                      sections: list[list[int]], placements: list[fitz.Matrix]) -> None:
+    """Form XObjects do not carry links. Remap after every sheet is known."""
+    for original, sheets in enumerate(sections):
+        for link in source[original].get_links():
+            if "from" not in link:
+                continue
+            rect = (link["from"] & source[original].rect) * placements[original]
+            if rect.is_empty:
+                continue
+            if link["kind"] == fitz.LINK_URI:
+                action = {"kind": fitz.LINK_URI, "uri": link["uri"]}
+            elif (link["kind"] in (fitz.LINK_GOTO, fitz.LINK_NAMED)
+                  and 0 <= link.get("page", -1) < len(sections)):
+                dest = link["page"]
+                point = link.get("to", fitz.Point()) * placements[dest]
+                action = {"kind": fitz.LINK_GOTO, "page": sections[dest][0], "to": point,
+                          "zoom": link.get("zoom", 0)}
+            else:
+                continue
+            for index in sheets:
+                doc[index].insert_link({"from": rect, **action})
+
+
 def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_path: str,
-                         title: str, comment_title: str = "コメント一覧") -> None:
-    """Interleave each annotated original page and its own linked comments."""
-    with fitz.open() as doc:
-        # Copy all originals together. Copying one page at a time loses links
-        # between manuscript pages. Reorder page objects only after linking.
-        with pdfview.open_pdf(pdf_path) as source:
-            doc.insert_pdf(source)
-        order = [[i] for i in range(len(doc))]
+                         title: str, comment_title: str = "コメント一覧", *,
+                         two_up: bool = True) -> None:
+    """Publish side by side by default, or insert separate legacy list pages."""
+    with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
+        groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
         for original, group in groupby(numbered, key=lambda entry: entry[1].page):
-            if not 0 <= original < len(order):
+            if not 0 <= original < len(source):
                 raise ValueError("コメントに対応する原稿ページがありません。")
-            entries = list(group)
-            positions = pin_positions([pin for _, pin in entries], doc[original])
-            start = len(doc)
-            targets = _append_comments(doc, original, entries, positions, title, comment_title)
-            order[original].extend(range(start, len(doc)))
-            # Adding pages invalidates existing PyMuPDF Page handles.
-            _mark_original(doc[original], entries, positions, targets)
-        if record.comments:
-            doc.select([index for section in order for index in section])
+            groups[original] = list(group)
+
+        if two_up:
+            # Preserve visible annotation and form appearances in the review
+            # copy. This document lives in memory and is never saved in place.
+            if source.has_annots() or source.is_form_pdf:
+                source.bake()
+        else:
+            # Copy together to keep original manuscript links and annotations.
+            doc.insert_pdf(source)
+
+        sections = []
+        placements = []
+        for original, paper in enumerate(source):
+            entries = groups.get(original, [])
+            positions = pin_positions([pin for _, pin in entries], paper)
+            targets = {}
+            sheets = []
+            placement = _fit_left(paper.rect) if two_up else fitz.Identity
+            placements.append(placement)
+            offset = A4_W if two_up else 0
+            # A page without comments still occupies exactly one sheet.
+            lists = _paginate(entries) if entries else ([[]] if two_up else [])
+            for listing in lists:
+                page = doc.new_page(width=offset + A4_W, height=A4_H)
+                if two_up:
+                    # PyMuPDF detects font names inside imported forms too.
+                    # Install our own resources first or a manuscript's /helv
+                    # may leave the sheet without a font for its numbers.
+                    if listing or not _FONT_FILE:
+                        page.insert_font(fontname="helv")
+                    if any(block["kind"] == "source_box" for item in listing for block in item.blocks):
+                        page.insert_font(fontname="cour")
+                    if _FONT_FILE:
+                        page.insert_font(fontname=_FONT_NAME, fontfile=_FONT_FILE)
+                    _place_paper(page, paper, placement)
+                _draw_heading(page, title, comment_title, original + 1, bool(sheets), offset)
+                _draw_listing(page, listing, offset, page.number if two_up else original,
+                              placement if two_up else paper.derotation_matrix, positions, targets)
+                sheets.append(page.number)
+
+            # All copies carry every marker. A marker always points to the
+            # first part of its comment, even when it is on a different sheet.
+            for index in sheets if two_up else [original]:
+                _mark_original(doc[index], entries, positions, targets, placement)
+            sections.append(sheets if two_up else [original, *sheets])
+
+        if two_up:
+            _copy_paper_links(source, doc, sections, placements)
+        elif record.comments:
+            doc.select([index for section in sections for index in section])
         output_dir = os.path.dirname(output_path)
         if output_dir:
             os.makedirs(output_dir, exist_ok=True)

@@ -96,6 +96,16 @@ def verify(app: Path, work: Path) -> None:
         output = home / "添削結果.pdf"
         reopened.publish(output)
         with fitz.open(output) as doc:
+            assert len(doc) == 2
+            for index, sheet in enumerate(doc):
+                assert sheet.rect.width > sheet.rect.height
+                assert f"Sample {index + 1}" in sheet.get_text()
+                assert "数式を確認" in sheet.get_text() and "エラー" not in sheet.get_text()
+                assert len(sheet.get_links()) == 4
+                assert all(link["page"] == index for link in sheet.get_links())
+            assert INLINE in doc[0].get_text()
+        reopened.publish(output, two_up=False)
+        with fitz.open(output) as doc:
             assert len(doc) == 4
             for index in (1, 3):
                 text = doc[index].get_text()
@@ -107,7 +117,7 @@ def verify(app: Path, work: Path) -> None:
             assert INLINE in doc[1].get_text()
         assert list(home.rglob("*.fmt")), "No fresh Tectonic format"
         assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 4
-        print("Offline resources OK: 4 formulas, RPS round trip, 4 pages and 8 links.")
+        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages and 16 links.")
 
 
 if __name__ == "__main__":

@@ -110,7 +110,7 @@ class Project:
                 archive.writestr("review.json", json.dumps(data, ensure_ascii=False))
                 archive.writestr("original.pdf", self.pdf)
 
-    def publish(self, path: Path) -> None:
+    def publish(self, path: Path, *, two_up: bool = True) -> None:
         if path.suffix.lower() != ".pdf":
             raise ValueError("発行先には拡張子 .pdf を指定してください。")
         # After a portable file has moved, the original absolute path may
@@ -121,4 +121,5 @@ class Project:
             raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
         with _atomic_output(path) as temporary:
             reportpdf.generate_comment_pdf(
-                self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}")
+                self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}",
+                two_up=two_up)

@@ -101,7 +101,7 @@ class WindowsInputTests(unittest.TestCase):
             restored.publish(report)
             with fitz.open(report) as doc:
                 # The PDF font may map its space glyph to a non-breaking space.
-                lines = doc[1].get_text().replace("\u00a0", " ").splitlines()
+                lines = doc[0].get_text().replace("\u00a0", " ").splitlines()
                 self.assertIn("Fig. 2.3", lines)
 
     def test_ime_does_not_delete_following_text_or_move_the_caret(self):

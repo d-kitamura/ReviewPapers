@@ -118,7 +118,7 @@ class ReportPdfTests(unittest.TestCase):
             record.comments.append(new_comment_pin(0, 120, 160, tex_comment))
             cache = os.path.join(directory, "tex-cache")
             with patch("packages.review.texrender.default_cache_dir", return_value=cache):
-                generate_comment_pdf(record, source_path, output_path, "Review comments")
+                generate_comment_pdf(record, source_path, output_path, "Review comments", two_up=False)
 
             with fitz.open(output_path) as result:
                 self.assertEqual(len(result), 2)

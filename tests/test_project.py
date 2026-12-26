@@ -97,7 +97,7 @@ class ProjectTests(unittest.TestCase):
         output = self.folder / "学生用.pdf"
         project = Project.load(self.work)
         for _ in range(2):
-            project.publish(output)
+            project.publish(output, two_up=False)
         self.assertEqual(self.source.read_bytes(), self.project.pdf)
         self.assertEqual(set(self.folder.iterdir()), {self.source, self.work, output})
         with fitz.open(output) as result:
