@@ -1,0 +1,119 @@
+"""A portable review consists of the exact PDF being viewed and editable notes."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
+import json
+import math
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from zipfile import ZIP_STORED, ZipFile
+
+from packages.review import pdfview, reportpdf
+from packages.review.record import ReviewRecord, decode_record
+
+EXTENSION = ".rps"
+FORMAT_VERSION = 1
+
+
+@contextmanager
+def _atomic_output(path: Path):
+    """Keep a previous save intact even if generation or replacement fails."""
+    with NamedTemporaryFile(dir=path.parent, suffix=path.suffix, delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        yield temporary
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _check_annotations(doc, record: ReviewRecord) -> None:
+    """Reject invalid coordinates before creating Canvas images or PDF links."""
+    seen = set()
+    for pin in record.comments:
+        if (not isinstance(pin.id, str) or not pin.id or pin.id in seen
+                or not isinstance(pin.text, str) or not isinstance(pin.page, int)
+                or not 0 <= pin.page < len(doc)):
+            raise ValueError("コメントの番号、本文またはページが不正です。")
+        seen.add(pin.id)
+        bounds = doc[pin.page].rect
+        if not (0 <= pin.pdf_x <= bounds.width and 0 <= pin.pdf_y <= bounds.height):
+            raise ValueError("原稿の外にコメントがあります。原稿の版をご確認ください。")
+        if pin.selection:
+            if not isinstance(pin.selection.text, str):
+                raise ValueError("選択した文字列が不正です。")
+            for x0, y0, x1, y1 in pin.selection.rects:
+                if not (all(math.isfinite(v) for v in (x0, y0, x1, y1))
+                        and 0 < x1 - x0 <= bounds.width + 2
+                        and 0 < y1 - y0 <= bounds.height + 2
+                        and x0 < bounds.width and y0 < bounds.height and x1 > 0 and y1 > 0):
+                    raise ValueError("選択範囲が原稿と一致しません。")
+
+
+@dataclass
+class Project:
+    # Keep one immutable snapshot. Moving or replacing the source PDF during
+    # a review cannot change the pages underneath the saved coordinates.
+    pdf: bytes
+    record: ReviewRecord
+    source_path: Path | None = None
+
+    @classmethod
+    def from_pdf(cls, path: Path, legacy: ReviewRecord | None = None) -> Project:
+        record = legacy or ReviewRecord(path.stem, path.stem, path.name, path.stat().st_mtime)
+        record.pdf_relpath = path.name
+        return cls(path.read_bytes(), record, path)
+
+    @classmethod
+    def load(cls, path: Path) -> Project:
+        # Never extract user-provided paths. This format deliberately only
+        # stores uncompressed members, so an archive cannot expand on read.
+        with ZipFile(path) as archive:
+            for name in ("review.json", "original.pdf"):
+                info = archive.getinfo(name)
+                if info.compress_type != ZIP_STORED or info.file_size != info.compress_size:
+                    raise ValueError("作業ファイルの保存形式が異なります。")
+            data = json.loads(archive.read("review.json"))
+            if data.get("version") != FORMAT_VERSION:
+                raise ValueError("このバージョンの作業ファイルには対応していません。")
+            record = decode_record(data["record"])
+            name = record.pdf_relpath
+            if Path(name).name != name or Path(name).suffix.lower() != ".pdf":
+                raise ValueError("原稿名が不正です。")
+            return cls(archive.read("original.pdf"), record)
+
+    def open_document(self):
+        doc = pdfview.open_pdf(self.pdf)
+        try:
+            if doc.needs_pass or not doc.is_pdf or not len(doc):
+                raise ValueError("パスワードのない、1ページ以上のPDFを指定してください。")
+            _check_annotations(doc, self.record)
+        except Exception:
+            doc.close()
+            raise
+        return doc
+
+    def save(self, path: Path) -> None:
+        if path.suffix.lower() != EXTENSION:
+            raise ValueError(f"途中保存の拡張子は {EXTENSION} を指定してください。")
+        data = {"version": FORMAT_VERSION, "record": asdict(self.record)}
+        with _atomic_output(path) as temporary:
+            with ZipFile(temporary, "w", compression=ZIP_STORED) as archive:
+                archive.writestr("review.json", json.dumps(data, ensure_ascii=False))
+                archive.writestr("original.pdf", self.pdf)
+
+    def publish(self, path: Path) -> None:
+        if path.suffix.lower() != ".pdf":
+            raise ValueError("発行先には拡張子 .pdf を指定してください。")
+        # After a portable file has moved, the original absolute path may
+        # be unknown. Protect identical originals regardless of their name.
+        if ((self.source_path and path.resolve() == self.source_path.resolve())
+                or (path.exists() and path.stat().st_size == len(self.pdf)
+                    and path.read_bytes() == self.pdf)):
+            raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
+        with _atomic_output(path) as temporary:
+            reportpdf.generate_comment_pdf(
+                self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}")

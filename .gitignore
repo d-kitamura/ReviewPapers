@@ -6,6 +6,8 @@ __pycache__/
 
 # Generated and private review data
 *.pdf
+*.rps
+review_results/
 *.png
 *.jpg
 *.svg

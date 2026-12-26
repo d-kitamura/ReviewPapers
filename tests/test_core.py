@@ -122,13 +122,13 @@ class ReportPdfTests(unittest.TestCase):
 
             with fitz.open(output_path) as result:
                 self.assertEqual(len(result), 2)
-                self.assertGreaterEqual(len(result[0].get_links()), 1)
                 self.assertGreaterEqual(len(result[1].get_links()), 1)
-                self.assertIn(r"$\bm{x}_{ij}=\bm{A}_i\bm{s}_{ij}$", result[0].get_text())
-                self.assertGreaterEqual(len(result[0].get_xobjects()), 1)
+                self.assertGreaterEqual(len(result[0].get_links()), 1)
+                self.assertIn(r"$\bm{x}_{ij}=\bm{A}_i\bm{s}_{ij}$", result[1].get_text())
+                self.assertGreaterEqual(len(result[1].get_xobjects()), 1)
 
-                comment_link = result[0].get_links()[0]
-                pin_link = result[1].get_links()[0]
+                comment_link = result[1].get_links()[0]
+                pin_link = result[0].get_links()[0]
                 self.assertAlmostEqual(
                     comment_link["to"].y,
                     160 - PIN_RADIUS - LINK_VIEW_PADDING,
@@ -139,16 +139,16 @@ class ReportPdfTests(unittest.TestCase):
                 )
 
                 source_boxes = [
-                    drawing["rect"] for drawing in result[0].get_drawings()
+                    drawing["rect"] for drawing in result[1].get_drawings()
                     if drawing.get("fill")
                     and all(abs(channel - 0.95) < 0.01 for channel in drawing["fill"])
                 ]
                 self.assertEqual(len(source_boxes), 1)
-                for link in result[0].get_links():
+                for link in result[1].get_links():
                     self.assertFalse(link["from"].intersects(source_boxes[0]))
 
                 pin_drawings = [
-                    drawing for drawing in result[1].get_drawings()
+                    drawing for drawing in result[0].get_drawings()
                     if drawing.get("fill")
                     and tuple(round(channel, 1) for channel in drawing["fill"])
                     == (1.0, 0.9, 0.2)

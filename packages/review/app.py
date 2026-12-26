@@ -2,24 +2,28 @@
 
 from __future__ import annotations
 
-import os
+from collections.abc import Callable
+from pathlib import Path
 import queue
 import sys
 import threading
 import tkinter as tk
-import webbrowser
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from packages.review import pdfview, record as record_mod, texrender
-from packages.review.domain import ReviewDomain, Target
-from packages.review.record import CommentPin, ReviewRecord
+from packages.review import pdfview, record as record_mod, style
+from packages.review.editor import CommentEditor
+from packages.review.project import EXTENSION, Project
+from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
+from packages.review.selection import PIN_RADIUS_PT, PageText, Position, pin_positions, selection_anchor
 
 PIN_RADIUS = 10
 PAGE_GAP_PX = 16
 RESIZE_DEBOUNCE_MS = 150
 DRAG_THRESHOLD_PX = 4
+ZOOM_LEVELS = (50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 350, 400)
+CONTROL_MASK = 0x0004
 
 
 def ensure_dpi_awareness() -> None:
@@ -45,196 +49,383 @@ def detect_os_scale_factor() -> float:
 
 
 class ReviewApp:
-    UI_FONT_FAMILY = "03スマートフォントUI"
+    """A session edits exactly one manuscript. Only work files are resumable."""
 
-    def __init__(self, root: tk.Tk, domain: ReviewDomain):
+    def __init__(self, root: tk.Tk):
         self.root = root
-        self.domain = domain
-        root.title(domain.window_title)
+        root.title("ReviewPapers")
         self.UI_SCALE = detect_os_scale_factor()
-        self._apply_ui_scale()
-        root.geometry(f"{int(1200 * self.UI_SCALE)}x{int(760 * self.UI_SCALE)}")
-
-        self.targets: list[Target] = []
-        self.current_target: Target | None = None
-        self.current_pdf_path: str | None = None
+        style.setup(root, self.UI_SCALE)
+        width = min(self.px(1040), int(root.winfo_screenwidth() * 0.92))
+        height = min(self.px(800), int(root.winfo_screenheight() * 0.86))
+        root.geometry(f"{width}x{height}")
+        root.minsize(min(self.px(720), width), min(self.px(460), height))
+        root.protocol("WM_DELETE_WINDOW", self._close)
+        self.project: Project | None = None
+        self.work_path: Path | None = None
+        self.dirty = False
+        self.busy = False
+        self.color = DEFAULT_COLOR
+        self.editor = CommentEditor(root, self.UI_SCALE)
         self.doc = None
         self.page_index = 0
+        self.zoom_percent = 100  # Relative to fit-to-width, not the PDF's physical size.
         self.zoom = 1.0
         self.record: ReviewRecord | None = None
         self.page_layout: list[dict] = []
-        self._photos: list[ImageTk.PhotoImage] = []
+        self._photos: dict[int, ImageTk.PhotoImage] = {}
+        self._rendered_bounds: dict[int, tuple[int, int, int, int]] = {}
+        self._pointer: tuple[int, int] | None = None
         self._resize_after_id: str | None = None
         self._drag_start: tuple[int, int] | None = None
         self._is_dragging = False
-        self._target_status: dict[str, str] = {}
+        self._text_page: int | None = None
+        self._page_text: PageText | None = None
+        self._selection_start: Position | None = None
+        self._selection_end: Position | None = None
+        self._selection: TextSelection | None = None
+        self._highlight_photos: list[ImageTk.PhotoImage] = []
+        self._pin_centers: dict[str, tuple[float, float]] = {}
+        self._selection_photos: list[ImageTk.PhotoImage] = []
         self.comment_window: tk.Toplevel | None = None
-        self._comment_dialog_geometry: str | None = None
-        self._worker: threading.Thread | None = None
+        self._welcome()
 
-        self._build_ui()
-        self._build_comment_window()
-        self._load_targets()
+    def px(self, value: int) -> int:
+        return round(value * self.UI_SCALE)
 
-    def _apply_ui_scale(self) -> None:
-        import tkinter.font as tkfont
-        if self.UI_FONT_FAMILY in tkfont.families(self.root):
-            for name in tkfont.names(self.root):
-                tkfont.nametofont(name).configure(family=self.UI_FONT_FAMILY)
-        self.root.option_add("*TCombobox*Listbox.font", tkfont.nametofont("TkDefaultFont"))
-        linespace = tkfont.nametofont("TkDefaultFont").metrics("linespace")
-        ttk.Style(self.root).configure("Treeview", rowheight=linespace + int(8 * self.UI_SCALE))
+    def _welcome(self) -> None:
+        self.home = ttk.Frame(self.root, padding=(self.px(54), self.px(32)))
+        self.home.place(relx=0.5, rely=0.5, anchor="center")
+        style.paper_icon(self.home, self.UI_SCALE).pack()
+        ttk.Label(self.home, text="ReviewPapers", font=("Segoe UI", 24, "bold")).pack(pady=(6, 0))
+        ttk.Label(self.home, text="PDFにコメントを付けて、添削結果を発行",
+                  style="Muted.TLabel").pack(pady=(4, self.px(24)))
+        self.open_button = ttk.Button(self.home, text="PDFを開く", width=30,
+                                      style="Primary.TButton", command=self._open)
+        self.open_button.pack(fill="x")
+        self.resume_button = ttk.Button(self.home, text="途中から再開", command=self._resume)
+        self.resume_button.pack(fill="x", pady=(self.px(10), 0))
+        self.status = ttk.Label(self.home, style="Muted.TLabel")
+        self.status.pack(pady=(10, 0))
+        self.actions = [self.open_button, self.resume_button]
+        self.root.bind("<Control-o>", lambda _: self._open())
+        self.open_button.focus_set()
 
-    def _build_ui(self) -> None:
-        top = ttk.Frame(self.root, padding=8)
+    def _open(self) -> None:
+        if self.busy:
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="原稿PDFを開く",
+                                          filetypes=[("PDF", "*.pdf")])
+        if path:
+            self._run("PDFを読み込み中…", lambda: Project.from_pdf(Path(path)), self._start)
+
+    def _resume(self) -> None:
+        name = filedialog.askopenfilename(
+            parent=self.root, title="途中から再開",
+            filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION), ("旧版のコメント", "*.json")])
+        if not name:
+            return
+        path = Path(name)
+        if path.suffix.lower() == ".json":
+            # Never follow a path supplied by an imported JSON file.
+            pdf = filedialog.askopenfilename(parent=self.root, title="旧版の記録に対応する原稿PDFを選択",
+                                             initialdir=path.parent, filetypes=[("PDF", "*.pdf")])
+            if not pdf:
+                return
+
+            def import_legacy():
+                record = record_mod.load_record(str(path))
+                if record is None:
+                    raise FileNotFoundError(path)
+                return Project.from_pdf(Path(pdf), record)
+
+            self._run("コメントを読み込み中…", import_legacy,
+                      lambda project: self._start(project, imported=True))
+        else:
+            self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
+                      lambda project: self._start(project, path))
+
+    def _start(self, project: Project, path: Path | None = None, *, imported=False) -> None:
+        self.doc = project.open_document()
+        self.project = project
+        self.record = project.record
+        self.work_path = path
+        self.dirty = imported
+        if self.record.comments:
+            self.color = self.record.comments[-1].color
+        self.home.destroy()
+        self.root.unbind("<Control-o>")
+        self.root.bind("<Control-s>", lambda _: self._save())
+        self.root.bind("<Control-Shift-S>", lambda _: self._save(choose=True))
+        self._workspace()
+        self._refresh()
+
+    def _workspace(self) -> None:
+        top = ttk.Frame(self.root, padding=(self.px(16), self.px(12)))
         top.pack(fill="x")
-        ttk.Label(top, text=f"{self.domain.target_label}:").grid(row=0, column=0, sticky="w", padx=(0, 6))
-        self.target_cb = ttk.Combobox(top, state="readonly", width=36)
-        self.target_cb.grid(row=0, column=1, sticky="w")
-        self.target_cb.bind("<<ComboboxSelected>>", self._on_target_selected)
+        top.columnconfigure(0, weight=1)
+        title = ttk.Label(top, text=self.record.pdf_relpath, width=1, style="Heading.TLabel")
+        title.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        self.save_status = ttk.Label(top, width=1, style="Muted.TLabel")
+        self.save_status.grid(row=1, column=0, sticky="ew", padx=(0, 10))
+        self.list_button = ttk.Button(top, command=self._show_comment_window)
+        save = ttk.Button(top, text="途中保存", command=self._save)
+        publish = ttk.Button(top, text="コメント付きPDFを発行",
+                             command=self._publish, style="Primary.TButton")
+        self.actions = [self.list_button, save, publish]
+        for column, button in enumerate(self.actions, 1):
+            button.grid(row=0, column=column, rowspan=2, padx=(self.px(8), 0))
 
-        nav = ttk.Frame(top)
-        nav.grid(row=0, column=2, padx=(16, 0))
-        ttk.Button(nav, text="◀", width=3, command=lambda: self._scroll_to_page(-1)).pack(side="left")
-        self.page_label = ttk.Label(nav, text="- / -", width=10, anchor="center")
-        self.page_label.pack(side="left", padx=4)
-        ttk.Button(nav, text="▶", width=3, command=lambda: self._scroll_to_page(1)).pack(side="left")
+        footer = ttk.Frame(self.root, padding=(self.px(16), self.px(8)))
+        footer.pack(side="bottom", fill="x")
+        for label, direction in [("‹", -1), ("›", 1)]:
+            ttk.Button(footer, text=label, width=2, style="Small.TButton",
+                       command=lambda d=direction: self._scroll_to_page(d)).pack(side="left")
+            if direction == -1:
+                self.page_label = ttk.Label(footer, text="1 / 1", width=10, anchor="center")
+                self.page_label.pack(side="left", padx=4)
+        self.zoom_label = ttk.Button(footer, text="100%", width=6, style="Small.TButton",
+                                     command=lambda: self._zoom_center(100))
+        self.zoom_label.pack(side="left", padx=self.px(12))
+        self.status = ttk.Label(footer, style="Muted.TLabel", width=1, anchor="e")
+        self.status.pack(side="right", fill="x", expand=True, padx=(10, 0))
+        self._hint()
 
-        body = ttk.Frame(self.root, padding=(8, 0, 8, 8))
+        body = tk.Frame(self.root, background=style.CANVAS, padx=self.px(16), pady=self.px(10))
         body.pack(fill="both", expand=True)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
-        self.canvas = tk.Canvas(body, bg="#808080")
+        self.canvas = tk.Canvas(body, bg=style.CANVAS, highlightthickness=0, cursor="arrow")
         self.vsb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
-        hsb = ttk.Scrollbar(body, orient="horizontal", command=self.canvas.xview)
-        self.canvas.configure(yscrollcommand=self._on_canvas_yscroll, xscrollcommand=hsb.set,
-                              yscrollincrement=int(20 * self.UI_SCALE))
+        self.hsb = ttk.Scrollbar(body, orient="horizontal", command=self.canvas.xview)
+        # Use pixel increments so zooming does not snap to a 20-pixel scroll grid.
+        self.canvas.configure(yscrollcommand=self._on_canvas_yscroll,
+                              xscrollcommand=self._on_canvas_xscroll,
+                              xscrollincrement=1, yscrollincrement=1)
         self.canvas.grid(row=0, column=0, sticky="nsew")
-        self.vsb.grid(row=0, column=1, sticky="ns")
-        hsb.grid(row=1, column=0, sticky="ew")
+        self.vsb.grid(row=0, column=1, sticky="ns", padx=(self.px(8), 0))
         self.canvas.bind("<ButtonPress-1>", self._on_canvas_button_press)
         self.canvas.bind("<B1-Motion>", self._on_canvas_b1_motion)
         self.canvas.bind("<ButtonRelease-1>", self._on_canvas_button_release)
+        self.canvas.bind("<Motion>", self._on_hover)
+        self.canvas.bind("<Enter>", self._on_hover)
+        self.canvas.bind("<Leave>", self._on_leave)
         self.canvas.bind("<MouseWheel>", self._on_mousewheel)
+        if self.root.tk.call("tk", "windowingsystem") == "x11":
+            self.canvas.bind("<Button-4>", self._on_mousewheel)
+            self.canvas.bind("<Button-5>", self._on_mousewheel)
+        self.root.bind("<Control-0>", lambda _: self._zoom_center(100))
+        for key in ("plus", "equal", "KP_Add"):
+            self.root.bind(f"<Control-{key}>", lambda _: self._zoom_center(self._next_zoom(1)))
+        for key in ("minus", "KP_Subtract"):
+            self.root.bind(f"<Control-{key}>", lambda _: self._zoom_center(self._next_zoom(-1)))
         self.canvas.bind("<Configure>", self._on_canvas_configure)
+        # A native Windows popup can replay the dismissing click to the canvas.
+        # Keep this one-action menu inside Tk and own the entire outside press.
+        self._selection_menu = ttk.Button(self.canvas, text="コメントをつける",
+                                          cursor="arrow", command=self._comment_selection)
+        self._selection_menu.bind("<ButtonPress>", self._on_menu_press)
+        self._selection_menu.bind("<Escape>", lambda _: self._clear_selection())
+        self._selection_menu.bind("<Return>", lambda _: self._comment_selection())
+        self._selection_menu.bind("<FocusOut>", lambda _: self._clear_selection())
 
-        bottom = ttk.Frame(self.root, padding=8)
-        bottom.pack(fill="x")
-        ttk.Button(bottom, text="コメント一覧表示", command=self._show_comment_window).pack(side="left")
-        for index, (label, callback) in enumerate(self.domain.actions()):
-            ttk.Button(bottom, text=label, command=lambda cb=callback: cb(self)).pack(
-                side="left", padx=((16 if index == 0 else 8), 0))
-        self.status = ttk.Label(bottom, text="準備完了", anchor="e")
-        self.status.pack(side="right")
+    def _hint(self) -> None:
+        self.status.configure(text="クリックで位置指定　・　ドラッグで文字選択　・　Ctrl＋ホイールで拡大縮小")
 
-    def _load_targets(self) -> None:
-        try:
-            self.targets = self.domain.load_targets()
-        except Exception as exc:
-            messagebox.showerror(f"{self.domain.target_label}一覧の読み込みエラー", str(exc))
-            self.targets = []
-        self._refresh_target_labels()
-        if self.targets:
-            self.target_cb.current(0)
-            self._load_target(self.targets[0])
+    def _refresh(self) -> None:
+        self.list_button.configure(text=f"コメント一覧  {len(self.record.comments)}")
+        self.root.title(f"{'* ' if self.dirty else ''}{self.record.pdf_relpath}  —  ReviewPapers")
+        if self.dirty:
+            status = "未保存の変更があります"
+        elif self.work_path:
+            status = f"保存済み　{self.work_path.name}"
         else:
-            self.target_cb.set("")
-            self.record = None
-            self._clear_canvas("原稿PDFが見つかりません。")
-            self._refresh_comment_tree()
+            status = "新規の添削"
+        self.save_status.configure(text=status, foreground="#A04A0A" if self.dirty else style.MUTED)
+        self._refresh_comment_tree()
 
-    def _target_label(self, target: Target) -> str:
-        return f"{target.display}{self._target_status.get(target.id, '')}"
+    def _save(self, *, choose=False, close_after=False) -> None:
+        if self.busy:
+            return
+        path = self.work_path
+        if not path or choose:
+            name = filedialog.asksaveasfilename(
+                parent=self.root, title="原稿とコメントを途中保存",
+                initialfile=Path(self.record.pdf_relpath).stem + EXTENSION,
+                defaultextension=EXTENSION, filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION)])
+            if not name:
+                return
+            path = Path(name)
 
-    def _refresh_target_labels(self) -> None:
-        self._target_status = {}
-        for target in self.targets:
-            pdf = self.domain.pdf_path(target)
-            if not pdf:
-                status = self.domain.status_labels["missing"]
-            else:
-                record_path = self.domain.record_path(target)
-                if not os.path.exists(record_path):
-                    status = self.domain.status_labels["unrecorded"]
-                elif record_mod.issued_status(record_path):
-                    status = self.domain.status_labels["unissued"]
-                else:
-                    status = ""
-            self._target_status[target.id] = status
-        self.target_cb.configure(values=[self._target_label(target) for target in self.targets])
-        if self.current_target:
-            index = next((i for i, target in enumerate(self.targets)
-                          if target.id == self.current_target.id), -1)
-            if index >= 0:
-                self.target_cb.current(index)
+        def saved(_result):
+            self.work_path = path
+            self.dirty = False
+            self._refresh()
+            if close_after:
+                self._close()
 
-    def _on_target_selected(self, _event=None) -> None:
-        index = self.target_cb.current()
-        if 0 <= index < len(self.targets):
-            self._load_target(self.targets[index])
+        self._run("作業ファイルを保存中…", lambda: self.project.save(path), saved)
 
-    def _load_target(self, target: Target) -> None:
+    def _publish(self) -> None:
+        name = filedialog.asksaveasfilename(
+            parent=self.root, title="コメント付きPDFの保存先を選択", defaultextension=".pdf",
+            initialfile="添削結果_" + self.record.pdf_relpath, filetypes=[("PDF", "*.pdf")])
+        if name:
+            self._run("コメント付きPDFを発行中…", lambda: self.project.publish(Path(name)),
+                      lambda _: self.status.configure(text=f"発行しました　{Path(name).name}"))
+
+    def _close(self) -> None:
+        if self.busy:
+            return
+        if self.dirty:
+            choice = messagebox.askyesnocancel(
+                "途中保存", "編集を再開できるように、作業ファイルを保存して終了しますか？\n"
+                "「いいえ」を選ぶと、未保存の変更は失われます。発行済みのPDFは残ります。",
+                parent=self.root)
+            if choice is None:
+                return
+            if choice:
+                self._save(close_after=True)
+                return
         if self.doc is not None:
             self.doc.close()
-        self.current_target = target
-        self.doc = None
-        self.current_pdf_path = None
-        self.page_index = 0
-        pdf_path = self.domain.pdf_path(target)
-        if not pdf_path:
-            self.record = None
-            self._clear_canvas("この原稿のPDFが見つかりません。")
-            self._refresh_comment_tree()
+        self.root.destroy()
+
+    def _run(self, message: str, operation: Callable, on_success: Callable) -> None:
+        """Pause edits while a worker owns the project. Only Tk polls the queue."""
+        if self.busy:
             return
-        self.current_pdf_path = pdf_path
-        self.doc = pdfview.open_pdf(pdf_path)
-        record_path = self.domain.record_path(target)
-        self.record = self.domain.load_record(record_path)
-        if self.record is None:
-            self.record = self.domain.new_record(target, pdf_path)
-        self._refresh_comment_tree()
-        self._rebuild_page_layout()
+        self.busy = True
+        for button in self.actions:
+            button.state(["disabled"])
+        self.status.configure(text=message)
+        self.root.configure(cursor="watch")
+        results = queue.SimpleQueue()
 
-    def _clear_canvas(self, message: str) -> None:
-        self.canvas.delete("all")
-        self.canvas.create_text(20, 20, anchor="nw", text=message, fill="white")
-        self.page_label.configure(text="- / -")
-        self.page_layout = []
-        self._photos = []
+        def worker():
+            try:
+                results.put((operation(), None))
+            except Exception as exc:
+                results.put((None, exc))
 
-    def _recompute_zoom_to_fit_width(self) -> bool:
-        self.canvas.update_idletasks()
-        canvas_width = self.canvas.winfo_width()
-        if canvas_width <= 1 or self.doc is None:
-            return False
-        margin = int(8 * self.UI_SCALE)
-        width, _ = pdfview.page_size_pt(self.doc, 0)
-        self.zoom = max(0.1, (canvas_width - margin) / width)
-        return True
+        def poll():
+            try:
+                result, error = results.get_nowait()
+            except queue.Empty:
+                self.root.after(60, poll)
+                return
+            self.busy = False
+            self.root.configure(cursor="")
+            for button in self.actions:
+                button.state(["!disabled"])
+            if self.project:
+                self._hint()
+            else:
+                self.status.configure(text="")
+            try:
+                if error:
+                    raise error
+                on_success(result)
+            except Exception as exc:
+                messagebox.showerror("処理を完了できませんでした", str(exc), parent=self.root)
 
-    def _rebuild_page_layout(self) -> None:
-        if self.doc is None or not self._recompute_zoom_to_fit_width():
+        threading.Thread(target=worker, daemon=True).start()
+        self.root.after(60, poll)
+
+    def _next_zoom(self, steps: int) -> int:
+        index = ZOOM_LEVELS.index(self.zoom_percent) + steps
+        return ZOOM_LEVELS[max(0, min(index, len(ZOOM_LEVELS) - 1))]
+
+    def _zoom_center(self, percent: int) -> None:
+        self._zoom_at(percent, self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2)
+
+    def _zoom_at(self, percent: int, x: int, y: int) -> None:
+        if (not self.page_layout or self._drag_start is not None
+                or self._selection or self.busy or percent == self.zoom_percent):
             return
-        saved_fraction = self.canvas.yview()[0]
-        gap = int(PAGE_GAP_PX * self.UI_SCALE)
-        self._photos = []
-        self.page_layout = []
+        self.zoom_percent = percent
+        self._rebuild_page_layout((x, y))
+
+    def _rebuild_page_layout(self, anchor: tuple[int, int] | None = None) -> None:
+        width = self.canvas.winfo_width()
+        if width <= 2:
+            return
+        # Preserve the actual page point under the mouse. Using a fraction of
+        # the entire document would also scale the fixed gaps between pages.
+        if self.page_layout:
+            x, y = anchor or (width // 2, self.canvas.winfo_height() // 2)
+            page = self._page_at_canvas_y(self.canvas.canvasy(y))
+            if page is None:
+                page = self.page_index
+            pdf_x, pdf_y = self._page_point(x, y, page)
+        else:
+            page = None
+
+        self._clear_selection()
+        self._drag_start = None
+        gap = self.px(PAGE_GAP_PX)
         self.canvas.delete("all")
-        y = 0
-        max_width = 0
-        for page_number in range(len(self.doc)):
-            image = pdfview.render_page(self.doc, page_number, self.zoom)
-            photo = ImageTk.PhotoImage(image)
-            self._photos.append(photo)
-            self.canvas.create_image(0, y, anchor="nw", image=photo, tags=("page",))
-            self.page_layout.append({"y0": y, "width": image.width, "height": image.height})
-            max_width = max(max_width, image.width)
-            y += image.height + gap
-        total_height = max(0, y - gap)
-        self.canvas.configure(scrollregion=(0, 0, max_width, total_height))
+        self._photos.clear()
+        self._rendered_bounds.clear()
+        self.page_layout.clear()
+        sizes = [pdfview.page_size_pt(self.doc, i) for i in range(len(self.doc))]
+        scaled_width = round((width - 2) * self.zoom_percent / 100)
+        extent = max(width, scaled_width)
+        self.zoom = scaled_width / max(w for w, h in sizes)
+        top = 0
+        for w, h in sizes:
+            page_width, height = round(w * self.zoom), round(h * self.zoom)
+            self.page_layout.append({"x0": (extent - page_width) // 2, "y0": top,
+                                     "width": page_width, "height": height})
+            top += height + gap
+        total_height = top - gap
+        self.zoom_label.configure(text=f"{self.zoom_percent}%")
+        if extent > width:
+            self.hsb.grid(row=1, column=0, sticky="ew", pady=(self.px(6), 0))
+        else:
+            self.hsb.grid_remove()
+        self.canvas.configure(scrollregion=(0, 0, extent, total_height))
+        if page is not None:
+            box = self.page_layout[page]
+            self.canvas.xview_moveto((box["x0"] + pdf_x * self.zoom - x) / extent)
+            self.canvas.yview_moveto((box["y0"] + pdf_y * self.zoom - y) / total_height)
+        self._render_visible_pages()
         self._draw_pins()
-        self.canvas.yview_moveto(saved_fraction)
-        self._update_current_page_label(saved_fraction)
+        self._update_current_page_label(self.canvas.yview()[0])
+
+    def _render_visible_pages(self) -> None:
+        # Bound the bitmap size in BOTH directions, including on a large
+        # monitor at 400%. The margin lets small scrolls reuse the last crop.
+        left, top = int(self.canvas.canvasx(0)), int(self.canvas.canvasy(0))
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        visible = {i for i, box in enumerate(self.page_layout)
+                   if box["y0"] + box["height"] >= top - height / 2
+                   and box["y0"] <= top + height * 1.5}
+        for i in self._photos.keys() - visible:
+            self.canvas.delete(f"page-{i}")
+            del self._photos[i], self._rendered_bounds[i]
+        for i in sorted(visible):
+            box = self.page_layout[i]
+            x, y = left - box["x0"], top - box["y0"]
+            if i in self._rendered_bounds:
+                x0, y0, x1, y1 = self._rendered_bounds[i]
+                if (x0 <= max(0, x) and y0 <= max(0, y)
+                        and x1 >= min(box["width"], x + width)
+                        and y1 >= min(box["height"], y + height)):
+                    continue
+            clip = (max(0, x - width // 2), max(0, y - height // 2),
+                    min(box["width"], x + width + width // 2),
+                    min(box["height"], y + height + height // 2))
+            if clip[2] <= clip[0] or clip[3] <= clip[1]:
+                continue
+            dx, dy, image = pdfview.render_region(self.doc, i, self.zoom, clip)
+            self.canvas.delete(f"page-{i}")
+            self._photos[i] = ImageTk.PhotoImage(image)
+            self._rendered_bounds[i] = clip
+            item = self.canvas.create_image(box["x0"] + dx, box["y0"] + dy, anchor="nw",
+                                            image=self._photos[i], tags=(f"page-{i}",))
+            self.canvas.tag_lower(item)
+        self._update_cursor()
 
     def _on_canvas_configure(self, _event) -> None:
         if self._resize_after_id is not None:
@@ -248,17 +439,89 @@ class ReviewApp:
 
     def _draw_pins(self) -> None:
         self.canvas.delete("pin")
+        self.canvas.delete("highlight")
+        self._highlight_photos.clear()
         if self.record is None:
             return
         ordered = record_mod.sorted_pins(self.record.comments)
+        # Placement is in PDF points, independent of zoom and window size.
+        if not self._pin_centers:
+            by_page: dict[int, list[CommentPin]] = {}
+            for pin in ordered:
+                by_page.setdefault(pin.page, []).append(pin)
+            for page, pins in by_page.items():
+                self._pin_centers.update(pin_positions(pins, self.doc[page]))
+        for pin in ordered:
+            if pin.selection and pin.page < len(self.page_layout):
+                self._draw_range(pin.page, pin.selection, rgb=pin.rgb)
         for number, pin in enumerate(ordered, start=1):
             if pin.page >= len(self.page_layout):
                 continue
-            x, y_in_page = pdfview.pdf_point_to_canvas(pin.pdf_x, pin.pdf_y, self.zoom)
+            x, y_in_page = pdfview.pdf_point_to_canvas(*self._pin_centers[pin.id], self.zoom)
+            x += self.page_layout[pin.page]["x0"]
             y = self.page_layout[pin.page]["y0"] + y_in_page
-            self.canvas.create_oval(x - PIN_RADIUS, y - PIN_RADIUS, x + PIN_RADIUS, y + PIN_RADIUS,
-                                    fill="yellow", outline="black", tags=("pin", pin.id))
-            self.canvas.create_text(x, y, text=str(number), tags=("pin", pin.id))
+            radius = self._pin_radius(number)
+            self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
+                                    fill=COLORS[pin.color][1], outline=style.INK, tags=("pin",))
+            font_px = min(self.px(12), int(radius * min(1.25, 2.4 / len(str(number)))))
+            self.canvas.create_text(x, y, text=str(number), fill=style.INK,
+                                    font=(style.FAMILY, -max(1, font_px), "bold"), tags=("pin",))
+
+    def _pin_radius(self, number: int) -> int:
+        # Respect the same spacing as the PDF, even when the view is zoomed out.
+        return min(self.px(PIN_RADIUS + 2 * (len(str(number)) - 1)),
+                   max(1, round(PIN_RADIUS_PT * self.zoom)))
+
+    def _draw_range(self, page: int, selection: TextSelection, *,
+                    rgb: tuple[int, int, int] | None = None) -> None:
+        # Canvas rectangles have no alpha channel. Use small RGBA overlays so
+        # dragging never requires rendering the PDF or copying a whole page.
+        preview = rgb is None
+        photos = self._selection_photos if preview else self._highlight_photos
+        tag = "selection" if preview else "highlight"
+        color = (60, 145, 255, 85) if rgb is None else (*rgb, 90)
+        for rect in selection.rects:
+            x0, y0, x1, y1 = (round(value * self.zoom) for value in rect)
+            size = max(1, x1 - x0), max(1, y1 - y0)
+            photo = ImageTk.PhotoImage(Image.new("RGBA", size, color))
+            photos.append(photo)
+            self.canvas.create_image(self.page_layout[page]["x0"] + x0,
+                                     self.page_layout[page]["y0"] + y0,
+                                     anchor="nw", image=photo, tags=(tag,))
+
+    def _show_selection_menu(self, x: int, y: int) -> None:
+        menu = self._selection_menu
+        width, height = menu.winfo_reqwidth(), menu.winfo_reqheight()
+        offset = self.px(12)
+        if y + offset + height > self.canvas.winfo_height():
+            y -= height + offset
+        else:
+            y += offset
+        menu.place(x=max(0, min(x, self.canvas.winfo_width() - width)), y=max(0, y))
+        menu.lift()
+        menu.grab_set()
+        menu.focus_set()
+
+    def _on_menu_press(self, event) -> str | None:
+        # A local grab redirects presses outside the button to this widget.
+        # Consume the press before Tk's default button handling sees it.
+        menu = self._selection_menu
+        if not (0 <= event.x < menu.winfo_width() and 0 <= event.y < menu.winfo_height()):
+            self._clear_selection()
+            return "break"
+        return None
+
+    def _clear_selection(self) -> None:
+        menu = self._selection_menu
+        if menu.winfo_manager():
+            menu.grab_release()
+            menu.place_forget()
+            if menu.focus_get() == menu:
+                self.canvas.focus_set()
+        self.canvas.delete("selection")
+        self._selection_photos.clear()
+        self._selection_start = self._selection_end = None
+        self._selection = None
 
     def _page_at_canvas_y(self, canvas_y: float) -> int | None:
         for index, layout in enumerate(self.page_layout):
@@ -275,9 +538,16 @@ class ReviewApp:
         self.canvas.yview_moveto(fraction)
         self._update_current_page_label(fraction)
 
+    def _on_canvas_xscroll(self, first: str, last: str) -> None:
+        self.hsb.set(first, last)
+        if self.page_layout:
+            self._render_visible_pages()
+
     def _on_canvas_yscroll(self, first: str, last: str) -> None:
         self.vsb.set(first, last)
         self._update_current_page_label(float(first))
+        if self.page_layout:
+            self._render_visible_pages()
 
     def _update_current_page_label(self, top_fraction: float) -> None:
         if self.doc is None or not self.page_layout:
@@ -287,310 +557,225 @@ class ReviewApp:
         center_y = top_fraction * total_height + self.canvas.winfo_height() / 2
         page = self._page_at_canvas_y(center_y)
         if page is None:
-            page = 0 if center_y < 0 else len(self.doc) - 1
+            page = next((i for i, box in enumerate(self.page_layout)
+                         if box["y0"] > center_y), len(self.doc) - 1)
         self.page_index = page
         self.page_label.configure(text=f"{page + 1} / {len(self.doc)}")
 
     def _on_canvas_button_press(self, event) -> None:
+        if self.busy:
+            return
+        if self._selection:
+            # Also handle a press already queued before the popup took the grab.
+            self._clear_selection()
+            self._drag_start = None
+            return
+        self._clear_selection()
         self._drag_start = (event.x, event.y)
         self._is_dragging = False
         self.canvas.scan_mark(event.x, event.y)
+
+    def _page_point(self, x: int, y: int, page: int) -> tuple[float, float]:
+        return pdfview.canvas_to_pdf_point(
+            self.canvas.canvasx(x) - self.page_layout[page]["x0"],
+            self.canvas.canvasy(y) - self.page_layout[page]["y0"],
+            self.zoom)
+
+    def _on_hover(self, event) -> None:
+        self._pointer = (event.x, event.y)
+        self._update_cursor()
+
+    def _on_leave(self, _event) -> None:
+        self._pointer = None
+        self.canvas.configure(cursor="arrow")
+
+    def _update_cursor(self) -> None:
+        # A drag owns its starting page until selection or panning ends.
+        if self._pointer is None or self._drag_start is not None or self._selection:
+            return
+        over_text = self._text_at(*self._pointer) is not None
+        cursor = "xterm" if over_text else "arrow"
+        if self.canvas.cget("cursor") != cursor:
+            self.canvas.configure(cursor=cursor)
+
+    def _text_at(self, x: int, y: int) -> Position | None:
+        page = self._page_at_canvas_y(self.canvas.canvasy(y))
+        if page is None or self.doc is None:
+            return None
+        # Hover and drag use exactly the same glyph hit test and page cache.
+        if self._text_page != page or self._page_text is None:
+            self._page_text = PageText(self.doc[page])
+            self._text_page = page
+        return self._page_text.locate(*self._page_point(x, y, page))
+
+    def _update_selection(self, event) -> None:
+        if self._page_text is None or self._text_page is None or self._selection_start is None:
+            return
+        point = self._page_point(event.x, event.y, self._text_page)
+        end = self._page_text.locate(*point, nearest=True)
+        if end is None or end == self._selection_end:
+            return
+        self._selection_end = end
+        self._selection = self._page_text.select(self._selection_start, end)
+        self.canvas.delete("selection")
+        self._selection_photos.clear()
+        self._draw_range(self._text_page, self._selection)
+
+    def _comment_selection(self) -> None:
+        if (self.record is None or self._selection is None or
+                self._page_text is None or self._text_page is None):
+            return
+        selection, page = self._selection, self._text_page
+        # Store an on-page reference. The actual center depends on other pins.
+        x, y = selection_anchor(selection)
+        x, y = max(0, x), max(0, y)
+        self._clear_selection()
+        self._open_comment_dialog(page, x, y, selection=selection)
 
     def _on_canvas_b1_motion(self, event) -> None:
         if self._drag_start is None:
             return
         start_x, start_y = self._drag_start
-        if abs(event.x - start_x) + abs(event.y - start_y) > DRAG_THRESHOLD_PX * self.UI_SCALE:
+        if not self._is_dragging:
+            if abs(event.x - start_x) + abs(event.y - start_y) <= DRAG_THRESHOLD_PX * self.UI_SCALE:
+                return
             self._is_dragging = True
-        if self._is_dragging:
+            self._selection_start = self._text_at(start_x, start_y)
+        if self._selection_start is not None:
+            self._update_selection(event)
+        else:
             self.canvas.scan_dragto(event.x, event.y, gain=1)
 
     def _on_canvas_button_release(self, event) -> None:
+        if self._drag_start is None:
+            return
+        # A quick drag may only deliver a press and a release.
+        self._on_canvas_b1_motion(event)
         was_dragging = self._is_dragging
         self._drag_start = None
         self._is_dragging = False
-        if was_dragging or self.doc is None or self.record is None:
+        if self._selection:
+            self._show_selection_menu(event.x, event.y)
             return
-        canvas_x = self.canvas.canvasx(event.x)
-        canvas_y = self.canvas.canvasy(event.y)
-        page = self._page_at_canvas_y(canvas_y)
+        if was_dragging:
+            self._on_hover(event)
+            return
+        if self.doc is None or self.record is None:
+            return
+        page = self._page_at_canvas_y(self.canvas.canvasy(event.y))
         if page is None:
             return
-        pdf_x, pdf_y = pdfview.canvas_to_pdf_point(
-            canvas_x, canvas_y - self.page_layout[page]["y0"], self.zoom)
-        for link in self.doc[page].get_links():
-            rect = link["from"]
-            if rect.x0 <= pdf_x <= rect.x1 and rect.y0 <= pdf_y <= rect.y1:
-                uri = link.get("uri", "")
-                if uri:
-                    webbrowser.open(uri)
-                    return
+        pdf_x, pdf_y = self._page_point(event.x, event.y, page)
+        bounds = self.doc[page].rect
+        if not (0 <= pdf_x <= bounds.width and 0 <= pdf_y <= bounds.height):
+            return
+        # Existing pins take precedence over new point comments.
+        ordered = record_mod.sorted_pins(self.record.comments)
+        for number, pin in zip(range(len(ordered), 0, -1), reversed(ordered)):
+            if pin.page != page:
+                continue
+            cx, cy = self._pin_centers[pin.id]
+            distance = ((cx - pdf_x)**2 + (cy - pdf_y)**2)**0.5
+            if distance * self.zoom <= self._pin_radius(number):
+                self._open_comment_dialog(page, pin.pdf_x, pin.pdf_y, pin)
+                return
         self._open_comment_dialog(page, pdf_x, pdf_y)
 
-    def _on_mousewheel(self, event) -> None:
-        units = -int(event.delta / 120)
-        if units == 0:
-            units = -1 if event.delta < 0 else 1
-        self.canvas.yview_scroll(units * 3, "units")
+    def _on_mousewheel(self, event) -> str:
+        if event.num in (4, 5):
+            steps = 1 if event.num == 4 else -1
+        elif event.delta:
+            steps = int(event.delta / 120) or (1 if event.delta > 0 else -1)
+        else:
+            return "break"
+        self._pointer = (event.x, event.y)
+        if event.state & CONTROL_MASK:
+            self._zoom_at(self._next_zoom(steps), event.x, event.y)
+        else:
+            self.canvas.yview_scroll(-steps * self.px(60), "units")
+        return "break"
 
     def _open_comment_dialog(self, page: int, pdf_x: float, pdf_y: float,
-                             existing: CommentPin | None = None) -> None:
-        """Open a resizable TeX-source editor with an asynchronous rendered preview."""
-        dialog = tk.Toplevel(self.root)
-        dialog.title("コメント" if existing is None else "コメント編集")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        dialog.resizable(True, True)
-        dialog.minsize(int(560 * self.UI_SCALE), int(420 * self.UI_SCALE))
-        if self._comment_dialog_geometry:
-            dialog.geometry(self._comment_dialog_geometry)
-        else:
-            width = min(int(760 * self.UI_SCALE), int(self.root.winfo_screenwidth() * 0.85))
-            height = min(int(720 * self.UI_SCALE), int(self.root.winfo_screenheight() * 0.88))
-            dialog.geometry(f"{width}x{height}")
-        dialog.columnconfigure(0, weight=1)
-        dialog.rowconfigure(1, weight=1)
+                             existing: CommentPin | None = None, *,
+                             selection: TextSelection | None = None) -> None:
+        if self.busy:
+            return
 
-        ttk.Label(dialog, text="コメント（TeXソース）:").grid(
-            row=0, column=0, sticky="w", padx=10, pady=(10, 4))
-        panes = ttk.Panedwindow(dialog, orient="vertical")
-        panes.grid(row=1, column=0, sticky="nsew", padx=10)
-
-        editor = ttk.LabelFrame(panes, text="入力")
-        editor.rowconfigure(1, weight=1)
-        editor.columnconfigure(0, weight=1)
-        text_widget = tk.Text(editor, wrap="word", undo=True, padx=8, pady=8)
-
-        def insert_align_template() -> None:
-            prefix = "\\begin{align*}\n"
-            template = prefix + "\n\\end{align*}"
-            insertion_index = text_widget.index("insert")
-            text_widget.edit_separator()
-            text_widget.insert(insertion_index, template)
-            text_widget.edit_separator()
-            text_widget.mark_set(
-                "insert", f"{insertion_index}+{len(prefix)}c")
-            text_widget.see("insert")
-            text_widget.focus_set()
-            schedule_preview()
-
-        ttk.Button(
-            editor, text="align*挿入", command=insert_align_template,
-        ).grid(row=0, column=0, columnspan=2, sticky="e", padx=(4, 2), pady=(2, 4))
-        source_scrollbar = ttk.Scrollbar(editor, orient="vertical", command=text_widget.yview)
-        text_widget.configure(yscrollcommand=source_scrollbar.set)
-        text_widget.grid(row=1, column=0, sticky="nsew")
-        source_scrollbar.grid(row=1, column=1, sticky="ns")
-
-        preview_frame = ttk.LabelFrame(panes, text="数式表示プレビュー")
-        preview_frame.rowconfigure(0, weight=1)
-        preview_frame.columnconfigure(0, weight=1)
-        preview_widget = tk.Text(preview_frame, wrap="word", padx=8, pady=8,
-                                 state="disabled", cursor="arrow")
-        preview_widget.tag_configure("error", foreground="#b00020")
-        preview_scrollbar = ttk.Scrollbar(
-            preview_frame, orient="vertical", command=preview_widget.yview)
-        preview_widget.configure(yscrollcommand=preview_scrollbar.set)
-        preview_widget.grid(row=0, column=0, sticky="nsew")
-        preview_scrollbar.grid(row=0, column=1, sticky="ns")
-        panes.add(editor, weight=3)
-        panes.add(preview_frame, weight=2)
-
-        if existing:
-            text_widget.insert("1.0", existing.text)
-
-        preview_status = ttk.Label(
-            dialog,
-            text="$...$、\\begin{align}...\\end{align}、align* に対応します。",
-            foreground="#555555",
-        )
-        preview_status.grid(row=2, column=0, sticky="w", padx=10, pady=(4, 0))
-        buttons = ttk.Frame(dialog)
-        buttons.grid(row=3, column=0, pady=10)
-
-        preview_after_id: list[str | None] = [None]
-        preview_poll_id: list[str | None] = [None]
-        preview_revision = [0]
-        preview_photos: list[ImageTk.PhotoImage] = []
-        preview_results: queue.Queue[tuple[int, list, str | None]] = queue.Queue()
-        dialog_closed = [False]
-
-        def show_preview(parts, error: str | None, revision: int) -> None:
-            if dialog_closed[0] or revision != preview_revision[0]:
-                return
-            preview_widget.configure(state="normal")
-            preview_widget.delete("1.0", "end")
-            preview_photos.clear()
-            if error:
-                preview_widget.insert("end", "TeXエラー:\n" + error, "error")
-                preview_status.configure(text="TeXエラーがあります。原文はそのまま保存できます。")
-            elif not parts:
-                preview_widget.insert("end", "コメントを入力すると、ここに表示結果が出ます。")
-                preview_status.configure(text="数式プレビュー待機中")
-            else:
-                available_width = max(120, preview_widget.winfo_width() - 36)
-                for segment, rendered in parts:
-                    if segment.kind == "text":
-                        preview_widget.insert("end", segment.source.replace(r"\$", "$"))
-                        continue
-                    if isinstance(rendered, Exception):
-                        preview_widget.insert(
-                            "end", f"[TeXエラー: {rendered}]", "error")
-                        continue
-                    image = rendered
-                    if image.width > available_width:
-                        ratio = available_width / image.width
-                        image = image.resize(
-                            (available_width, max(1, int(image.height * ratio))),
-                            Image.Resampling.LANCZOS,
-                        )
-                    photo = ImageTk.PhotoImage(image)
-                    preview_photos.append(photo)
-                    if segment.kind == "display_math":
-                        preview_widget.insert("end", "\n")
-                    preview_widget.image_create("end", image=photo, padx=2, pady=2)
-                    if segment.kind == "display_math":
-                        preview_widget.insert("end", "\n")
-                formula_count = sum(1 for segment, _ in parts if segment.kind != "text")
-                error_count = sum(1 for _segment, value in parts if isinstance(value, Exception))
-                if error_count:
-                    preview_status.configure(text=f"TeXエラー {error_count}件（原文は保存可能）")
-                else:
-                    preview_status.configure(
-                        text=f"プレビュー更新済み（数式 {formula_count}件）"
-                        if formula_count else "通常テキストのみ")
-            preview_widget.configure(state="disabled")
-
-        def render_preview(text: str, revision: int) -> None:
-            try:
-                segments = texrender.parse_comment(text)
-                parts = []
-                for segment in segments:
-                    if segment.kind == "text":
-                        parts.append((segment, None))
-                    else:
-                        try:
-                            image = texrender.render_formula_image(
-                                segment.source, scale=max(1.8, self.UI_SCALE))
-                            parts.append((segment, image))
-                        except Exception as exc:  # keep other formulas visible
-                            parts.append((segment, exc))
-                preview_results.put((revision, parts, None))
-            except Exception as exc:
-                preview_results.put((revision, [], str(exc)))
-
-        def poll_preview_results() -> None:
-            if dialog_closed[0]:
-                return
-            try:
-                while True:
-                    revision, parts, error = preview_results.get_nowait()
-                    show_preview(parts, error, revision)
-            except queue.Empty:
-                pass
-            preview_poll_id[0] = dialog.after(50, poll_preview_results)
-
-        def start_preview() -> None:
-            preview_after_id[0] = None
-            preview_revision[0] += 1
-            revision = preview_revision[0]
-            source = text_widget.get("1.0", "end-1c")
-            preview_status.configure(text="数式プレビューを更新中...")
-            threading.Thread(
-                target=render_preview, args=(source, revision), daemon=True).start()
-
-        def schedule_preview(_event=None) -> None:
-            if text_widget.edit_modified():
-                text_widget.edit_modified(False)
-            if preview_after_id[0] is not None:
-                dialog.after_cancel(preview_after_id[0])
-            preview_after_id[0] = dialog.after(450, start_preview)
-
-        def close_dialog() -> None:
-            dialog_closed[0] = True
-            if preview_after_id[0] is not None:
-                dialog.after_cancel(preview_after_id[0])
-            if preview_poll_id[0] is not None:
-                dialog.after_cancel(preview_poll_id[0])
-            self._comment_dialog_geometry = dialog.geometry()
-            dialog.destroy()
-
-        def save() -> None:
-            text = text_widget.get("1.0", "end-1c").strip()
-            if not text:
-                close_dialog()
-                return
+        def commit(text: str, color: str) -> None:
             if existing:
-                existing.text = text
+                existing.text, existing.color = text, color
             else:
-                self.record.comments.append(record_mod.new_comment_pin(page, pdf_x, pdf_y, text))
-            self._save_record()
-            self._draw_pins()
+                self.record.comments.append(
+                    record_mod.new_comment_pin(page, pdf_x, pdf_y, text, selection, color))
+                self.color = color
+            self._changed()
+
+        def remove() -> None:
+            self.record.comments.remove(existing)
+            self._changed()
+
+        self.editor.open(page, existing, selection, self.color, commit, remove)
+
+    def _changed(self) -> None:
+        self.dirty = True
+        self._pin_centers = {}
+        self._draw_pins()
+        self._refresh()
+        self._hint()
+
+    def _show_comment_window(self) -> None:
+        if self.comment_window is None:
+            self._build_comment_window()
             self._refresh_comment_tree()
-            close_dialog()
-
-        def delete() -> None:
-            if existing and self.record:
-                self.record.comments.remove(existing)
-                self._save_record()
-                self._draw_pins()
-                self._refresh_comment_tree()
-            close_dialog()
-
-        ttk.Button(buttons, text="保存", command=save).pack(side="left", padx=4)
-        ttk.Button(buttons, text="プレビュー更新", command=start_preview).pack(side="left", padx=4)
-        if existing:
-            ttk.Button(buttons, text="削除", command=delete).pack(side="left", padx=4)
-        ttk.Button(buttons, text="キャンセル", command=close_dialog).pack(side="left", padx=4)
-        dialog.protocol("WM_DELETE_WINDOW", close_dialog)
-        dialog.bind("<Escape>", lambda _event: close_dialog())
-        dialog.bind("<Control-Return>", lambda _event: (save(), "break")[1])
-        text_widget.bind("<<Modified>>", schedule_preview)
-        text_widget.edit_modified(False)
-        preview_poll_id[0] = dialog.after(50, poll_preview_results)
-        dialog.after(100, start_preview)
-        text_widget.focus_set()
+        self.comment_window.deiconify()
+        self.comment_window.lift()
+        self.comment_tree.focus_set()
 
     def _build_comment_window(self) -> None:
         window = tk.Toplevel(self.root)
+        window.transient(self.root)
+        window.configure(bg=style.PAPER)
         window.title("コメント一覧")
-        window.geometry(f"{int(520 * self.UI_SCALE)}x{int(700 * self.UI_SCALE)}")
+        window.geometry(f"{int(650 * self.UI_SCALE)}x{int(480 * self.UI_SCALE)}")
         window.protocol("WM_DELETE_WINDOW", window.withdraw)
         ttk.Label(window, text="コメント一覧（ダブルクリックで編集）",
-                  font=("", 0, "bold")).pack(anchor="w", padx=8, pady=(8, 0))
+                  style="Heading.TLabel").pack(anchor="w", padx=8, pady=(8, 0))
         frame = ttk.Frame(window, padding=8)
         frame.pack(fill="both", expand=True)
-        columns = ("no", "page", "text")
+        columns = ("no", "page", "color", "text")
         self.comment_tree = ttk.Treeview(frame, columns=columns, show="headings", height=15)
         self.comment_tree.heading("no", text="番号")
         self.comment_tree.heading("page", text="頁")
+        self.comment_tree.heading("color", text="色")
+        self.comment_tree.column("color", width=self.px(95), anchor="center", stretch=False)
         self.comment_tree.heading("text", text="コメント")
-        self.comment_tree.column("no", width=50, anchor="center", stretch=False)
-        self.comment_tree.column("page", width=50, anchor="center", stretch=False)
-        self.comment_tree.column("text", width=360)
+        self.comment_tree.column("no", width=self.px(60), anchor="center", stretch=False)
+        self.comment_tree.column("page", width=self.px(60), anchor="center", stretch=False)
+        self.comment_tree.column("text", width=self.px(320))
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=self.comment_tree.yview)
         self.comment_tree.configure(yscrollcommand=scrollbar.set)
         self.comment_tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
         self.comment_tree.bind("<Double-1>", self._on_comment_double_click)
+        self.comment_tree.bind("<Return>", self._on_comment_double_click)
+        window.bind("<Escape>", lambda _: window.withdraw())
         self.comment_window = window
 
-    def _show_comment_window(self) -> None:
-        if self.comment_window:
-            self.comment_window.deiconify()
-            self.comment_window.lift()
-            self.comment_window.focus_force()
-
     def _refresh_comment_tree(self) -> None:
+        if self.comment_window is None:
+            return
         self.comment_tree.delete(*self.comment_tree.get_children())
         if self.record is None:
             return
         for number, pin in enumerate(record_mod.sorted_pins(self.record.comments), start=1):
             snippet = pin.text if len(pin.text) <= 60 else pin.text[:60] + "…"
             self.comment_tree.insert("", "end", iid=pin.id,
-                                     values=(number, pin.page + 1, snippet.replace("\n", " ")))
+                                     values=(number, pin.page + 1, COLORS[pin.color][0],
+                                             snippet.replace("\n", " ")))
 
     def _on_comment_double_click(self, _event) -> None:
+        if self.busy:
+            return
         selection = self.comment_tree.selection()
         if not selection or self.record is None:
             return
@@ -599,44 +784,14 @@ class ReviewApp:
             return
         if pin.page < len(self.page_layout):
             total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
-            target_y = self.page_layout[pin.page]["y0"] + pin.pdf_y * self.zoom
+            cx, cy = self._pin_centers[pin.id]
+            target_y = self.page_layout[pin.page]["y0"] + cy * self.zoom
             fraction = max(0, (target_y - int(16 * self.UI_SCALE)) / total_height)
             self.canvas.yview_moveto(fraction)
+            x = self.page_layout[pin.page]["x0"] + cx * self.zoom
+            width = self.canvas.winfo_width()
+            extent = max(width, max(box["width"] for box in self.page_layout))
+            self.canvas.xview_moveto((x - width / 2) / extent)
             self._update_current_page_label(fraction)
+        self.comment_window.withdraw()
         self._open_comment_dialog(pin.page, pin.pdf_x, pin.pdf_y, pin)
-
-    def _save_record(self) -> None:
-        if self.record is None or self.current_target is None:
-            return
-        self.domain.save_record(self.domain.record_path(self.current_target), self.record)
-        self._refresh_target_labels()
-
-    def run_async(self, function, status_text: str) -> None:
-        if self._worker and self._worker.is_alive():
-            messagebox.showinfo("実行中", "前の処理が完了するまでお待ちください。")
-            return
-        self.status.configure(text=status_text)
-
-        def runner() -> None:
-            try:
-                function()
-            except Exception as exc:  # noqa: BLE001 - surface background failures
-                import traceback
-                self.log("エラー: " + str(exc))
-                self.log(traceback.format_exc())
-                self.root.after(0, lambda: messagebox.showerror("エラー", str(exc)))
-            finally:
-                self.root.after(0, lambda: self.status.configure(text="準備完了"))
-
-        self._worker = threading.Thread(target=runner, daemon=True)
-        self._worker.start()
-
-    def log(self, message: str) -> None:
-        print(message)
-
-
-def run(domain: ReviewDomain) -> None:
-    ensure_dpi_awareness()
-    root = tk.Tk()
-    ReviewApp(root, domain)
-    root.mainloop()

@@ -11,14 +11,21 @@ import fitz
 from PIL import Image
 
 
-def open_pdf(path: str) -> fitz.Document:
+def open_pdf(path: str | bytes) -> fitz.Document:
+    if isinstance(path, bytes):
+        return fitz.open(stream=path, filetype="pdf")
     return fitz.open(path)
 
 
-def render_page(doc: fitz.Document, page_number: int, zoom: float) -> Image.Image:
+def render_region(doc: fitz.Document, page_number: int, zoom: float,
+                  pixels: tuple[int, int, int, int]) -> tuple[int, int, Image.Image]:
+    """Rasterize just the requested page-local pixels, even at high zoom."""
     page = doc[page_number]
-    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom))
-    return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    matrix = fitz.Matrix(zoom, zoom)
+    pix = page.get_pixmap(matrix=matrix, clip=fitz.Rect(pixels) / matrix)
+    # MuPDF rounds the clip outwards. Use its actual origin to keep text and
+    # highlights aligned at fractional zoom levels.
+    return pix.x, pix.y, Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
 
 def page_size_pt(doc: fitz.Document, page_number: int) -> tuple[float, float]:

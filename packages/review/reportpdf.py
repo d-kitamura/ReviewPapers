@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from itertools import groupby
 import os
 from typing import Optional
 
 import fitz
 
-from packages.review import texrender
-from packages.review.record import ReviewRecord, sorted_pins
+from packages.review import pdfview, texrender
+from packages.review.record import CommentPin, ReviewRecord, sorted_pins
+from packages.review.selection import PIN_RADIUS_PT, pin_positions
 
 A4_W, A4_H = 595, 842
 MARGIN = 36
@@ -18,14 +20,21 @@ SMALL_FONT_SIZE = 8
 TITLE_FONT_SIZE = 13
 LINE_HEIGHT = 15
 CODE_LINE_HEIGHT = 11
-COMMENT_GAP = 12
-PIN_RADIUS = 7
+SOURCE_LABEL_HEIGHT = 17
+SOURCE_PADDING = 12
+COMMENT_GAP = 14
+LIST_TOP = 83
+LIST_BOTTOM = A4_H - MARGIN
+LIST_HEIGHT = LIST_BOTTOM - LIST_TOP
+TEXT_INSET = 24
+PIN_RADIUS = PIN_RADIUS_PT
 PIN_FILL_OPACITY = 0.5
+HIGHLIGHT_FILL_OPACITY = 0.35
 LINK_VIEW_PADDING = 6
 
 _C_BLACK = (0, 0, 0)
-_C_LINK = (0.1, 0.3, 0.8)
-_C_PIN_FILL = (1.0, 0.9, 0.2)
+_C_MUTED = (0.3, 0.38, 0.45)
+_C_RULE = (0.81, 0.86, 0.89)
 _C_CODE_BG = (0.95, 0.95, 0.95)
 _C_CODE_BORDER = (0.78, 0.78, 0.78)
 _C_ERROR = (0.7, 0.05, 0.08)
@@ -46,8 +55,8 @@ _FONT_FILE = _find_japanese_font()
 
 
 def _text(page: fitz.Page, x: float, y: float, text: str,
-          fontsize: float = FONT_SIZE, color: tuple = _C_BLACK) -> None:
-    options: dict = {"fontsize": fontsize, "color": color}
+          fontsize: float = FONT_SIZE, color: tuple = _C_BLACK, *, rotate: int = 0) -> None:
+    options: dict = {"fontsize": fontsize, "color": color, "rotate": rotate}
     if _FONT_FILE:
         options.update({"fontname": _FONT_NAME, "fontfile": _FONT_FILE})
     else:
@@ -81,7 +90,7 @@ def _append_text_run(runs: list[dict], character: str, width: float) -> None:
 def _formula_run(source: str, maximum_width: float) -> dict:
     try:
         artifact = texrender.render_formula(source)
-        scale = min(1.0, maximum_width / artifact.width)
+        scale = min(1.0, maximum_width / artifact.width, (LIST_HEIGHT - 8) / artifact.height)
         return {
             "kind": "formula",
             "value": artifact,
@@ -173,8 +182,7 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
 
     sources = [segment.source for segment in segments if segment.kind != "text"]
     if sources:
-        blocks.append({"kind": "source_label", "height": 17})
-        chars_per_line = max(20, int((maximum_width - 12) / (CODE_FONT_SIZE * 0.60)))
+        chars_per_line = max(20, int((maximum_width - SOURCE_PADDING) / (CODE_FONT_SIZE * 0.60)))
         code_lines: list[str] = []
         for source_index, source in enumerate(sources):
             if source_index:
@@ -189,7 +197,7 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
         blocks.append({
             "kind": "source_box",
             "lines": code_lines,
-            "height": len(code_lines) * CODE_LINE_HEIGHT + 12,
+            "height": len(code_lines) * CODE_LINE_HEIGHT + SOURCE_PADDING,
         })
     return blocks, sources
 
@@ -241,113 +249,153 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
     return y
 
 
-def _new_comment_page(doc: fitz.Document, title: str,
-                      continuation: bool) -> tuple[fitz.Page, float]:
+def _new_comment_page(doc: fitz.Document, title: str, comment_title: str,
+                      original_number: int, continuation: bool) -> fitz.Page:
     page = doc.new_page(width=A4_W, height=A4_H)
-    heading = title + ("（続き）" if continuation else "")
-    _text(page, MARGIN, MARGIN + TITLE_FONT_SIZE, heading, TITLE_FONT_SIZE)
-    return page, MARGIN + TITLE_FONT_SIZE + 24
+    heading = f"原稿 {original_number}頁　{comment_title}" + ("（続き）" if continuation else "")
+    _text(page, MARGIN, 42, heading, TITLE_FONT_SIZE)
+    # The source name is secondary and may be a very long thesis filename.
+    limit = int((A4_W - 2 * MARGIN) / SMALL_FONT_SIZE)
+    short_title = title if len(title) <= limit else title[:limit - 1] + "…"
+    _text(page, MARGIN, 60, short_title, SMALL_FONT_SIZE, _C_MUTED)
+    page.draw_line((MARGIN, 69), (A4_W - MARGIN, 69), color=_C_RULE, width=0.6)
+    return page
 
 
-def generate_comment_pdf(record: ReviewRecord, pdf_path: str, output_path: str,
-                         title: str, comment_title: str = "コメント一覧") -> None:
-    """Generate a review PDF while preserving TeX source as selectable text."""
-    doc = fitz.open()
-    page, y = _new_comment_page(doc, title, False)
-    _text(page, MARGIN, y, comment_title, fontsize=11)
-    y += 24
+def _pin_color(pin: CommentPin) -> tuple[float, ...]:
+    return tuple(channel / 255 for channel in pin.rgb)
 
-    link_entries: list[tuple[int, fitz.Rect, object]] = []
-    comment_targets: dict[str, tuple[int, float]] = {}
-    pins = sorted_pins(record.comments)
 
-    if not pins:
-        _text(page, MARGIN, y, "コメントはありません。")
+def _draw_number(page: fitz.Page, point: tuple[float, float], number: int,
+                 pin: CommentPin) -> fitz.Rect:
+    """Draw identical vector circles on paper and list, including numbers above 20."""
+    matrix = page.derotation_matrix
+    center = fitz.Point(point) * matrix
+    page.draw_circle(center, PIN_RADIUS, fill=_pin_color(pin), color=_C_BLACK,
+                     width=0.9, fill_opacity=PIN_FILL_OPACITY)
+    digits = str(number)
+    # Size to the inner diameter. Center the actual digit width for all lengths.
+    unit_width = fitz.get_text_length(digits, fontname="helv", fontsize=1)
+    size = min(SMALL_FONT_SIZE + 1, (2 * PIN_RADIUS - 3) / unit_width)
+    baseline = fitz.Point(point[0] - size * unit_width / 2, point[1] + 0.35 * size)
+    page.insert_text(baseline * matrix, digits, fontname="helv", fontsize=size,
+                     color=_C_BLACK, rotate=page.rotation)
+    return fitz.Rect(center.x - PIN_RADIUS, center.y - PIN_RADIUS,
+                     center.x + PIN_RADIUS, center.y + PIN_RADIUS)
 
-    content_width = A4_W - 2 * MARGIN - 16
-    for number, pin in enumerate(pins, start=1):
-        blocks, _sources = _build_comment_blocks(pin.text, content_width)
-        content_height = sum(block["height"] for block in blocks)
-        linked_content_height = sum(
-            block["height"] for block in blocks
-            if block["kind"] not in {"source_label", "source_box"}
-        )
-        entry_height = 20 + content_height + COMMENT_GAP
-        if y + entry_height > A4_H - MARGIN:
-            page, y = _new_comment_page(doc, title, True)
 
-        entry_top = y
-        label = f"{number}.  原稿 {pin.page + 1}頁"
-        _text(page, MARGIN, y, label, color=_C_LINK)
-        y += 18
-        content_top = y
-        y = _draw_blocks(page, MARGIN + 16, y, content_width, blocks)
-        y += COMMENT_GAP
+def _comment_parts(blocks: list[dict]):
+    """Keep ordinary entries together. Split oversized entries at line boundaries.
 
-        page_number = page.number
-        comment_targets[pin.id] = (
-            page_number,
-            max(page.rect.y0, entry_top - FONT_SIZE - LINK_VIEW_PADDING),
-        )
-        link_entries.append((
-            page_number,
-            fitz.Rect(
-                MARGIN, entry_top - FONT_SIZE, A4_W - MARGIN,
-                content_top + linked_content_height,
-            ),
-            pin,
-        ))
-
-    source_start = len(doc)
-    with fitz.open(pdf_path) as source:
-        doc.insert_pdf(source)
-
-    pin_numbers = {pin.id: number for number, pin in enumerate(pins, start=1)}
-    for pin in record.comments:
-        target_page = source_start + pin.page
-        if target_page >= len(doc):
+    Each slice fits on an empty page. Keep the copy label and its box together,
+    repeating the label if the TeX source itself spans several pages.
+    """
+    part = []
+    height = 0
+    for block in blocks:
+        if block["kind"] == "source_box":
+            lines = block["lines"]
+            overhead = SOURCE_LABEL_HEIGHT + SOURCE_PADDING
+            while lines:
+                count = int((LIST_HEIGHT - height - overhead) // CODE_LINE_HEIGHT)
+                if count < 1:
+                    yield part
+                    part, height = [], 0
+                    continue
+                chunk, lines = lines[:count], lines[count:]
+                part.append({"kind": "source_label", "height": SOURCE_LABEL_HEIGHT})
+                part.append({"kind": "source_box", "lines": chunk,
+                             "height": len(chunk) * CODE_LINE_HEIGHT + SOURCE_PADDING})
+                height += overhead + len(chunk) * CODE_LINE_HEIGHT
             continue
-        source_page = doc[target_page]
-        center = fitz.Point(pin.pdf_x, pin.pdf_y)
-        source_page.draw_circle(
-            center,
-            PIN_RADIUS,
-            fill=_C_PIN_FILL,
-            color=_C_BLACK,
-            width=1,
-            fill_opacity=PIN_FILL_OPACITY,
-        )
-        number_text = str(pin_numbers[pin.id])
-        _text(source_page, pin.pdf_x - len(number_text) * 2.5,
-              pin.pdf_y + SMALL_FONT_SIZE / 2, number_text, SMALL_FONT_SIZE)
-        comment_target = comment_targets.get(pin.id)
-        if comment_target:
-            page_number, target_y = comment_target
-            source_page.insert_link({
-                "kind": fitz.LINK_GOTO,
-                "from": fitz.Rect(pin.pdf_x - PIN_RADIUS, pin.pdf_y - PIN_RADIUS,
-                                  pin.pdf_x + PIN_RADIUS, pin.pdf_y + PIN_RADIUS),
-                "page": page_number,
-                "to": fitz.Point(MARGIN, target_y),
-            })
+        if part and height + block["height"] > LIST_HEIGHT:
+            yield part
+            part, height = [], 0
+        part.append(block)
+        height += block["height"]
+    if part:
+        yield part
 
-    for page_number, link_rect, pin in link_entries:
-        target_page = source_start + pin.page
-        if target_page < len(doc):
-            target = doc[target_page]
-            target_y = max(
-                target.rect.y0,
-                pin.pdf_y - PIN_RADIUS - LINK_VIEW_PADDING,
-            )
-            doc[page_number].insert_link({
-                "kind": fitz.LINK_GOTO,
-                "from": link_rect,
-                "page": target_page,
-                "to": fitz.Point(pin.pdf_x, target_y),
-            })
 
-    output_dir = os.path.dirname(output_path)
-    if output_dir:
-        os.makedirs(output_dir, exist_ok=True)
-    doc.save(output_path, garbage=4, deflate=True)
-    doc.close()
+def _append_comments(doc: fitz.Document, original: int, entries: list[tuple[int, CommentPin]],
+                     positions: dict[str, tuple[float, float]], title: str,
+                     comment_title: str) -> dict[str, tuple[int, float]]:
+    """Append this manuscript page's list, recording the start of each comment."""
+    page = None
+    targets = {}
+    width = A4_W - 2 * MARGIN - TEXT_INSET
+    y = LIST_TOP
+    source_matrix = doc[original].derotation_matrix
+    for number, pin in entries:
+        blocks, _ = _build_comment_blocks(pin.text or " ", width)
+        for part_index, part in enumerate(_comment_parts(blocks)):
+            height = max(2 * PIN_RADIUS, sum(block["height"] for block in part))
+            if page is None or part_index or y + height > LIST_BOTTOM:
+                page = _new_comment_page(doc, title, comment_title, original + 1, page is not None)
+                y = LIST_TOP
+            targets.setdefault(pin.id, (page.number, y - LINK_VIEW_PADDING))
+            _draw_number(page, (MARGIN + PIN_RADIUS, y + PIN_RADIUS), number, pin)
+            _draw_blocks(page, MARGIN + TEXT_INSET, y, width, part)
+
+            # On source-only continuations only the circle is clickable.
+            body_height = sum(block["height"] for block in part
+                              if block["kind"] not in {"source_label", "source_box"})
+            link_rect = fitz.Rect(MARGIN, y, A4_W - MARGIN if body_height else MARGIN + 2 * PIN_RADIUS,
+                                  y + max(2 * PIN_RADIUS, body_height))
+            cx, cy = positions[pin.id]
+            top = cy - PIN_RADIUS
+            if pin.selection:
+                top = min(top, pin.selection.rects[0][1])
+            page.insert_link({
+                "kind": fitz.LINK_GOTO, "from": link_rect, "page": original,
+                "to": fitz.Point(cx, max(0, top - LINK_VIEW_PADDING)) * source_matrix,
+            })
+            y += height + COMMENT_GAP
+    return targets
+
+
+def _mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
+                   positions: dict[str, tuple[float, float]],
+                   targets: dict[str, tuple[int, float]]) -> None:
+    # Paint all translucent selections first so neighboring markers stay readable.
+    matrix = page.derotation_matrix
+    for _, pin in entries:
+        if pin.selection:
+            for rect in pin.selection.rects:
+                page.draw_rect(fitz.Rect(rect) * matrix, color=None, fill=_pin_color(pin),
+                               fill_opacity=HIGHLIGHT_FILL_OPACITY)
+    for number, pin in entries:
+        hitbox = _draw_number(page, positions[pin.id], number, pin)
+        target_page, target_y = targets[pin.id]
+        page.insert_link({
+            "kind": fitz.LINK_GOTO, "from": hitbox, "page": target_page,
+            "to": fitz.Point(MARGIN, target_y),
+        })
+
+
+def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_path: str,
+                         title: str, comment_title: str = "コメント一覧") -> None:
+    """Interleave each annotated original page and its own linked comments."""
+    with fitz.open() as doc:
+        # Copy all originals together. Copying one page at a time loses links
+        # between manuscript pages. Reorder page objects only after linking.
+        with pdfview.open_pdf(pdf_path) as source:
+            doc.insert_pdf(source)
+        order = [[i] for i in range(len(doc))]
+        numbered = enumerate(sorted_pins(record.comments), 1)
+        for original, group in groupby(numbered, key=lambda entry: entry[1].page):
+            if not 0 <= original < len(order):
+                raise ValueError("コメントに対応する原稿ページがありません。")
+            entries = list(group)
+            positions = pin_positions([pin for _, pin in entries], doc[original])
+            start = len(doc)
+            targets = _append_comments(doc, original, entries, positions, title, comment_title)
+            order[original].extend(range(start, len(doc)))
+            # Adding pages invalidates existing PyMuPDF Page handles.
+            _mark_original(doc[original], entries, positions, targets)
+        if record.comments:
+            doc.select([index for section in order for index in section])
+        output_dir = os.path.dirname(output_path)
+        if output_dir:
+            os.makedirs(output_dir, exist_ok=True)
+        doc.save(output_path, garbage=4, deflate=True)

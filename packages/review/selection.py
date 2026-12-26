@@ -1,0 +1,188 @@
+"""Character-level text selection on one PDF page, in displayed page points."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import fitz
+
+from packages.review.record import CommentPin, TextSelection
+
+PIN_RADIUS_PT = 7
+
+
+@dataclass
+class Character:
+    text: str
+    box: fitz.Rect
+
+
+@dataclass
+class Line:
+    box: fitz.Rect
+    chars: list[Character]
+
+
+Position = tuple[int, int]
+
+
+def _distance(box: fitz.Rect, x: float, y: float) -> float:
+    dx = max(box.x0 - x, 0, x - box.x1)
+    dy = max(box.y0 - y, 0, y - box.y1)
+    return dx * dx + dy * dy
+
+
+class PageText:
+    def __init__(self, page: fitz.Page):
+        self.bounds = page.rect
+        self.lines: list[Line] = []
+        # Don't copy image streams into the text cache on photo-heavy pages.
+        raw = page.get_text("rawdict", flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES)
+        rotation = page.rotation_matrix
+        for block in raw["blocks"]:
+            for line in block.get("lines", []):
+                chars = []
+                for span in line["spans"]:
+                    for item in span["chars"]:
+                        box = fitz.Rect(item["bbox"]) * rotation
+                        if not box.is_empty and not box.is_infinite:
+                            chars.append(Character(item["c"], box))
+                if any(char.text.strip() for char in chars):
+                    self.lines.append(Line(fitz.Rect(line["bbox"]) * rotation, chars))
+
+    def locate(self, x: float, y: float, *, nearest: bool = False) -> Position | None:
+        """Start on a glyph only. Allow the other end to reach the line margin."""
+        if not self.lines:
+            return None
+        if not nearest:
+            # Most hover events miss the text. Do not compute distances to
+            # every line and glyph unless dragging out to the line margins.
+            hits = [(abs(y - (line.box.y0 + line.box.y1) / 2),
+                     abs(x - (char.box.x0 + char.box.x1) / 2), i, j)
+                    for i, line in enumerate(self.lines)
+                    if line.box.y0 <= y < line.box.y1 and line.box.x0 <= x < line.box.x1
+                    for j, char in enumerate(line.chars)
+                    if char.box.x0 <= x < char.box.x1 and char.box.y0 <= y < char.box.y1
+                    and char.text.strip()]
+            return min(hits)[2:] if hits else None
+        line_index = min(range(len(self.lines)), key=lambda i: (
+            _distance(self.lines[i].box, x, y),
+            abs(y - (self.lines[i].box.y0 + self.lines[i].box.y1) / 2)))
+        line = self.lines[line_index]
+        char_index = min(range(len(line.chars)), key=lambda i: (
+            _distance(line.chars[i].box, x, y),
+            abs(x - (line.chars[i].box.x0 + line.chars[i].box.x1) / 2)))
+        return line_index, char_index
+
+    def select(self, start: Position, end: Position) -> TextSelection:
+        """Include both end characters, even on a short or reversed drag."""
+        (first, left), (last, right) = sorted((start, end))
+        # Some PDFs interleave left and right lines. If both ends are in
+        # the same column, ignore lines outside their shared horizontal span.
+        a, b = self.lines[first].box, self.lines[last].box
+        col_left, col_right = max(a.x0, b.x0), min(a.x1, b.x1)
+        texts = []
+        rects = []
+        for i in range(first, last + 1):
+            line = self.lines[i]
+            if first < i < last and col_left < col_right:
+                if line.box.x1 <= col_left or line.box.x0 >= col_right:
+                    continue
+            lo = left if i == first else 0
+            hi = right + 1 if i == last else len(line.chars)
+            while hi > lo and not line.chars[hi - 1].text.strip():
+                hi -= 1
+            while lo < hi and not line.chars[lo].text.strip():
+                lo += 1
+            if lo == hi:
+                continue
+            chars = line.chars[lo:hi]
+            rect = fitz.Rect(chars[0].box)
+            for char in chars[1:]:
+                rect |= char.box
+            texts.append("".join(char.text for char in chars))
+            rects.append(tuple(rect))
+        return TextSelection("\n".join(texts), rects)
+
+
+def selection_anchor(selection: TextSelection) -> tuple[float, float]:
+    """Keep the circle just outside the first character's upper-left corner."""
+    x, y, _, _ = selection.rects[0]
+    return x - PIN_RADIUS_PT - 0.5, y - PIN_RADIUS_PT / 2
+
+
+def _nearby_positions(x: float, y: float, step: float, rings: int):
+    """Search successive squares around the requested location, nearest first."""
+    yield x, y
+    for ring in range(1, rings + 1):
+        for offset in range(ring + 1):
+            for side in (-ring, ring):
+                for along in ((0,) if not offset else (-offset, offset)):
+                    yield x + along * step, y + side * step
+                    if offset != ring:
+                        yield x + side * step, y + along * step
+
+
+def pin_positions(pins: list[CommentPin], page: fitz.Page) -> dict[str, tuple[float, float]]:
+    """Resolve one page without changing the saved points or the reading order.
+
+    Recompute range markers from their highlights, including older work files
+    whose saved marker could be at the far end of the line. A point comment
+    has no highlight, so give its original click priority.
+    """
+    positions: dict[str, tuple[float, float]] = {}
+    bounds = page.rect
+    radius = PIN_RADIUS_PT + 0.5  # Include half the outline.
+    spacing = 2 * radius + 1
+    highlights = [fitz.Rect(rect) for pin in pins if pin.selection for rect in pin.selection.rects]
+    # Word boxes let a second marker use the other side of a short table cell
+    # instead of masking the line immediately above it. No image data needed.
+    words = []
+    if highlights:
+        rotation = page.rotation_matrix
+        words = [fitz.Rect(word[:4]) * rotation for word in page.get_text("words")]
+
+    def clamp(x, y):
+        return (max(radius, min(x, bounds.width - radius)),
+                max(radius, min(y, bounds.height - radius)))
+
+    def free(x, y):
+        # Keep the rectangular PDF link targets disjoint too.
+        return all(abs(x - px) >= spacing or abs(y - py) >= spacing
+                   for px, py in positions.values())
+
+    for pin in sorted(pins, key=lambda item: item.selection is not None):
+        if pin.selection:
+            x, y = selection_anchor(pin.selection)
+            x0, y0, x1, _ = pin.selection.rects[0]
+            preferred = [(x, y), (x, y0), (x0, y0 - radius), (x0 + radius, y0 - radius)]
+            if x1 - x0 <= spacing:
+                preferred.extend([(x1 + radius, y), (x1 + radius, y0),
+                                  (x1 + radius, y0 + radius / 2)])
+        else:
+            x, y = pin.pdf_x, pin.pdf_y
+            preferred = [(x, y)]
+        x, y = clamp(x, y)
+        choice = None
+        for cx, cy in preferred:
+            cx, cy = clamp(cx, cy)
+            if not free(cx, cy):
+                continue
+            if pin.selection and any(_distance(box, cx, cy) < radius ** 2 for box in highlights):
+                continue
+            if choice is None:
+                choice = cx, cy
+            if not pin.selection or all(_distance(box, cx, cy) >= radius ** 2 for box in words):
+                choice = cx, cy
+                break
+        if choice is None:
+            # Only expand as far as necessary. Never jump to a line margin.
+            # On a saturated page the original position remains the last resort.
+            rings = min(len(positions) + 1, int(max(bounds.width, bounds.height) / spacing) + 1)
+            for cx, cy in _nearby_positions(x, y, spacing, rings):
+                cx, cy = clamp(cx, cy)
+                if free(cx, cy):
+                    choice = cx, cy
+                    break
+        positions[pin.id] = choice or (x, y)
+    return positions
