@@ -320,6 +320,7 @@ LINK_VIEW_PADDING = 6ポイント
 25. 同日、[v0.1.6](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.6) を一般公開。タグは `29e0a06` を指す。PDF本文と確定済みコメントの検索、該当箇所への移動、検索結果からの編集を追加。実装は6.5節、互換性の試験と配布物は[公開記録](windows_portable.md#v016-の公開記録)に記載。
 26. 同日、[v0.1.7](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.7) を一般公開。タグは `704785b` を指す。コメントを付ける前のShift＋左右キーによる選択調整、丸数字の移動、既存範囲の両端の変更を追加。実装は6.6節、互換性と配布物の検証は[公開記録](windows_portable.md#v017-の公開記録)に記載。
 27. 同日、[v0.1.8](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.8) を一般公開。タグは `88da5d5` を指す。2アップ形式を標準にし、従来形式の選択とコメント間の細い黒線を追加。実装は8.1節、互換性と配布物の検証は[公開記録](windows_portable.md#v018-の公開記録)に記載。
+28. 同日、[v0.1.9](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.9) を一般公開。タグは `bc8f17d` を指す。2アップPDFで対応する丸数字を同時に強調し、別の用紙へのジャンプを維持した。実装は8.4節、互換性と配布物の検証は[公開記録](windows_portable.md#v019-の公開記録)に記載。
 
 ## 13. 開発時の注意
 

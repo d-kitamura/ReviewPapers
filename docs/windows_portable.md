@@ -60,6 +60,14 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.9-Windows-x64.zip -Algorithm 
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
 
+### v0.1.9 の公開記録
+
+- 2026-12-26 に [v0.1.9](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.9) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/bc8f17d4a4d173d23e98c2d5a97e3ea9f666cea3) は `bc8f17d`。
+- Windows x64版は93,888,215バイト。SHA-256 は `b7254b5d95c96327fccbe1d8afb42f3eeb56dbc18a615a2434c15546e8e5b281`。下書きと一般公開後にZIPと検証ファイルを取得して照合した。未ログインで最新版の表示、READMEのリンク、タグのソースZIPと実装・検証用コード・ライセンス・配布文書の一致を確認した。
+- Windowsで `pixi run --as-is test` の118件に成功。PixiのGUIで新規PDFとv0.1.8の作業ファイルから数式を含む両形式を発行した。旧9版のタグで作成した合成原稿の作業ファイルをv0.1.9で編集し、各旧版で再保存した81通りで原稿のバイト列とコメントの内容が一致した。
+- 展開した実行ファイルのアイコン10サイズと版番号を検査。同梱資材で初回の数式4件、2アップの強調8か所と従来形式の往復リンク8か所を検証した。exe内のコードをビルド用Pythonから読み込んで78件のテストに成功。新規PDFと旧9版の全10件を別プロセス・空のプロファイルで開き、両形式で発行した。exe自体のダブルクリック起動と物理的にオフラインの別PCでの試験は未実施。
+- 配布版と同じフォント・数式処理で出力し、Popplerで全7ページを確認した。PDF.js 5.6.205で左右16か所の操作と通常リンク10か所を検査し、強調の切り替えと解除後の描画一致を確認。試作品のAdobe Readerでの動作は利用者が確認済み。製品版のPDFはReaderのウィンドウを操作できず、ReaderとEdgeでの直接のクリック試験は未実施。
+
 ### v0.1.8 の公開記録
 
 - 2026-12-26 に [v0.1.8](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.8) を最新版として一般公開。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/88da5d5c6496ea7957d92f65f618b3a305c0199a) は `88da5d5`。
