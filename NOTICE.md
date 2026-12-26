@@ -8,15 +8,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v0.1.3 ではコメントの吹き出しと、閲覧位置・拡大率の復元を追加しました。
 - v0.1.4 では自動バックアップと下書きの復元、コメントの取り消し・やり直しを追加し、起動画面を簡略化しました。
 - v0.1.5 ではWindowsの日本語入力で確定時に半角ピリオドなどの記号が消える不具合を修正しました。
+- v0.1.6 ではPDF本文と確定済みの添削コメントの文字列検索、該当箇所への移動、検索結果からの編集に対応しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v0.1.5 のソースコード
+## v0.1.6 のソースコード
 
-[ReviewPapers v0.1.5 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v0.1.5.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v0.1.5/docs/windows_portable.md)を公開しています。
+[ReviewPapers v0.1.6 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v0.1.6.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v0.1.6/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

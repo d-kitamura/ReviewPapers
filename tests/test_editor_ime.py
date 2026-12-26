@@ -12,7 +12,7 @@ from unittest.mock import Mock
 
 import fitz
 
-from packages.review.editor import CommentEditor
+from packages.review.editor import CommentEditor, bind_ime_punctuation
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
 
@@ -66,6 +66,20 @@ class WindowsInputTests(unittest.TestCase):
         next(w for w in descendants(self.dialog)
              if isinstance(w, ttk.Button) and w["text"] == "追加").invoke()
         self.commit.assert_called_once_with("Fig. 2.3", "yellow")
+
+    def test_search_entry_handles_periods_and_selection(self):
+        entry = ttk.Entry(self.dialog)
+        entry.grid(row=6, column=0)
+        bind_ime_punctuation(entry)
+        entry.insert(0, "旧")
+        entry.selection_range(0, "end")
+        self.root.update()
+        entry.focus_force()
+        self.root.update()
+        for char in "Fig. 2.3":
+            self.send(entry.winfo_id(), 0x0109, ord(char), 1)
+        self.root.update()
+        self.assertEqual(entry.get(), "Fig. 2.3")
 
     def test_confirmed_text_round_trips_through_work_file_and_pdf(self):
         self.input_chars("Fig. 2.3")

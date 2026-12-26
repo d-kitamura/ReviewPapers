@@ -21,6 +21,8 @@ from packages.review.history import CommentHistory
 from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
+from packages.review.search import Match, match_rects
+from packages.review.searchbar import SearchBar
 from packages.review.selection import PIN_RADIUS_PT, PageText, Position, pin_positions, selection_anchor
 from packages.review.viewstate import ZOOM_LEVELS, ViewState, cache_path, load_local, remember_local
 
@@ -62,6 +64,9 @@ def detect_os_scale_factor() -> float:
 
 class ReviewApp:
     """Edit one manuscript, opened from a PDF, a work file or a crash backup."""
+
+    # Created on demand. A session has at most one search bar and one PDF.
+    search: SearchBar | None = None
 
     def __init__(self, root: tk.Tk, *, recovery_folder: Path | None = None):
         self.root = root
@@ -351,7 +356,8 @@ class ReviewApp:
         save = ttk.Button(top, text="途中保存", command=self._save)
         publish = ttk.Button(top, text="コメント付きPDFを発行",
                              command=self._publish, style="Primary.TButton")
-        self.actions = [self._edit_menu(top), self.list_button, save, publish]
+        find = ttk.Button(top, text="検索", width=5, command=self._open_search)
+        self.actions = [self._edit_menu(top), find, self.list_button, save, publish]
         for column, button in enumerate(self.actions, 1):
             button.grid(row=0, column=column, rowspan=2, padx=(self.px(8), 0))
 
@@ -374,6 +380,7 @@ class ReviewApp:
         self._hint()
 
         body = tk.Frame(self.root, background=style.CANVAS, padx=self.px(16), pady=self.px(10))
+        self._body = body
         body.pack(fill="both", expand=True)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
@@ -398,6 +405,12 @@ class ReviewApp:
         if self.root.tk.call("tk", "windowingsystem") == "x11":
             self.canvas.bind("<Button-4>", self._on_mousewheel)
             self.canvas.bind("<Button-5>", self._on_mousewheel)
+        self.root.bind("<Control-f>", lambda _: self._open_search())
+        # Windows Tk can label a committed IME 'r' (U+0072) as VK_F3.
+        # An actual function key, unlike that character, carries no text.
+        self.root.bind("<F3>", lambda e: None if e.char else self._step_search(1))
+        self.root.bind("<Shift-F3>", lambda e: None if e.char else self._step_search(-1))
+        self.root.bind("<Escape>", lambda _: self.search.hide() if self.search else None, add="+")
         self.root.bind("<Control-0>", lambda _: self._zoom_center(100))
         for key in ("plus", "equal", "KP_Add"):
             self.root.bind(f"<Control-{key}>", lambda _: self._zoom_center(self._next_zoom(1)))
@@ -414,6 +427,61 @@ class ReviewApp:
         self._selection_menu.bind("<FocusOut>", lambda _: self._clear_selection())
         if self.root.tk.call("tk", "windowingsystem") == "win32":
             self.root.bind("<Unmap>", self._on_workspace_hidden, add="+")
+
+    def _open_search(self) -> str:
+        if self.search is None:
+            self.search = SearchBar(self, self._body)
+        return self.search.show()
+
+    def _step_search(self, direction: int) -> str:
+        return self.search.step(direction) if self.search else self._open_search()
+
+    def _show_search_hit(self, hit: Match, *, jump: bool) -> None:
+        # The find outline is strictly a canvas overlay. It never participates
+        # in hit testing, comment numbering, backup, .rps or PDF generation.
+        self.canvas.delete("search")
+        page = hit.source.page
+        if page >= len(self.page_layout):
+            return
+        layout = self.page_layout[page]
+        color = "#006DB3"
+        width = max(2, self.px(2))
+        if hit.source.pin_id:
+            center = self._pin_centers.get(hit.source.pin_id)
+            if center is None:
+                return
+            x = layout["x0"] + center[0] * self.zoom
+            y = layout["y0"] + center[1] * self.zoom
+            radius = self._pin_radius(hit.source.number) + self.px(4)
+            self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
+                                    outline=color, width=width, tags="search")
+        else:
+            rects = match_rects(self.doc[page], hit)
+            if not rects:
+                return
+            for rect in rects:
+                x0, y0, x1, y1 = (value * self.zoom for value in rect)
+                self.canvas.create_rectangle(
+                    layout["x0"] + x0 - 1, layout["y0"] + y0 - 1,
+                    layout["x0"] + x1 + 1, layout["y0"] + y1 + 1,
+                    outline=color, width=width, tags="search")
+            x0, y0, x1, y1 = rects[0]
+            # For a hit wider than the viewport, show the start of the phrase.
+            x = layout["x0"] + x0 * self.zoom + min(
+                (x1 - x0) * self.zoom / 2, self.canvas.winfo_width() * 0.42)
+            y = layout["y0"] + (y0 + y1) * self.zoom / 2
+        if jump:
+            self._preview.hide()
+            self._scroll_to_point(x, y)
+
+    def _scroll_to_point(self, x: float, y: float, *, margin: int | None = None) -> None:
+        width = self.canvas.winfo_width()
+        extent = max(width, max(box["width"] for box in self.page_layout))
+        total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
+        above = self.canvas.winfo_height() / 2 if margin is None else margin
+        self.canvas.xview_moveto((x - width / 2) / extent)
+        self.canvas.yview_moveto((y - above) / total_height)
+        self._update_current_page_label(self.canvas.yview()[0])
 
     def _on_workspace_hidden(self, event: tk.Event) -> None:
         # A temporary selection button also uses a local grab. Dismiss it
@@ -708,6 +776,8 @@ class ReviewApp:
             label = self.canvas.create_text(x, y, text=str(number), fill=style.INK,
                                             font=(style.FAMILY, -max(1, font_px), "bold"), tags=("pin",))
             self._comment_items[circle] = self._comment_items[label] = pin
+        if self.search and self.search.active:
+            self._show_search_hit(self.search.active, jump=False)
         self._update_cursor()
 
     def _pin_radius(self, number: int) -> int:
@@ -819,6 +889,8 @@ class ReviewApp:
             self._drag_start = None
             return
         self._clear_selection()
+        if self.search and self.search.winfo_manager():
+            self.canvas.focus_set()
         self._drag_start = (event.x, event.y)
         self._is_dragging = False
         self.canvas.scan_mark(event.x, event.y)
@@ -991,6 +1063,8 @@ class ReviewApp:
 
     def _changed(self) -> None:
         self.dirty = self.history.dirty
+        if self.search:
+            self.search.comments_changed()
         self._pin_centers = {}
         self._draw_pins()
         self._refresh()
@@ -1032,6 +1106,7 @@ class ReviewApp:
         self.comment_tree.bind("<Double-1>", self._on_comment_double_click)
         self.comment_tree.bind("<Return>", self._on_comment_double_click)
         window.bind("<Escape>", lambda _: window.withdraw())
+        window.bind("<Control-f>", lambda _: (window.withdraw(), self._open_search())[1])
         self._bind_history(window)
         self.comment_window = window
 
@@ -1053,19 +1128,16 @@ class ReviewApp:
         selection = self.comment_tree.selection()
         if not selection or self.record is None:
             return
-        pin = next((pin for pin in self.record.comments if pin.id == selection[0]), None)
-        if pin is None:
+        self.comment_window.withdraw()
+        self._edit_pin(selection[0])
+
+    def _edit_pin(self, pin_id: str) -> None:
+        pin = next((pin for pin in self.record.comments if pin.id == pin_id), None)
+        if pin is None or self.busy:
             return
         if pin.page < len(self.page_layout):
-            total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
             cx, cy = self._pin_centers[pin.id]
-            target_y = self.page_layout[pin.page]["y0"] + cy * self.zoom
-            fraction = max(0, (target_y - int(16 * self.UI_SCALE)) / total_height)
-            self.canvas.yview_moveto(fraction)
-            x = self.page_layout[pin.page]["x0"] + cx * self.zoom
-            width = self.canvas.winfo_width()
-            extent = max(width, max(box["width"] for box in self.page_layout))
-            self.canvas.xview_moveto((x - width / 2) / extent)
-            self._update_current_page_label(fraction)
-        self.comment_window.withdraw()
+            box = self.page_layout[pin.page]
+            self._scroll_to_point(box["x0"] + cx * self.zoom, box["y0"] + cy * self.zoom,
+                                  margin=self.px(16))
         self._open_comment_dialog(pin.page, pin.pdf_x, pin.pdf_y, pin)

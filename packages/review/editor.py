@@ -15,15 +15,21 @@ from packages.review.preview import insert_parts, render_parts
 from packages.review.record import CommentPin, TextSelection
 
 
+def bind_ime_punctuation(widget: tk.Text | ttk.Entry) -> None:
+    if widget.tk.call("tk", "windowingsystem") == "win32":
+        widget.bind("<KeyPress>", _insert_ime_punctuation)
+
+
 def _insert_ime_punctuation(event: tk.Event) -> str | None:
     """Prevent a committed Windows IME symbol from invoking an editing key."""
     # Tk 8.6.13 (win/tkWinX.c, HandleIMEComposition) passes the Unicode
     # character as the keycode. U+0021..U+002F overlap VK_PRIOR..VK_HELP,
     # including '.' / VK_DELETE. Real navigation keys carry no such text.
     if 0x21 <= event.keycode <= 0x2F and event.char == chr(event.keycode):
-        # Use the same insertion path as Tk's Text <Key> binding, including
-        # selection replacement, cursor visibility and undo separators.
-        event.widget.tk.call("tk::TextInsert", event.widget, event.char)
+        # Reuse the native insertion binding for each widget so selection
+        # replacement, cursor visibility and undo separators stay intact.
+        insert = "ttk::entry::Insert" if isinstance(event.widget, ttk.Entry) else "tk::TextInsert"
+        event.widget.tk.call(insert, event.widget, event.char)
         return "break"
     return None
 
@@ -113,8 +119,7 @@ class CommentEditor:
         editor.rowconfigure(1, weight=1)
         editor.columnconfigure(0, weight=1)
         text_widget = tk.Text(editor, undo=True, **text_options)
-        if text_widget.tk.call("tk", "windowingsystem") == "win32":
-            text_widget.bind("<KeyPress>", _insert_ime_punctuation)
+        bind_ime_punctuation(text_widget)
 
         def insert_align_template() -> None:
             prefix = "\\begin{align*}\n"

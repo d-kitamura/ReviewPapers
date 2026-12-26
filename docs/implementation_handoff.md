@@ -58,6 +58,8 @@ Ctrl + Z / Ctrl + Y は原稿と一覧の各ウィンドウに限定する。入
 | `packages/review/recovery.py` | バックアップ設定、スナップショット、OSロック、書き込みと復元 |
 | `packages/review/style.py` | 画面配色、フォント、ボタン、色見本、起動アイコン |
 | `packages/review/editor.py` | リサイズ可能な入力欄、色、align*挿入、TeXプレビュー |
+| `packages/review/search.py` | PDF本文とコメント原文の検索、正規化と元の文字位置の対応、表示用矩形 |
+| `packages/review/searchbar.py` | 検索バー、対象の切り替え、結果移動とコメント編集、検索処理の中止 |
 | `packages/review/preview.py` | 編集画面と吹き出しの共通組版・表示、ポインタ移動時の表示制御 |
 | `packages/review/viewstate.py` | 閲覧位置の検証、ズーム倍率、同一PCの再開位置 |
 | `packages/review/project.py` | 原稿の保持、作業ファイルの読み書き、発行先保護 |
@@ -137,7 +139,15 @@ v0.1.1 では `editor._modal_while_visible` が Windows の編集画面自身の
 
 Windows版 [Tk 8.6.13 の HandleIMEComposition](https://github.com/tcltk/tk/blob/core-8-6-13/win/tkWinX.c#L1584-L1634) では確定されたUnicode文字の値がキーコードになる。U+0021〜U+002F は [Windowsの仮想キー](https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes) と重なり、半角ピリオド U+002E は Delete として処理され得る。入力欄から消えた文字は途中保存時には判別できない。
 
-`editor._insert_ime_punctuation` はWindowsの入力欄だけに適用する。対象範囲のコードと実際の文字が一致した場合に限り、Tkの通常の文字入力と同じ `tk::TextInsert` を呼んで既定のキー処理を止める。文字を伴わない Delete や方向キーは通常どおり動く。Tk更新時には `tests/test_editor_ime.py` で再検証する。試験はIMEの確定結果と同じ形のイベントを作る WM_UNICHAR を使う。文字列の直接挿入だけではこの問題を再現できない。
+`editor._insert_ime_punctuation` はWindowsの入力欄だけに適用する。対象範囲のコードと実際の文字が一致した場合に限り、Tkの通常の文字入力と同じ `tk::TextInsert`（検索欄は `ttk::entry::Insert`）を呼んで既定のキー処理を止める。文字を伴わない Delete や方向キーは通常どおり動く。Tk更新時には `tests/test_editor_ime.py` で再検証する。試験はIMEの確定結果と同じ形のイベントを作る WM_UNICHAR を使う。文字列の直接挿入だけではこの問題を再現できない。
+
+### 6.5 原稿と添削コメントの検索
+
+- `Ctrl + F` か「検索」で必要なときだけ `SearchBar` を作る。検索語の変更後220ms待って再実行する。前回の処理はキャンセルし、その結果で新しい検索表示を上書きしない。Enter / Shift + Enter、F3 / Shift + F3、Esc に対応。WindowsのIMEから届く「r」はF3と同じキーコードなので文字の有無で区別する。
+- 表示中のPDFはTkスレッドでページ単位に短く区切って読む。画像ストリームを除外した `rawdict` から文字列だけをメモリに保持する。検索対象がコメントだけならPDFを読み取らない。スレッド間で共有するのは文字列、ページ番号、コメントID・番号などの固定データに限る。ワーカーで文字列を照合し、Tk側で結果を受け取る。
+- 正規化した文字と元の文字位置の対応を保持する。英字の大小、全角半角、空白の違いを吸収し、日本語文字間の改行を無視する。ページ単位に本文、次に原稿上の番号順で確定済みコメントを検索する。重ならない出現ごとに1件と数える。コメントはTeXソースを含む原文を使う。未確定の下書きと画像内の文字は検索しない。
+- 表示中の一致箇所だけを同じ文字列抽出経路で座標に戻し、回転・ズーム・余白を反映する。コメントは保存座標から移動した丸数字にも対応するよう `_pin_centers` を使う。Canvasの `search` タグは番号や編集の当たり判定と分離する。保存データ・発行PDF・Undo履歴には加えない。
+- 編集・削除・Undo・Redoでコメント検索を更新する。検索結果からの編集とコメント一覧からの編集はともに `_edit_pin` を使い、IDから対象を引き直す。回帰テストは `test_search.py` と `test_editor_ime.py` を参照。
 
 ## 7. TeX数式処理
 
