@@ -129,6 +129,7 @@ class SelectionTests(unittest.TestCase):
         app._selection_menu.winfo_manager.return_value = ""
         app._selection = None
         app._comment_items = {}
+        app._preview = Mock()
         app._show_selection_menu = Mock()
         app._selection_photos = []
         app._text_page = app._page_text = None

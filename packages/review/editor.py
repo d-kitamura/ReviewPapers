@@ -8,9 +8,10 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from PIL import Image, ImageTk
+from PIL import ImageTk
 
-from packages.review import style, texrender
+from packages.review import style
+from packages.review.preview import insert_parts, render_parts
 from packages.review.record import CommentPin, TextSelection
 
 
@@ -165,31 +166,10 @@ class CommentEditor:
                 preview_widget.insert("end", "コメントを入力すると、ここに表示結果が出ます。")
                 preview_status.configure(text="数式は $...$、align、align* に対応しています。")
             else:
-                available_width = max(120, preview_widget.winfo_width() - 36)
-                for segment, rendered in parts:
-                    if segment.kind == "text":
-                        preview_widget.insert("end", segment.source.replace(r"\$", "$"))
-                        continue
-                    if isinstance(rendered, Exception):
-                        preview_widget.insert(
-                            "end", f"[TeXエラー: {rendered}]", "error")
-                        continue
-                    image = rendered
-                    if image.width > available_width:
-                        ratio = available_width / image.width
-                        image = image.resize(
-                            (available_width, max(1, int(image.height * ratio))),
-                            Image.Resampling.LANCZOS,
-                        )
-                    photo = ImageTk.PhotoImage(image)
-                    preview_photos.append(photo)
-                    if segment.kind == "display_math":
-                        preview_widget.insert("end", "\n")
-                    preview_widget.image_create("end", image=photo, padx=2, pady=2)
-                    if segment.kind == "display_math":
-                        preview_widget.insert("end", "\n")
-                formula_count = sum(1 for segment, _ in parts if segment.kind != "text")
-                error_count = sum(1 for _segment, value in parts if isinstance(value, Exception))
+                preview_photos.extend(insert_parts(
+                    preview_widget, parts, max(120, preview_widget.winfo_width() - 36)))
+                formula_count = sum(part.segment.kind != "text" for part in parts)
+                error_count = sum(part.error is not None for part in parts)
                 if error_count:
                     preview_status.configure(text=f"TeXエラー {error_count}件（原文は保存可能）")
                 else:
@@ -200,19 +180,7 @@ class CommentEditor:
 
         def render_preview(text: str, revision: int) -> None:
             try:
-                segments = texrender.parse_comment(text)
-                parts = []
-                for segment in segments:
-                    if segment.kind == "text":
-                        parts.append((segment, None))
-                    else:
-                        try:
-                            image = texrender.render_formula_image(
-                                segment.source, scale=2.5 * self.UI_SCALE)
-                            parts.append((segment, image))
-                        except Exception as exc:  # keep other formulas visible
-                            parts.append((segment, exc))
-                preview_results.put((revision, parts, None))
+                preview_results.put((revision, render_parts(text, 2.5 * self.UI_SCALE), None))
             except Exception as exc:
                 preview_results.put((revision, [], str(exc)))
 

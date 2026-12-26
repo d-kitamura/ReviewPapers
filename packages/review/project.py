@@ -13,6 +13,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 from packages.review import pdfview, reportpdf
 from packages.review.record import ReviewRecord, decode_record
+from packages.review.viewstate import ViewState
 
 EXTENSION = ".rps"
 FORMAT_VERSION = 1
@@ -60,6 +61,7 @@ class Project:
     pdf: bytes
     record: ReviewRecord
     source_path: Path | None = None
+    view: ViewState | None = None
 
     @classmethod
     def from_pdf(cls, path: Path, legacy: ReviewRecord | None = None) -> Project:
@@ -83,7 +85,7 @@ class Project:
             name = record.pdf_relpath
             if Path(name).name != name or Path(name).suffix.lower() != ".pdf":
                 raise ValueError("原稿名が不正です。")
-            return cls(archive.read("original.pdf"), record)
+            return cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
 
     def open_document(self):
         doc = pdfview.open_pdf(self.pdf)
@@ -100,6 +102,9 @@ class Project:
         if path.suffix.lower() != EXTENSION:
             raise ValueError(f"途中保存の拡張子は {EXTENSION} を指定してください。")
         data = {"version": FORMAT_VERSION, "record": asdict(self.record)}
+        # v0.1.0–v0.1.2 only consume version and record. Keep both unchanged.
+        if self.view is not None:
+            data["view"] = asdict(self.view)
         with _atomic_output(path) as temporary:
             with ZipFile(temporary, "w", compression=ZIP_STORED) as archive:
                 archive.writestr("review.json", json.dumps(data, ensure_ascii=False))

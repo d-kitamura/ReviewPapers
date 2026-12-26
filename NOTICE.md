@@ -5,15 +5,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - 原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) は Yusaku Maeda（[yusaku-m](https://github.com/yusaku-m)）によるものです。
 - ReviewPapers の改変を [d-kitamura](https://github.com/d-kitamura) が行いました。2026年12月26日版では、原稿を1件ずつ扱う画面、文字範囲の指定と色分け、TeX数式の表示、作業ファイル、原稿の各ページに続くコメント一覧、Windows向けの配布機能を追加しました。v0.1.1 ではWindowsでコメント編集中に最小化した後の復元を修正しました。
 - v0.1.2 では原稿上の丸数字と色付き範囲から既存コメントを直接編集できるようにしました。
+- v0.1.3 ではコメントの吹き出しと、閲覧位置・拡大率の復元を追加しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v0.1.2 のソースコード
+## v0.1.3 のソースコード
 
-[ReviewPapers v0.1.2 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v0.1.2.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v0.1.2/docs/windows_portable.md)を公開しています。
+[ReviewPapers v0.1.3 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v0.1.3.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v0.1.3/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

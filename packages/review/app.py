@@ -14,15 +14,16 @@ from PIL import Image, ImageTk
 
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
 from packages.review.editor import CommentEditor
+from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
 from packages.review.selection import PIN_RADIUS_PT, PageText, Position, pin_positions, selection_anchor
+from packages.review.viewstate import ZOOM_LEVELS, ViewState, cache_path, load_local, remember_local
 
 PIN_RADIUS = 10
 PAGE_GAP_PX = 16
 RESIZE_DEBOUNCE_MS = 150
 DRAG_THRESHOLD_PX = 4
-ZOOM_LEVELS = (50, 60, 70, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 350, 400)
 CONTROL_MASK = 0x0004
 HOME_VERSION = f"バージョン {__version__}"
 
@@ -70,6 +71,8 @@ class ReviewApp:
         root.protocol("WM_DELETE_WINDOW", self._close)
         self.project: Project | None = None
         self.work_path: Path | None = None
+        self._view_cache: Path | None = None
+        self._initial_view: ViewState | None = None
         self.dirty = False
         self.busy = False
         self.color = DEFAULT_COLOR
@@ -159,6 +162,14 @@ class ReviewApp:
         self.project = project
         self.record = project.record
         self.work_path = path
+        self._view_cache = cache_path(path) if path else None
+        # A local reading session can be more recent than the last explicit
+        # save. Other machines use the snapshot carried by the work file.
+        for view in (load_local(self._view_cache), project.view):
+            if view and view.page < len(self.doc):
+                self._initial_view = view
+                self.zoom_percent = view.zoom
+                break
         self.dirty = imported
         if self.record.comments:
             self.color = self.record.comments[-1].color
@@ -205,6 +216,8 @@ class ReviewApp:
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
         self.canvas = tk.Canvas(body, bg=style.CANVAS, highlightthickness=0, cursor="arrow")
+        self._preview = HoverPreview(self.canvas, self.UI_SCALE)
+        self.root.bind("<FocusOut>", lambda _: self._preview.hide(), add="+")
         self.vsb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
         self.hsb = ttk.Scrollbar(body, orient="horizontal", command=self.canvas.xview)
         # Use pixel increments so zooming does not snap to a 20-pixel scroll grid.
@@ -274,8 +287,12 @@ class ReviewApp:
                 return
             path = Path(name)
 
+        # Snapshot the actual Tk viewport here, before the worker starts.
+        self.project.view = self._current_view()
+
         def saved(_result):
             self.work_path = path
+            self._view_cache = cache_path(path)
             self.dirty = False
             self._refresh()
             if close_after:
@@ -306,6 +323,8 @@ class ReviewApp:
                 self._save(close_after=True)
                 return
         if self.doc is not None:
+            if self.work_path and self._view_cache:
+                remember_local(self._view_cache, self._current_view())
             self.doc.close()
         self.root.destroy()
 
@@ -354,6 +373,17 @@ class ReviewApp:
         index = ZOOM_LEVELS.index(self.zoom_percent) + steps
         return ZOOM_LEVELS[max(0, min(index, len(ZOOM_LEVELS) - 1))]
 
+    def _current_view(self) -> ViewState | None:
+        if not self.page_layout:
+            return self._initial_view
+        # The top edge stays stable when the horizontal scrollbar appears.
+        # In a page gap use a small negative offset from the upcoming page.
+        top = self.canvas.canvasy(0)
+        page = next((i for i, box in enumerate(self.page_layout)
+                     if box["y0"] + box["height"] > top), len(self.page_layout) - 1)
+        x, y = self._page_point(self.canvas.winfo_width() // 2, 0, page)
+        return ViewState(page, x, y, self.zoom_percent)
+
     def _zoom_center(self, percent: int) -> None:
         self._zoom_at(percent, self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2)
 
@@ -370,7 +400,13 @@ class ReviewApp:
             return
         # Preserve the actual page point under the mouse. Using a fraction of
         # the entire document would also scale the fixed gaps between pages.
-        if self.page_layout:
+        restoring = not self.page_layout and self._initial_view is not None
+        if restoring:
+            view = self._initial_view
+            self._initial_view = None
+            page, pdf_x, pdf_y = view.page, view.x, view.y
+            x, y = width // 2, 0
+        elif self.page_layout:
             x, y = anchor or (width // 2, self.canvas.winfo_height() // 2)
             page = self._page_at_canvas_y(self.canvas.canvasy(y))
             if page is None:
@@ -405,6 +441,10 @@ class ReviewApp:
         self.canvas.configure(scrollregion=(0, 0, extent, total_height))
         if page is not None:
             box = self.page_layout[page]
+            if restoring:
+                # A negative offset represents the fixed gap above a page.
+                # Only restore within this page, even for hand-edited metadata.
+                pdf_y = max(-gap / self.zoom, min(pdf_y, box["height"] / self.zoom))
             self.canvas.xview_moveto((box["x0"] + pdf_x * self.zoom - x) / extent)
             self.canvas.yview_moveto((box["y0"] + pdf_y * self.zoom - y) / total_height)
         self._render_visible_pages()
@@ -456,6 +496,7 @@ class ReviewApp:
             self._rebuild_page_layout()
 
     def _draw_pins(self) -> None:
+        self._preview.hide()
         self.canvas.delete("pin")
         self.canvas.delete("highlight")
         self._comment_items.clear()
@@ -564,12 +605,14 @@ class ReviewApp:
     def _on_canvas_xscroll(self, first: str, last: str) -> None:
         self.hsb.set(first, last)
         if self.page_layout:
+            self._preview.check_scroll()
             self._render_visible_pages()
 
     def _on_canvas_yscroll(self, first: str, last: str) -> None:
         self.vsb.set(first, last)
         self._update_current_page_label(float(first))
         if self.page_layout:
+            self._preview.check_scroll()
             self._render_visible_pages()
 
     def _update_current_page_label(self, top_fraction: float) -> None:
@@ -586,6 +629,7 @@ class ReviewApp:
         self.page_label.configure(text=f"{page + 1} / {len(self.doc)}")
 
     def _on_canvas_button_press(self, event) -> None:
+        self._preview.hide()
         if self.busy:
             return
         if self._selection:
@@ -606,22 +650,27 @@ class ReviewApp:
 
     def _on_hover(self, event) -> None:
         self._pointer = (event.x, event.y)
-        self._update_cursor()
+        pin = self._update_cursor()
+        if not self.busy:
+            self._preview.hover(pin, event.x, event.y)
 
     def _on_leave(self, _event) -> None:
+        self._preview.hide()
         self._pointer = None
         self.canvas.configure(cursor="arrow")
 
-    def _update_cursor(self) -> None:
+    def _update_cursor(self) -> CommentPin | None:
         # A drag owns its starting page until selection or panning ends.
         if self._pointer is None or self._drag_start is not None or self._selection:
             return
-        if self._comment_at(*self._pointer) is not None:
+        pin = self._comment_at(*self._pointer)
+        if pin is not None:
             cursor = "hand2"
         else:
             cursor = "xterm" if self._text_at(*self._pointer) is not None else "arrow"
         if self.canvas.cget("cursor") != cursor:
             self.canvas.configure(cursor=cursor)
+        return pin
 
     def _comment_at(self, x: int, y: int) -> CommentPin | None:
         """Pick the topmost mark at a viewport point, using its drawn geometry."""
@@ -716,6 +765,7 @@ class ReviewApp:
         self._open_comment_dialog(page, pdf_x, pdf_y)
 
     def _on_mousewheel(self, event) -> str:
+        self._preview.hide()
         if event.num in (4, 5):
             steps = 1 if event.num == 4 else -1
         elif event.delta:

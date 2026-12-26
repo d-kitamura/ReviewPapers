@@ -121,6 +121,8 @@ class SessionTests(unittest.TestCase):
         self.app.busy = False
         self.app.dirty = True
         self.app.work_path = None
+        self.app._initial_view = None
+        self.app.page_layout = []
         self.app.record = Mock(pdf_relpath="sample.pdf")
         self.app.project = Mock()
         self.app._refresh = Mock()
@@ -155,6 +157,7 @@ class SessionTests(unittest.TestCase):
         app.zoom_label = Mock()
         app.hsb = Mock()
         app._pointer = None
+        app._initial_view = None
         app.page_layout = []
         app._photos = {}
         app._rendered_bounds = {}
