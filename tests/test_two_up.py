@@ -50,8 +50,12 @@ class SpreadTests(unittest.TestCase):
         self.path.write_bytes(self.paper.tobytes())
         project = Project.from_pdf(self.path)
         project.record.comments = self.pins
+        allow_raw = kwargs.pop("allow_raw", False)
         output = self.path.with_name("spread.pdf" if not kwargs else "interleaved.pdf")
-        project.publish(output, **kwargs)
+        plan = project.publish(output, **kwargs)
+        if plan is not None:
+            self.assertTrue(allow_raw, plan.issues)
+            project.publish(output, approved=plan, **kwargs)
         self.assertEqual(self.path.read_bytes(), project.pdf)
         result = fitz.open(stream=output.read_bytes(), filetype="pdf")
         self.addCleanup(result.close)
@@ -190,7 +194,7 @@ class SpreadTests(unittest.TestCase):
                      new_comment_pin(0, 175, 190, "Last")]
         with patch("packages.review.reportpdf.texrender.render_formula", side_effect=ValueError("test")):
             for options, offset, index in [({}, A4_W, 0), ({"two_up": False}, 0, 1)]:
-                page = self.publish(**options)[index]
+                page = self.publish(allow_raw=True, **options)[index]
                 if offset:
                     rects = [row for pin, row in toggles(page).values()]
                 else:
@@ -244,15 +248,14 @@ class SpreadTests(unittest.TestCase):
         self.assertTrue(nav.y1 < A4_H)
         self.assertGreater(nav.y0, max(row.y1 for _, row in toggles(doc[0]).values()))
 
-    def test_long_formula_error_wraps_within_listing_and_keeps_source(self):
+    def test_private_formula_diagnostic_is_omitted_and_source_is_kept(self):
         self.pins = [new_comment_pin(0, 100, 140, "Inline $x$")]
         with patch("packages.review.reportpdf.texrender.render_formula",
                    side_effect=ValueError("W" * 120 + " end")):
-            page = self.publish()[0]
-        self.assertIn("end", page.get_text())
+            page = self.publish(allow_raw=True)[0]
+        self.assertNotIn("WW", page.get_text())
+        self.assertNotIn("end", page.get_text())
         self.assertIn("$x$", page.get_text())
-        for rect in page.search_for("W"):
-            self.assertLessEqual(rect.x1, 2 * A4_W - MARGIN + 0.1)
 
     def test_rotated_cropped_original_has_matching_text_highlight_and_link(self):
         for rotation in (0, 90, 180, 270):
@@ -341,7 +344,7 @@ class SpreadTests(unittest.TestCase):
     def test_source_only_continuation_responds_only_on_the_number(self):
         self.pins = [new_comment_pin(0, 80, 120, "formula")]
         huge = [{"kind": "source_box", "lines": ["source"] * 120}]
-        with patch("packages.review.reportpdf._build_comment_blocks", return_value=(huge, 0)):
+        with patch("packages.review.reportpdf._build_comment_blocks", return_value=(huge, [])):
             doc = self.publish()
         # 120 lines occupy three comment sheets, then the two blank originals.
         self.assertEqual(len(doc), 5)

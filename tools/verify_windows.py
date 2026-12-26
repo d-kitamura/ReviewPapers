@@ -154,7 +154,27 @@ def verify(app: Path, work: Path) -> None:
         verify_checks(output, (1, 3))
         assert list(home.rglob("*.fmt")), "No fresh Tectonic format"
         assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 4
-        print("Offline resources OK: 4 formulas, RPS round trip, 2 + 4 pages, 8 highlight actions, 8 jumps, 4 navigation links, 8 checkboxes.")
+        # A long command crossed the old fixed-width boundary after "\mathb".
+        # Recompile what a line-oriented PDF reader gives to a student.
+        reopened.record.comments[0].text = r"$\widehat{\bm{s}}_{ij} = \bm{W}_{i}^{\mathsf{H}} \bm{x}_{ij}, \quad \bm{W}_{i} \in \mathbb{C}^{M \times N}$"
+        reopened.record.comments[1].text = "Incomplete $x"
+        for mode in (True, False):
+            previous = output.read_bytes()
+            plan = reopened.publish(output, two_up=mode)
+            assert plan and [issue.number for issue in plan.issues] == [2]
+            assert output.read_bytes() == previous
+            reopened.publish(output, two_up=mode, approved=plan)
+            with fitz.open(output) as doc:
+                sheet = doc[0 if mode else 1]
+                assert "エラー" not in sheet.get_text()
+                lines = [s["text"] for b in sheet.get_text("dict")["blocks"]
+                         for line in b.get("lines", []) for s in line["spans"]
+                         if "cour" in s["font"].lower()]
+                copied = "\n".join(lines)
+                assert len(lines) > 1 and r"\mathbb{C}" in copied
+                texrender.render_formula(copied)
+        print("Offline resources OK: RPS round trip, 2 layouts, 8 highlight actions, "
+              "8 jumps, 4 navigation links, 8 checkboxes, error decisions and TeX copy.")
 
 
 if __name__ == "__main__":

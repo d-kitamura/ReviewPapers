@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import json
 import math
 import os
@@ -14,19 +14,25 @@ from zipfile import ZIP_STORED, ZipFile
 from packages.review import pdfview, reportpdf
 from packages.review.record import ReviewRecord, decode_record
 from packages.review.viewstate import ViewState
+from packages.review.revisions import WorkRevision, save_guard
 
 EXTENSION = ".rps"
 FORMAT_VERSION = 1
 
 
 @contextmanager
-def _atomic_output(path: Path):
+def _atomic_output(path: Path, *, expected: WorkRevision | None = None):
     """Keep a previous save intact even if generation or replacement fails."""
     with NamedTemporaryFile(dir=path.parent, suffix=path.suffix, delete=False) as handle:
         temporary = Path(handle.name)
     try:
         yield temporary
-        os.replace(temporary, path)
+        if expected is None:
+            os.replace(temporary, path)
+        else:
+            with save_guard(path):
+                expected.verify(path)
+                os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -62,6 +68,7 @@ class Project:
     record: ReviewRecord
     source_path: Path | None = None
     view: ViewState | None = None
+    _revision: WorkRevision | None = field(init=False, default=None, repr=False, compare=False)
 
     @classmethod
     def from_pdf(cls, path: Path, legacy: ReviewRecord | None = None) -> Project:
@@ -73,7 +80,7 @@ class Project:
     def load(cls, path: Path) -> Project:
         # Never extract user-provided paths. This format deliberately only
         # stores uncompressed members, so an archive cannot expand on read.
-        with ZipFile(path) as archive:
+        with path.open("rb") as stream, ZipFile(stream) as archive:
             for name in ("review.json", "original.pdf"):
                 info = archive.getinfo(name)
                 if info.compress_type != ZIP_STORED or info.file_size != info.compress_size:
@@ -85,7 +92,9 @@ class Project:
             name = record.pdf_relpath
             if Path(name).name != name or Path(name).suffix.lower() != ".pdf":
                 raise ValueError("原稿名が不正です。")
-            return cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
+            project = cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
+            project._revision = WorkRevision.loaded(path, stream)
+            return project
 
     def open_document(self):
         doc = pdfview.open_pdf(self.pdf)
@@ -105,12 +114,23 @@ class Project:
         # v0.1.0–v0.1.2 only consume version and record. Keep both unchanged.
         if self.view is not None:
             data["view"] = asdict(self.view)
-        with _atomic_output(path) as temporary:
+        # Save As may explicitly replace another file after the native prompt.
+        # Choosing this same file again must never bypass conflict protection.
+        expected = self._revision
+        if expected is None or not expected.matches_path(path):
+            expected = WorkRevision.current(path)
+        with _atomic_output(path, expected=expected) as temporary:
             with ZipFile(temporary, "w", compression=ZIP_STORED) as archive:
                 archive.writestr("review.json", json.dumps(data, ensure_ascii=False))
                 archive.writestr("original.pdf", self.pdf)
+            with temporary.open("rb") as stream:
+                revision = WorkRevision.loaded(path, stream)
+        # Commit the new baseline only after the atomic replacement succeeded.
+        self._revision = revision
 
-    def publish(self, path: Path, *, two_up: bool = True) -> None:
+    def publish(self, path: Path, *, two_up: bool = True,
+                approved: reportpdf.PreparedComments | None = None) -> reportpdf.PreparedComments | None:
+        """Return problems for a decision before creating or replacing any PDF."""
         if path.suffix.lower() != ".pdf":
             raise ValueError("発行先には拡張子 .pdf を指定してください。")
         # After a portable file has moved, the original absolute path may
@@ -119,7 +139,11 @@ class Project:
                 or (path.exists() and path.stat().st_size == len(self.pdf)
                     and path.read_bytes() == self.pdf)):
             raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
+        prepared = approved if approved is not None else reportpdf.prepare_comments(self.record)
+        if approved is None and prepared.issues:
+            return prepared
         with _atomic_output(path) as temporary:
             reportpdf.generate_comment_pdf(
                 self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}",
-                two_up=two_up)
+                two_up=two_up, prepared=prepared)
+        return None

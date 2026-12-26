@@ -34,7 +34,7 @@ def _insert_ime_punctuation(event: tk.Event) -> str | None:
     return None
 
 
-def _modal_while_visible(dialog: tk.Toplevel, source: tk.Text) -> None:
+def _modal_while_visible(dialog: tk.Toplevel, source: tk.Widget) -> None:
     """Keep the editor modal without blocking Windows' restore command."""
     if dialog.tk.call("tk", "windowingsystem") != "win32":
         dialog.grab_set()

@@ -14,6 +14,7 @@ from typing import Optional
 import fitz
 
 from packages.review import pdfchecks, pdfhighlight, pdfview, texrender
+from packages.review.texlines import source_lines
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.selection import PIN_RADIUS_PT, pin_positions
 
@@ -52,7 +53,6 @@ _C_REMOTE_OUTLINE = (0.43, 0.49, 0.53)
 _C_RULE = (0.81, 0.86, 0.89)
 _C_CODE_BG = (0.95, 0.95, 0.95)
 _C_CODE_BORDER = (0.78, 0.78, 0.78)
-_C_ERROR = (0.7, 0.05, 0.08)
 _FONT_NAME = "JaFont"
 
 
@@ -89,9 +89,9 @@ def _text(page: fitz.Page, x: float, y: float, text: str,
 
 
 def _code_text(page: fitz.Page, x: float, y: float, text: str) -> None:
-    page.insert_text(
-        fitz.Point(x, y), text, fontsize=CODE_FONT_SIZE,
-        fontname="cour", color=_C_BLACK)
+    # A single very long control word may exceed the normal line width.
+    size = min(CODE_FONT_SIZE, (LIST_WIDTH - SOURCE_PADDING) / (0.60 * max(1, len(text))))
+    page.insert_text(fitz.Point(x, y), text, fontsize=size, fontname="cour", color=_C_BLACK)
 
 
 @lru_cache(maxsize=1)
@@ -135,10 +135,9 @@ def _formula_run(source: str, maximum_width: float) -> dict:
             "width": artifact.width * scale,
             "height": artifact.height * scale,
         }
-    except Exception as exc:  # one malformed formula must not abort PDF publication
-        message = f"[TeXエラー: {exc}] {source}"
-        return {"kind": "error", "value": message, "width": maximum_width,
-                "height": LINE_HEIGHT}
+    except Exception as exc:
+        # An individual compiler failure should not discard other valid math.
+        return {"kind": "error", "detail": str(exc) or type(exc).__name__}
 
 
 def _plain_text_blocks(text: str, maximum_width: float) -> list[dict]:
@@ -154,7 +153,8 @@ def _plain_text_blocks(text: str, maximum_width: float) -> list[dict]:
         runs = []
         line_width = 0.0
 
-    for character in text.replace(r"\$", "$"):
+    # This path is for literal fallback only, including escaped dollar signs.
+    for character in text:
         if character == "\n":
             flush(force=True)
             continue
@@ -167,17 +167,40 @@ def _plain_text_blocks(text: str, maximum_width: float) -> list[dict]:
     return blocks
 
 
+@dataclass(frozen=True)
+class FormulaIssue:
+    pin_id: str
+    page: int
+    number: int
+    detail: str
+
+
+@dataclass
+class PreparedComments:
+    """One export only. Share the very same typesetting between check and output."""
+    blocks: dict[str, list[dict]]
+    issues: list[FormulaIssue]
+
+
+def prepare_comments(record: ReviewRecord) -> PreparedComments:
+    prepared = PreparedComments({}, [])
+    for number, pin in enumerate(sorted_pins(record.comments), 1):
+        blocks, errors = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
+        prepared.blocks[pin.id] = blocks
+        if errors:
+            prepared.issues.append(FormulaIssue(pin.id, pin.page, number, "\n\n".join(errors)))
+    return prepared
+
+
 def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict], list[str]]:
-    """Build drawable blocks; return raw formula sources separately for tests/export."""
+    """Keep diagnostics separate from every block that may reach the student."""
     try:
         segments = texrender.parse_comment(comment)
-    except Exception as exc:
-        blocks = _plain_text_blocks(comment, maximum_width)
-        error_blocks = _plain_text_blocks(f"TeXエラー: {exc}", maximum_width)
-        for block in error_blocks:
-            block["color"] = _C_ERROR
-        return blocks + error_blocks, []
+    except texrender.TeXSyntaxError as exc:
+        # With unmatched delimiters there is no reliable math/text boundary.
+        return _plain_text_blocks(comment, maximum_width), [str(exc)]
 
+    errors = []
     blocks: list[dict] = []
     current_runs: list[dict] = []
     current_width = 0.0
@@ -208,10 +231,9 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
 
         formula = _formula_run(segment.source, maximum_width)
         if formula["kind"] == "error":
-            # Diagnostics can be much wider than one line, especially at 11 pt.
+            errors.append(formula["detail"])
             flush_line()
-            for block in _plain_text_blocks(formula["value"], maximum_width):
-                blocks.append({**block, "color": _C_ERROR})
+            blocks.extend(_plain_text_blocks(segment.source, maximum_width))
             continue
         if segment.kind == "display_math":
             flush_line()
@@ -231,19 +253,13 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
         for source_index, source in enumerate(sources):
             if source_index:
                 code_lines.append("")
-            for original_line in source.splitlines() or [""]:
-                if not original_line:
-                    code_lines.append("")
-                else:
-                    code_lines.extend(
-                        original_line[index:index + chars_per_line]
-                        for index in range(0, len(original_line), chars_per_line))
+            code_lines.extend(source_lines(source, chars_per_line))
         blocks.append({
             "kind": "source_box",
             "lines": code_lines,
             "height": len(code_lines) * CODE_LINE_HEIGHT + SOURCE_PADDING,
         })
-    return blocks, sources
+    return blocks, errors
 
 
 def _draw_formula(page: fitz.Page, x: float, y: float, run: dict) -> None:
@@ -289,17 +305,19 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
     return y
 
 
+def number_label(n: int) -> str:
+    if n > 50:
+        return str(n)
+    if n <= 20:
+        return chr(ord("①") + n - 1)
+    if n <= 35:
+        return chr(ord("㉑") + n - 21)
+    return chr(ord("㊱") + n - 36)
+
+
 def _range_label(first: int, last: int) -> str:
     """Match the pins up to Unicode's ㊿. Never mix formats across that boundary."""
-    def label(n: int) -> str:
-        if last > 50:
-            return str(n)
-        if n <= 20:
-            return chr(ord("①") + n - 1)
-        if n <= 35:
-            return chr(ord("㉑") + n - 21)
-        return chr(ord("㊱") + n - 36)
-
+    label = str if last > 50 else number_label
     return label(first) if first == last else f"{label(first)}〜{label(last)}"
 
 
@@ -481,13 +499,13 @@ class _Entry:
         return self.y + max(2 * PIN_RADIUS, sum(block["height"] for block in self.blocks))
 
 
-def _paginate(entries: list[tuple[int, CommentPin]]) -> Iterator[list[_Entry]]:
+def _paginate(entries: list[tuple[int, CommentPin]],
+              prepared: PreparedComments) -> Iterator[list[_Entry]]:
     """Share the exact line breaks and page breaks between the two formats."""
     listing = []
     y = LIST_TOP
     for number, pin in entries:
-        blocks, _ = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
-        for part_index, part in enumerate(_comment_parts(blocks)):
+        for part_index, part in enumerate(_comment_parts(prepared.blocks[pin.id])):
             height = max(2 * PIN_RADIUS, sum(block["height"] for block in part))
             if listing and (part_index or y + height > LIST_BOTTOM):
                 yield listing
@@ -630,8 +648,10 @@ def _copy_paper_links(source: fitz.Document, doc: fitz.Document,
 
 def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_path: str,
                          title: str, comment_title: str = "コメント一覧", *,
-                         two_up: bool = True) -> None:
+                         two_up: bool = True, prepared: PreparedComments | None = None) -> None:
     """Publish side by side by default, or insert separate legacy list pages."""
+    if prepared is None:
+        prepared = prepare_comments(record)
     with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
         groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
@@ -667,7 +687,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             placement = _fit_left(paper.rect) if two_up else fitz.Identity
             placements.append(placement)
             # A page without comments still occupies exactly one sheet.
-            lists = list(_paginate(entries)) if entries else ([[]] if two_up else [])
+            lists = list(_paginate(entries, prepared)) if entries else ([[]] if two_up else [])
             page_label = f"p. {original + 1}"
             ranges = [_range_label(items[0].number, items[-1].number) for items in lists if items]
             # In the legacy layout each original precedes its own first listing.

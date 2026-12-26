@@ -15,7 +15,9 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
-from packages.review import recovery
+from packages.review import decisions, recovery
+from packages.review.revisions import SaveConflict
+from packages.review.reportpdf import PreparedComments
 from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, RangeHandles
@@ -526,14 +528,14 @@ class ReviewApp:
         self.save_status.configure(text=status, foreground="#A04A0A"
                                    if self.dirty or self.backup_failed else style.MUTED)
 
-    def _save(self, *, choose=False, close_after=False) -> None:
+    def _save(self, *, choose=False, close_after=False, copy_of: Path | None = None) -> None:
         if self.busy or self.editor.resume_if_open():
             return
         path = self.work_path
         if not path or choose:
+            stem = copy_of.stem + "_別名" if copy_of else Path(self.record.pdf_relpath).stem
             name = filedialog.asksaveasfilename(
-                parent=self.root, title="原稿とコメントを途中保存",
-                initialfile=Path(self.record.pdf_relpath).stem + EXTENSION,
+                parent=self.root, title="原稿とコメントを途中保存", initialfile=stem + EXTENSION,
                 defaultextension=EXTENSION, filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION)])
             if not name:
                 return
@@ -542,7 +544,17 @@ class ReviewApp:
         # Snapshot the actual Tk viewport here, before the worker starts.
         self.project.view = self._current_view()
 
-        def saved(_result):
+        def write():
+            try:
+                self.project.save(path)
+            except SaveConflict as conflict:
+                return conflict
+
+        def saved(conflict):
+            if conflict:
+                if self._decision(decisions.save_copy, str(conflict)):
+                    self._save(choose=True, close_after=close_after, copy_of=path)
+                return
             self.work_path = path
             self._view_cache = cache_path(path)
             self.history.mark_saved()
@@ -552,17 +564,43 @@ class ReviewApp:
             if close_after:
                 self._close()
 
-        self._run("作業ファイルを保存中…", lambda: self.project.save(path), saved)
+        self._run("作業ファイルを保存中…", write, saved)
+
+    def _decision(self, ask, data):
+        # Win+D may temporarily release the grab. No other edit, save or
+        # taskbar close may invalidate the prepared comments during the choice.
+        self.busy = True
+        try:
+            return ask(self.root, data)
+        finally:
+            self.busy = False
 
     def _publish(self, *, two_up: bool = True) -> None:
+        if self.busy or self.editor.resume_if_open():
+            return
         layout = "2アップ" if two_up else "従来形式"
         prefix = "添削結果_2アップ_" if two_up else "添削結果_"
         name = filedialog.asksaveasfilename(
             parent=self.root, title=f"コメント付きPDFの保存先を選択（{layout}）", defaultextension=".pdf",
             initialfile=prefix + self.record.pdf_relpath, filetypes=[("PDF", "*.pdf")])
-        if name:
-            self._run("コメント付きPDFを発行中…", lambda: self.project.publish(Path(name), two_up=two_up),
-                      lambda _: self.status.configure(text=f"発行しました　{Path(name).name}"))
+        if not name:
+            return
+        path = Path(name)
+
+        def finish(result):
+            if isinstance(result, PreparedComments):
+                action, pin_id = self._decision(decisions.check_math, result.issues)
+                if action == "edit":
+                    self._edit_pin(pin_id)
+                elif action == "publish":
+                    # Use the exact output already checked, even for slow failures.
+                    self._run("コメント付きPDFを発行中…",
+                              lambda: self.project.publish(path, two_up=two_up, approved=result), finish)
+                return
+            self.status.configure(text=f"発行しました　{path.name}")
+
+        self._run("数式を確認してPDFを発行中…",
+                  lambda: self.project.publish(path, two_up=two_up), finish)
 
     def _close(self) -> None:
         # Windows may send WM_CLOSE from the taskbar while the grab is released.

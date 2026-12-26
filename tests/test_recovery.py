@@ -1,6 +1,7 @@
 """Crash recovery uses only synthetic documents and private temporary profiles."""
 
 from dataclasses import replace
+import gc
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -118,6 +119,9 @@ def children(widget):
 class RecoveryGuiTests(RecoveryFixture):
     def setUp(self):
         super().setUp()
+        # Each case owns a different Tcl interpreter. Collect cycles from the
+        # previous window here on Tk's thread, before starting a new worker.
+        gc.collect()
         try:
             self.root = tk.Tk()
         except tk.TclError as exc:
@@ -139,6 +143,7 @@ class RecoveryGuiTests(RecoveryFixture):
             self.root.destroy()
         except tk.TclError:
             pass
+        self.app = self.root = None
 
     def wait(self):
         until = time.monotonic() + 6
@@ -148,6 +153,96 @@ class RecoveryGuiTests(RecoveryFixture):
                 return
             time.sleep(.01)
         self.fail("timed out waiting for save or recovery")
+
+    def respond(self, name, button, *, select=None):
+        """Drive the real modal from a Tk callback, including its inner event loop."""
+        seen = []
+
+        def act():
+            windows = [w for w in self.root.winfo_children()
+                       if isinstance(w, tk.Toplevel) and w.title() == name]
+            if not windows:
+                if self.app.busy:
+                    self.root.after(15, act)
+                return
+            dialog = windows[0]
+            try:
+                if select is not None:
+                    rows = next(w for w in children(dialog) if isinstance(w, ttk.Treeview))
+                    rows.selection_set(str(select))
+                    seen.extend(rows.item(i, "values")[0] for i in rows.get_children())
+                target = next(w for w in children(dialog)
+                              if isinstance(w, ttk.Button) and w["text"] == button)
+                seen.append(target["text"])
+                target.invoke()
+            finally:
+                if dialog.winfo_exists():
+                    dialog.destroy()
+
+        self.root.after(15, act)
+        return seen
+
+    def test_conflict_then_copy_keeps_external_file_and_unsaved_backup(self):
+        path = self.folder.parent / "共同.rps"
+        self.project.save(path)
+        app = self.app
+        app._start(Project.load(path), path)
+        self.wait()
+        self.project.record.comments[0].text = "別の画面"
+        self.project.save(path)
+        original = path.read_bytes()
+        app._edit_pin(self.pin.id)
+        self.source().insert("end", "自分の変更")
+        self.button("変更を反映").invoke()
+        self.wait()
+        seen = self.respond("作業ファイルの保存", "キャンセル")
+        app._save(close_after=True)
+        self.wait()
+        self.assertEqual(seen, ["キャンセル"])
+        self.assertTrue(app.dirty)
+        self.assertEqual(app.backup.session.read().project.record, app.record)
+        copy = self.folder.parent / "別名.rps"
+        with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(copy)):
+            seen = self.respond("作業ファイルの保存", "別名で保存")
+            app._save()
+            self.wait()
+        self.assertEqual(seen, ["別名で保存"])
+        self.assertFalse(app.dirty)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(Project.load(copy).record.comments[0].text, "確定自分の変更")
+
+    def test_real_math_dialog_edit_selected_row_cancel_and_approve(self):
+        app = self.app
+        self.pin.text = "A $x"
+        pin = new_comment_pin(0, 180, 220, r"B \begin{align*}")
+        self.project.record.comments.insert(0, pin)
+        app._start(self.project, imported=True)
+        self.wait()
+        out = self.folder.parent / "学生用.pdf"
+        with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(out)):
+            seen = self.respond("発行前の数式確認", "修正する", select=1)
+            app._publish()
+            self.wait()
+            self.assertEqual(seen, ["p. 1   ①", "p. 1   ②", "修正する"])
+            self.assertEqual(app.editor.read_input()[0], pin.text)
+            self.source().delete("1.0", "end")
+            self.source().insert("1.0", "Corrected")
+            self.button("変更を反映").invoke()
+            self.wait()
+            self.assertFalse(out.exists())
+            seen = self.respond("発行前の数式確認", "キャンセル")
+            app._publish()
+            self.wait()
+            self.assertEqual(seen, ["キャンセル"])
+            self.assertFalse(out.exists())
+            seen = self.respond("発行前の数式確認", "原文のまま発行")
+            app._publish()
+            self.wait()
+        self.assertEqual(seen, ["原文のまま発行"])
+        with fitz.open(out) as pdf:
+            self.assertIn("Corrected", pdf[0].get_text())
+            self.assertNotIn("エラー", pdf[0].get_text())
+        self.assertTrue(app.dirty)
 
     def button(self, label):
         return next(w for w in children(self.app.editor._active)
