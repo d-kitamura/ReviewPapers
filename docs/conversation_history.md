@@ -124,3 +124,27 @@ ReviewPapersで、**原稿の各ページの直後に、そのページのコメ
 ReviewPapersの変更をまとめてコミットし、GitHubの `main` にプッシュしました。自動テストは全36件が通りました。原稿PDFや `.rps` は含めていません。
 
 今後はReviewPapersでの作業完了時に、関連する変更を検証して自動でコミット・プッシュします。この方針を `AGENTS.md` と引き継ぎ書に記録しました。
+
+## 2026-12-26　原稿単位の操作に変更後のブラウザ版とexe版の再比較
+
+### ユーザーの依頼
+
+改めてお伺いしますが，現状のReviewPapersのツールを簡単に動かせるようにするとき，今の状態ならばHTMLでブラウザで動くようにするか，思い切ってexeファイルとして発行しアプリケーションとして動かすか，どちらが良いですか？アドバイスをください．
+
+### Codexの回答
+
+今のReviewPapersなら、**Windows向けのフォルダ形式のexe版を先に作る**のがおすすめです。Pythonと必要なライブラリをまとめて、ZIPを展開し `ReviewPapers.exe` をダブルクリックするだけで使える形を目指せます。[PyInstaller公式](https://pyinstaller.org/en/stable/operating-mode.html#bundling-to-one-folder)
+
+**前回よりブラウザ版も現実的になりました。** 今は原稿1件を開き、原稿とコメントをまとめた `.rps` で再開できます。ブラウザ内だけで原稿を読み込む設計も可能で、よく使う `\bm`、`\mathbb`、`align*` はKaTeXで表示できます。[MDNのファイル操作](https://developer.mozilla.org/en-US/docs/Web/API/File_API/Using_files_from_web_applications)・[KaTeXの対応表](https://katex.org/docs/support_table.html)
+
+それでもexe版を推す決め手は、**学生に渡すPDFの仕上がり**です。今は画面と発行PDFで丸数字の位置を同じ処理で決め、プレビューと発行にも同じTeXの組版結果を使っています。exe版ならこの処理を活かせます。ブラウザだけで完結させる場合は、文字選択からページ別の一覧挿入、双方向リンク、数式とコピー用ソースの配置まで、改めて実装・検証する範囲が広くなります。
+
+**exe版で先に解決したいのは、初回の数式処理です。** 数式処理用のTectonic本体を同梱しても、初回にフォントなどの取得で待つことがあります。必要なファイルも同梱し、Pixi未導入のPCで初回からオフラインで数式入りPDFを発行できるかを検証したいところです。[Tectonic公式](https://tectonic-typesetting.github.io/book/latest/getting-started/first-document.html)
+
+- **ご自身のPixi導入済みPCだけ**なら、起動を簡単にする最短の方法はデスクトップのショートカットです。
+- **PixiのないWindows PCでも使う**なら、フォルダ形式のexe版が適しています。学生には従来どおりPDFだけを渡せます。ほかの先生にアプリを配る前には、元のReviewPDFの再配布条件とPyMuPDFのライセンスも確認します。[PyMuPDF公式](https://pymupdf.readthedocs.io/en/latest/about.html#license-and-copyright)
+- **MacやiPadからも添削する、またはURL一つで多くの先生に最新版を届ける**ことが優先なら、ブラウザ版を選びます。
+
+### 確認範囲
+
+`868e93d` の `project.py`、`selection.py`、`app.py`、`reportpdf.py`、`texrender.py` とPixi環境を確認した。現状は `shutil.which("tectonic")` で実行ファイルを検索する。配布版の候補では同梱する実行ファイルの場所と依存DLLを明示し、未使用のTeXキャッシュで動作確認する。今回は方式の相談のみで、exe化やブラウザへの移植は未実施。
