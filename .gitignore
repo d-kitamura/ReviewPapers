@@ -16,5 +16,12 @@ review_results/
 *.jpg
 *.svg
 !packages/review/ReviewPapers.svg
+
+# Only the reviewed examples from the fictional manuscript belong in the guide.
+!/docs/images/review-workspace.png
+!/docs/images/review-editor.png
+!/docs/images/review-example.png
+!/docs/images/welcome.png
+!/docs/images/search.png
 .review_root
 fixtures/dev_root/

@@ -2,9 +2,9 @@
 
 ## 使い方
 
-1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.16) から `ReviewPapers-v0.1.16-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
+1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.0) から `ReviewPapers-v1.0.0-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
-3. 「PDFを開く」または「途中から再開」で開始する。起動画面へのPDFまたは `.rps` 1件のドロップにも対応。発行を中止するには下部の「キャンセル」またはEscを押す。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) を参照。
+3. 「PDFを開く」または「途中から再開」で開始する。起動画面へのPDFまたは `.rps` 1件のドロップにも対応。発行を中止するには下部の「キャンセル」またはEscを押す。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) と[操作ガイド](user_guide.md)を参照。
 
 Python、Pixi、TeX Liveのセットアップやインターネット接続は不要。アプリは署名していない。
 起動ショートカットを作る場合は展開後のexeを指定する。更新時は別フォルダに新しいZIPを展開する。
@@ -43,7 +43,7 @@ pixi run --as-is test
 .\.pixi\envs\default\python.exe -m venv --system-site-packages build\builder
 .\build\builder\Scripts\python.exe -m pip install "pyinstaller==6.22.3" "pyinstaller-hooks-contrib==2026.11"
 .\build\builder\Scripts\python.exe -B -X utf8 tools\build_windows.py --texlive C:\texlive\2020
-Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.16-Windows-x64.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\dist\ReviewPapers-v1.0.0-Windows-x64.zip -Algorithm SHA256
 ```
 
 `tools/build_windows.py` はビルド専用の一時フォルダを作る。Tectonicをバイナリとして指定し、PyInstallerがそのDLLを収集する。
@@ -54,11 +54,19 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.16-Windows-x64.zip -Algorithm
 ## GitHub Releasesの準備と公開
 
 1. ビルドしたコミットのID、アプリの版番号、ZIP名を照合する。ZIPの中に原稿や作業記録、キャッシュ、開発用設定が入っていないことを確認する。
-2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v0.1.16` のように設定し、対象は検証したコミットに固定する。
+2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v1.0.0` のように設定し、対象は検証したコミットに固定する。
 3. Windows x64用ZIPと同名の `.sha256` を添付する。説明には展開方法、対応環境、署名の有無、ソースコード、同梱ライブラリの入手先、ビルド手順を記載する。両ファイルを別のフォルダへ再ダウンロードして配布元とSHA-256を照合する。
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
+
+### v1.0.0 の公開記録
+
+- 初の正式版。v0.1.16からアプリの版番号と同梱案内を更新し、添削・発行の処理、作業ファイルの形式1、数式キャッシュの版は維持した。Windows x64版ZIPは93,944,287バイト、SHA-256 は `58caf99d354c01ec110928ad4d724728abc893a0c8a1a7fdd9c37d1da6d0af11`。展開先の `ReviewPapers.exe` の製品バージョンは `1.0.0`、署名の状態は `NotSigned`。
+- ソースから169件のテストに合格。v0.1.0〜v0.1.16の各タグからテスト専用の `.rps` を作成し、v1.0.0で範囲と位置を編集して別名保存した。各旧版で読み直して再保存する17×17通りで原稿とコメントが一致し、最初のファイルに変更がないことも確認した。
+- ZIPの全1,088項目を検査し、展開したexeに格納されたコードで140件のテストに合格。新規1件と旧17版の作業再開で設定・キャッシュを分離し、同梱のTeXと2種類のPDF発行を確認した。Pixi版でも新規とv0.1.16からの再開を確認した。
+- 2アップ4ページと従来形式6ページの全ページをPopplerで描画した。Symbol・ArialUnicodeの代替フォントに関する警告が出たが、見本に欠けは見られなかった。PDF.jsで長いTeXをコピーして再コンパイルし、①⑦⑩をチェックして保存した。両形式の10欄の状態と表示を確認した。別の完全オフラインPC、Adobe Reader、Edgeでの今回の直接操作は未検証。
+- 掲載画像はテスト専用プロファイルで配布exeに含まれるアプリコードを起動し、実際のTkウィジェットの描画をそのまま保存した。起動、添削、検索、コメント編集の各画面を使用した。例のPDFには音声分離を題材にした架空の原稿を使い、組版結果、コピー欄、6件のチェック欄と表示状態を検証した。
 
 ### v0.1.16 の公開記録
 
@@ -200,7 +208,7 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.16-Windows-x64.zip -Algorithm
 配布版の更新時には [NOTICE.md](../NOTICE.md) の改変日、タグ、依存ライブラリの版とソース入手先も確認する。
 `tools/verify_windows.py` はZIPから取り出したライセンスと原作表示をリポジトリのファイルと照合し、同梱文書のソースURLに対象の版番号が入っているか検証する。
 
-- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `0.1.16`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
+- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `1.0.0`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
 - 画面、配布名、同梱の「はじめに.txt」、exeの「プロパティ → 詳細」は共通の `__version__` を使う。Windows内部の数値表現には末尾に0を加える。タスクバー用アプリIDは版をまたいで固定する。
 - 原画は `packages/review/ReviewPapers.svg`。図柄を変更したときだけ下記のコマンドでICOを再生成し、SVGとICOを一緒にコミットする。通常のビルドとアプリの実行にはSVG変換用のライブラリは不要。
 
