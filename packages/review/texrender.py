@@ -200,11 +200,43 @@ def _compiler(cache: Path) -> tuple[list[str], dict[str, str] | None]:
     return [executable, "-X", "compile", "--untrusted"], None
 
 
+# Use commands that work with the bundled preamble. Never silently rewrite
+# a student's source (e.g. a Greek letter followed by another command letter).
+_TEX_ALTERNATIVES = {
+    **dict(zip("αβγδεζηθικλμνξπρστυφχψω",
+               r"\alpha \beta \gamma \delta \epsilon \zeta \eta \theta \iota \kappa \lambda "
+               r"\mu \nu \xi \pi \rho \sigma \tau \upsilon \phi \chi \psi \omega".split())),
+    **dict(zip("ΓΔΘΛΞΠΣΥΦΨΩ", r"\Gamma \Delta \Theta \Lambda \Xi \Pi \Sigma \Upsilon \Phi \Psi \Omega".split())),
+    "≤": r"\leq", "≥": r"\geq", "≠": r"\neq", "≃": r"\simeq", "≈": r"\approx",
+    "∞": r"\infty", "∑": r"\sum", "∫": r"\int", "∂": r"\partial", "∇": r"\nabla",
+    "×": r"\times", "÷": r"\div", "±": r"\pm", "−": "-", "→": r"\to", "∈": r"\in",
+    "ℝ": r"\mathbb{R}", "ℂ": r"\mathbb{C}", "ℤ": r"\mathbb{Z}", "ℕ": r"\mathbb{N}",
+}
+
+
+def _check_typesetting(source: str) -> None:
+    # Tectonic can succeed with missing glyphs. Check each *math* fragment
+    # before consulting even a cache produced by an older application.
+    chars = list(dict.fromkeys(c for c in source if not c.isascii()))
+    if not chars:
+        return
+    hints = []
+    for char in chars[:8]:
+        command = _TEX_ALTERNATIVES.get(char)
+        label = char if char.isprintable() else f"U+{ord(char):04X}"
+        hints.append(f"「{label}」→ {command}" if command else f"「{label}」")
+    raise TeXRenderError(
+        "数式内で直接入力した文字が欠ける可能性があります。\n"
+        + "　".join(hints) + ("　ほか" if len(chars) > len(hints) else "")
+        + "\n数式は半角英数字とTeXコマンドで書き、日本語は数式の外に移してください。")
+
+
 def render_formula(source: str, cache_dir: str | None = None,
                    timeout_seconds: int = 240) -> FormulaArtifact:
     """Compile one formula to a tightly cropped vector PDF and cache it."""
     display = source.startswith(r"\begin{align")
     validate_formula_source(source, display=display)
+    _check_typesetting(source)
     cache = Path(cache_dir or default_cache_dir())
     # Avoid reusing a Pixi preview in a fresh portable installation.
     if getattr(sys, "frozen", False):
@@ -246,6 +278,10 @@ def render_formula(source: str, cache_dir: str | None = None,
                 details = (completed.stderr or completed.stdout or "不明なTeXエラー").strip()
                 details = "\n".join(details.splitlines()[-8:])
                 raise TeXRenderError(details)
+            # A successful process exit does not guarantee a complete formula.
+            diagnostics = (completed.stderr or "") + "\n" + (completed.stdout or "")
+            if re.search(r"missing character:|there is no .+ in font ", diagnostics, re.I):
+                raise TeXRenderError("数式に表示できない文字があります。TeXコマンドに置き換えてください。")
             descriptor, temporary_cache_name = tempfile.mkstemp(
                 prefix=f"{digest}.", suffix=".tmp.pdf", dir=cache)
             os.close(descriptor)

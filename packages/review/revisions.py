@@ -1,4 +1,4 @@
-"""Detect stale .rps saves without changing the archive or locking it during editing."""
+"""Detect changes to work files and outgoing PDFs without locking during editing."""
 
 from __future__ import annotations
 

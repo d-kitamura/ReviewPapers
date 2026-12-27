@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 
 from packages.review import style
+from packages.review.messages import Notice
 from packages.review.editor import _modal_while_visible
 from packages.review.reportpdf import FormulaIssue, number_label
 
@@ -44,6 +45,48 @@ def save_copy(root: tk.Tk, reason: str) -> bool:
     save.pack(side="right", padx=8)
     _show(dialog, save)
     return confirmed
+
+
+def file_choice(root: tk.Tk, notice: Notice, *, action: str, button: str,
+                prefer_copy: bool = False) -> str:
+    """Esc, the window close button and an unconfirmed dialog always cancel."""
+    dialog = tk.Toplevel(root)
+    dialog.title(notice.title)
+    frame = ttk.Frame(dialog, padding=20)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text=notice.title, style="Heading.TLabel").pack(anchor="w")
+    ttk.Label(frame, text=notice.message, wraplength=460, justify="left").pack(anchor="w", pady=14)
+    choice = "cancel"
+
+    def accept(value):
+        nonlocal choice
+        choice = value
+        dialog.destroy()
+
+    buttons = ttk.Frame(frame)
+    buttons.pack(anchor="e")
+    primary, secondary = (action, button), ("copy", "別名で保存")
+    if prefer_copy:
+        primary, secondary = secondary, primary
+    initial = ttk.Button(buttons, text=primary[1], command=lambda: accept(primary[0]),
+                         style="Primary.TButton")
+    initial.pack(side="left", padx=(0, 8))
+    ttk.Button(buttons, text=secondary[1], command=lambda: accept(secondary[0])).pack(
+        side="left", padx=(0, 8))
+    ttk.Button(buttons, text="キャンセル", command=dialog.destroy).pack(side="left")
+    _show(dialog, initial)
+    return choice
+
+
+def checked_pdf(root: tk.Tk, count: int) -> str:
+    notice = Notice("修正済みの記録が含まれています",
+                    f"保存先のPDFには、修正済みのチェックが{count}件あります。\n"
+                    "上書きすると、これらのチェックは失われます。")
+    return file_choice(root, notice, action="overwrite", button="上書きする", prefer_copy=True)
+
+
+def save_problem(root: tk.Tk, notice: Notice) -> str:
+    return file_choice(root, notice, action="retry", button="再試行")
 
 
 def check_math(root: tk.Tk, issues: list[FormulaIssue]) -> tuple[str, str | None]:

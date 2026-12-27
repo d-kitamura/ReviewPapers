@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import ZIP_STORED, ZipFile
 
-from packages.review import pdfview, reportpdf
+from packages.review import pdfchecks, pdfview, reportpdf
 from packages.review.record import ReviewRecord, decode_record
 from packages.review.viewstate import ViewState
 from packages.review.revisions import WorkRevision, save_guard
@@ -60,6 +60,15 @@ def _check_annotations(doc, record: ReviewRecord) -> None:
                     raise ValueError("選択範囲が原稿と一致しません。")
 
 
+@dataclass(frozen=True)
+class CheckedOutput:
+    """Confirmation is valid only for this exact destination and its contents."""
+
+    revision: WorkRevision
+    count: int
+    prepared: reportpdf.PreparedComments
+
+
 @dataclass
 class Project:
     # Keep one immutable snapshot. Moving or replacing the source PDF during
@@ -99,8 +108,10 @@ class Project:
     def open_document(self):
         doc = pdfview.open_pdf(self.pdf)
         try:
-            if doc.needs_pass or not doc.is_pdf or not len(doc):
-                raise ValueError("パスワードのない、1ページ以上のPDFを指定してください。")
+            if doc.needs_pass:
+                raise ValueError("パスワード付きのPDFは開けません。パスワードのない原稿を選んでください。")
+            if not doc.is_pdf or not len(doc):
+                raise ValueError("1ページ以上のPDFを指定してください。")
             _check_annotations(doc, self.record)
         except Exception:
             doc.close()
@@ -128,9 +139,12 @@ class Project:
         # Commit the new baseline only after the atomic replacement succeeded.
         self._revision = revision
 
-    def publish(self, path: Path, *, two_up: bool = True,
-                approved: reportpdf.PreparedComments | None = None,
-                progress: reportpdf.ProgressCallback | None = None) -> reportpdf.PreparedComments | None:
+    def publish(
+        self, path: Path, *, two_up: bool = True,
+        approved: reportpdf.PreparedComments | None = None,
+        overwrite: WorkRevision | None = None,
+        progress: reportpdf.ProgressCallback | None = None,
+    ) -> reportpdf.PreparedComments | CheckedOutput | None:
         """Return problems for a decision before creating or replacing any PDF."""
         if path.suffix.lower() != ".pdf":
             raise ValueError("発行先には拡張子 .pdf を指定してください。")
@@ -140,10 +154,21 @@ class Project:
                 or (path.exists() and path.stat().st_size == len(self.pdf)
                     and path.read_bytes() == self.pdf)):
             raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
+        revision = overwrite if overwrite is not None else WorkRevision.current(path)
+        if overwrite is not None:
+            overwrite.verify(path)
         prepared = approved if approved is not None else reportpdf.prepare_comments(self.record, progress)
         if approved is None and prepared.issues:
             return prepared
-        with _atomic_output(path) as temporary:
+        if overwrite is None and revision.digest is not None:
+            if progress:
+                progress(reportpdf.ExportProgress("保存先のチェックを確認中…"))
+            count = pdfchecks.checked_count(path)
+            if count:
+                return CheckedOutput(revision, count, prepared)
+        # A second viewer may have saved a tick while we were rendering.
+        # Compare again under the same local lock used by .rps saves.
+        with _atomic_output(path, expected=revision) as temporary:
             reportpdf.generate_comment_pdf(
                 self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}",
                 two_up=two_up, prepared=prepared, progress=progress)

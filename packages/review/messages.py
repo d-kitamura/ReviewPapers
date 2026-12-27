@@ -1,0 +1,73 @@
+"""Translate file failures at the UI boundary. Keep raw paths and traces out of dialogs."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import errno
+from zipfile import BadZipFile
+
+import fitz
+
+from packages.review.pdfchecks import UnreadableOutput
+from packages.review.revisions import SaveConflict
+
+
+@dataclass(frozen=True)
+class Notice:
+    title: str
+    message: str
+
+
+def space_error(error: Exception) -> bool:
+    # MuPDF can wrap errno in a native exception while writing a PDF.
+    return (getattr(error, "errno", None) == errno.ENOSPC
+            or getattr(error, "winerror", None) in (39, 112)
+            or any(part in str(error).lower() for part in
+                   ("no space left on device", "disk full", "ディスクの空き領域", "空き容量が不足")))
+
+
+def save_notice(error: Exception, *, pdf: bool) -> Notice:
+    target = "PDF" if pdf else "作業ファイル"
+    title = f"{target}を保存できませんでした"
+    if isinstance(error, UnreadableOutput):
+        message = ("保存先のPDFの修正済みチェックを確認できません。"
+                   "パスワードやファイルの状態を確認するか、別名で保存してください。")
+    elif isinstance(error, SaveConflict):
+        message = ("保存先のPDFが変更されたか、別の画面で保存中です。上書きを中止しました。"
+                   "内容を確認してから発行し直すか、別名で保存してください。")
+    elif space_error(error):
+        message = ("保存先または一時フォルダの空き容量が不足しています。"
+                   "空き容量を増やしてから再試行するか、別のドライブに保存してください。")
+    elif isinstance(error, (FileNotFoundError, NotADirectoryError, IsADirectoryError)):
+        message = "保存先が見つかりません。フォルダやドライブの接続を確認するか、別の保存先を選んでください。"
+    elif (isinstance(error, PermissionError) or getattr(error, "winerror", None) in (5, 32, 33)
+          or getattr(error, "errno", None) in (errno.EACCES, errno.EPERM, errno.EROFS)):
+        message = (f"保存先の{target}が他のアプリケーションで開かれているか、"
+                   "書き込み権限がない可能性があります。\n"
+                   "ファイルを閉じて再試行するか、別の保存先を選んでください。")
+    else:
+        message = "ファイル名の長さ、保存先の空き容量や書き込み権限を確認するか、別の保存先を選んでください。"
+    return Notice(title, message)
+
+
+def read_notice(error: Exception, *, work: bool = False) -> Notice:
+    title = "作業ファイルを開けません" if work else "ファイルを開けません"
+    if isinstance(error, FileNotFoundError):
+        message = "ファイルが見つかりません。移動先や同期の状態を確認して、もう一度選んでください。"
+    elif isinstance(error, PermissionError):
+        message = "ファイルを読み取れません。他のアプリケーションを閉じ、読み取り権限を確認してください。"
+    elif isinstance(error, MemoryError):
+        message = "メモリが不足しています。他のアプリケーションを閉じてから、もう一度お試しください。"
+    elif isinstance(error, ValueError) and str(error).endswith("。"):
+        # Preserve our specific validation hints (e.g. a newer format).
+        message = str(error)
+    elif work or isinstance(error, BadZipFile):
+        message = ("作業ファイルが壊れているか、保存・同期が完了していない可能性があります。"
+                   "元のファイルは残し、同期の完了を確認するか、別のコピーやバックアップをお試しください。")
+    elif isinstance(error, fitz.FileDataError):
+        message = "PDFが空か、破損している可能性があります。原稿を開けるか確認し、必要ならPDFを作り直してください。"
+    elif space_error(error):
+        message = "空き容量が不足しています。空き容量を増やしてから、もう一度お試しください。"
+    else:
+        message = "ファイルの形式と保存場所を確認し、もう一度お試しください。"
+    return Notice(title, message)

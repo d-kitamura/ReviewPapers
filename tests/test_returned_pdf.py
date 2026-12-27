@@ -1,0 +1,239 @@
+"""Regression coverage for returned PDFs, literal math and file error recovery."""
+
+import errno
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+from zipfile import BadZipFile
+
+import fitz
+
+from packages.review import messages, pdfchecks, preview, reportpdf, texrender
+from packages.review.app import ReviewApp
+from packages.review.project import CheckedOutput, Project
+from packages.review.record import new_comment_pin
+from packages.review.revisions import SaveConflict
+
+
+class ReturnTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name)
+        self.input = self.base / "draft.pdf"
+        self.out = self.base / "学生の返答.pdf"
+        self.other = self.base / "別名.pdf"
+        with fitz.open() as doc:
+            doc.new_page().insert_text((30, 40), "Paper")
+            doc.save(self.input)
+        self.project = Project.from_pdf(self.input)
+        self.pins = self.project.record.comments
+        self.pins.extend(new_comment_pin(0, 90, y, "Note") for y in (80, 120, 190))
+
+    def student_copy(self, two_up=True):
+        self.assertIsNone(self.project.publish(self.other, two_up=two_up))
+        with fitz.open(self.other) as doc:
+            page = doc[0 if two_up else 1]
+            for i, box in enumerate(page.widgets()):
+                box.field_value = i != 1
+                box.update()
+            doc.save(self.out)
+        self.other.unlink()
+        return self.out.read_bytes()
+
+    def app(self):
+        app = ReviewApp.__new__(ReviewApp)
+        app.root = Mock()
+        app.editor = Mock()
+        app.editor.resume_if_open.return_value = False
+        app.project = self.project
+        app.record = self.project.record
+        app.busy = False
+        app.dirty = True
+        app.history = Mock()
+        app._checkpoint = app._refresh = Mock()
+        app._current_view = Mock(return_value=None)
+        app._run = lambda _, start, done, **options: done(start())
+        return app
+
+    def test_warn_before_both_layouts_and_bind_approval_to_one_revision(self):
+        for mode in (True, False):
+            original = self.student_copy(mode)
+            plan = self.project.publish(self.out, two_up=not mode)
+            self.assertIsInstance(plan, CheckedOutput)
+            self.assertEqual(plan.count, 2)
+            self.assertEqual(self.out.read_bytes(), original)
+            with self.assertRaises(SaveConflict):
+                self.project.publish(self.other, overwrite=plan.revision)
+            self.out.write_bytes(original + b"\n")
+            with self.assertRaises(SaveConflict):
+                self.project.publish(self.out, overwrite=plan.revision)
+            self.assertEqual(self.out.read_bytes(), original + b"\n")
+            plan = self.project.publish(self.out)
+            self.assertIsNone(self.project.publish(self.out, approved=plan.prepared,
+                                                    overwrite=plan.revision))
+            self.assertEqual(pdfchecks.checked_count(self.out), 0)
+
+    def test_concurrent_new_file_survives_first_export(self):
+        generate = reportpdf.generate_comment_pdf
+
+        def add_student_file(*args, **kwargs):
+            generate(*args, **kwargs)
+            self.out.write_bytes(b"another save")
+
+        with patch.object(reportpdf, "generate_comment_pdf", side_effect=add_student_file):
+            with self.assertRaises(SaveConflict):
+                self.project.publish(self.out)
+        self.assertEqual(self.out.read_bytes(), b"another save")
+        self.assertEqual(set(self.base.iterdir()), {self.input, self.out})
+
+    def test_protect_value_or_visible_appearance_and_ignore_unrelated_fields(self):
+        self.project.publish(self.other)
+        with fitz.open(self.other) as doc:
+            page = doc[0]
+            a, b, c = list(page.widgets())
+            doc.xref_set_key(a.xref, "V", "/Yes")
+            doc.xref_set_key(b.xref, "AS", "/Yes")
+            doc.xref_set_key(b.xref, "T", "(RP_done_2_)")
+            doc.xref_set_key(c.xref, "AS", "/Yes")
+            doc.xref_set_key(c.xref, "T", "(unrelated)")
+            doc.save(self.out)
+        self.assertEqual(pdfchecks.checked_count(self.out), 2)
+
+    def test_unreadable_destination_remains_untouched(self):
+        self.out.write_bytes(b"%PDF-1.7 damaged")
+        with self.assertRaises(pdfchecks.UnreadableOutput):
+            self.project.publish(self.out)
+        self.assertEqual(self.out.read_bytes(), b"%PDF-1.7 damaged")
+
+    @patch("packages.review.decisions.checked_pdf")
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_cancel_copy_then_replace_only_with_explicit_consent(self, choose, confirm):
+        app = self.app()
+        original = self.student_copy()
+        choose.side_effect = list(map(str, [self.out, self.out, self.other, self.out]))
+        confirm.side_effect = ["cancel", "copy", "overwrite"]
+        app._publish()
+        self.assertEqual(self.out.read_bytes(), original)
+        app._publish(two_up=False)
+        self.assertEqual(self.out.read_bytes(), original)
+        with fitz.open(self.other) as doc:
+            self.assertEqual(len(doc), 2)
+        app._publish()
+        self.assertEqual(pdfchecks.checked_count(self.out), 0)
+        self.assertEqual([c.args[1] for c in confirm.call_args_list], [2, 2, 2])
+        self.assertTrue(app.dirty)
+        app.history.mark_saved.assert_not_called()
+
+    @patch("packages.review.decisions.check_math", return_value=("publish", None))
+    @patch("packages.review.decisions.checked_pdf", return_value="copy")
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_approving_raw_math_never_approves_overwrite(self, choose, confirm, math):
+        original = self.student_copy()
+        self.pins[0].text = "$α$"
+        choose.side_effect = [str(self.out), str(self.other)]
+        self.app()._publish()
+        math.assert_called_once()
+        confirm.assert_called_once()
+        self.assertEqual(self.out.read_bytes(), original)
+        with fitz.open(self.other) as doc:
+            self.assertIn("$α$", doc[0].get_text())
+
+    @patch("packages.review.decisions.save_problem")
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_locked_pdf_retry_and_copy_keep_original_layout(self, choose, decision):
+        app = self.app()
+        choose.side_effect = [str(self.out), str(self.other)]
+        decision.side_effect = ["retry", "copy"]
+        publish = self.project.publish
+        attempts = []
+
+        def locked(path, **kwargs):
+            attempts.append(path)
+            if path == self.out:
+                raise PermissionError("secret-path")
+            return publish(path, **kwargs)
+
+        with patch.object(self.project, "publish", side_effect=locked):
+            app._publish(two_up=False)
+        self.assertEqual(attempts, [self.out, self.out, self.other])
+        self.assertIn("保存先のPDFが他のアプリケーションで開かれているか、",
+                      decision.call_args.args[1].message)
+        self.assertNotIn("secret-path", decision.call_args.args[1].message)
+        with fitz.open(self.other) as doc:
+            self.assertEqual(len(doc), 2)
+        self.assertTrue(app.dirty)
+
+    @patch("packages.review.decisions.save_problem", return_value="copy")
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_no_space_allows_save_as_without_losing_work(self, choose, decision):
+        app = self.app()
+        app.work_path = self.base / "before.rps"
+        self.project.save(app.work_path)
+        old = app.work_path.read_bytes()
+        self.pins[0].text = "new text"
+        copy = self.base / "after.rps"
+        choose.return_value = str(copy)
+        save = self.project.save
+
+        def full(path):
+            if path != copy:
+                raise OSError(errno.ENOSPC, "disk full")
+            save(path)
+
+        with patch.object(self.project, "save", side_effect=full):
+            app._save()
+        self.assertIn("空き容量", decision.call_args.args[1].message)
+        self.assertEqual((self.base / "before.rps").read_bytes(), old)
+        self.assertEqual(Project.load(copy).record, self.project.record)
+        self.assertFalse(app.dirty)
+
+    def test_password_and_damage_have_recovery_instructions(self):
+        with fitz.open(self.input) as doc:
+            doc.save(self.other, encryption=fitz.PDF_ENCRYPT_AES_256,
+                     owner_pw="test", user_pw="user")
+        with self.assertRaisesRegex(ValueError, "パスワード"):
+            Project.from_pdf(self.other).open_document()
+        self.other.write_bytes(b"broken")
+        with self.assertRaises(BadZipFile) as failure:
+            Project.load(self.other)
+        notice = messages.read_notice(failure.exception, work=True)
+        self.assertIn("バックアップ", notice.message)
+        self.assertNotIn("zip", notice.message)
+        self.assertIn("破損", messages.read_notice(fitz.FileDataError("broken")).message)
+
+    def test_direct_unicode_is_warned_in_preview_before_cache_or_compiler(self):
+        with patch.object(texrender, "_compiler") as launch:
+            parts = preview.render_parts("前 $α+β=γ$ 後", 1)
+            self.assertEqual(parts[0].segment.source, "前 ")
+            self.assertIn(r"\alpha", parts[1].error)
+            self.assertIn(r"\beta", parts[1].error)
+            self.assertIn(r"\gamma", parts[1].error)
+            self.assertIsNone(parts[1].image)
+            self.assertIn("数式の外", preview.render_parts(r"$\text{平均}$", 1)[0].error)
+            launch.assert_not_called()
+
+    def test_verbatim_copy_in_both_layouts_and_unchanged_work_file(self):
+        sources = ["$α + β = γ$", r"$\text{平均}_i = \mu$", r"\begin{align*}x &= 出力\end{align*}"]
+        for pin, text in zip(self.pins, sources):
+            pin.text = "説明 " + text
+        work = self.base / "従来.rps"
+        self.project.save(work)
+        before = work.read_bytes()
+        for mode in (True, False):
+            project = Project.load(work)
+            plan = project.publish(self.out, two_up=mode)
+            self.assertEqual([i.number for i in plan.issues], [1, 2, 3])
+            self.assertIsNone(project.publish(self.out, approved=plan, two_up=mode))
+            with fitz.open(self.out) as doc:
+                page = doc[0 if mode else 1]
+                self.assertNotIn("可能性", page.get_text())
+                for source in sources:
+                    self.assertEqual(page.get_text().count(source), 2)
+                boxes = [d["rect"] for d in page.get_drawings()
+                         if d["fill"] and abs(d["fill"][0] - .95) < .001]
+                self.assertEqual(len(boxes), 3)
+                for box, source in zip(boxes, sources):
+                    self.assertIn(source, page.get_text(clip=box))
+        self.assertEqual(work.read_bytes(), before)

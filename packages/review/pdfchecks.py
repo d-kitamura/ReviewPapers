@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import re
+
 import fitz
 
 # Fit in the existing right margin, clear of the comment's link and TeX box.
@@ -11,6 +14,43 @@ CENTER = GAP + SIZE / 2
 # PDF appearance streams use bottom-left coordinates. Stroke the tick ourselves
 # so a missing Zapf Dingbats font cannot make a checked box look empty.
 _TICK = b"\nq .01 .31 .32 RG 2 w 1 J 1 j 3 8 m 7 4 l 13 12 l S Q\n"
+
+
+class UnreadableOutput(ValueError):
+    """Do not interpret a failed inspection as an unchecked PDF."""
+
+
+def checked_count(path: Path) -> int:
+    """Count ReviewPapers fields, including disambiguated names from v0.1.11."""
+    try:
+        with fitz.open(path) as doc:
+            if doc.needs_pass or not doc.is_pdf:
+                raise UnreadableOutput("保存先のPDFのチェック状態を確認できません。")
+            # Scan page widgets even if a viewer dropped the catalog's form
+            # dictionary while saving. A visible check can still survive.
+            checked = set()
+            for page in doc:
+                for widget in page.widgets(types=[fitz.PDF_WIDGET_TYPE_CHECKBOX]):
+                    name = widget.field_name or ""
+                    match = re.fullmatch(r"RP_done_([1-9][0-9]*)_*", name)
+                    if not match:
+                        continue
+                    # A manuscript may itself have a similarly named form.
+                    # Prefer our accessible label; some viewers remove it.
+                    label = widget.field_label
+                    if label and label != f"コメント{match[1]}を修正済みにする":
+                        continue
+                    # Some viewers update only the displayed state (/AS)
+                    # or the form value (/V). Protect either sign of a tick.
+                    kind, state = doc.xref_get_key(widget.xref, "AS")
+                    if (widget.field_value not in (None, False, "", "Off", "/Off")
+                            or (kind == "name" and state != "/Off")):
+                        checked.add(name)
+            return len(checked)
+    except (OSError, UnreadableOutput):
+        raise
+    except Exception as exc:
+        raise UnreadableOutput("保存先のPDFのチェック状態を確認できません。") from exc
 
 
 def interleave(doc: fitz.Document, order: list[int]) -> None:

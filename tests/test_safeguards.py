@@ -122,13 +122,17 @@ class DocumentTests(unittest.TestCase):
         pins.extend([new_comment_pin(1, 60, 80, "Incomplete $x"),
                      new_comment_pin(0, 60, 110, "Check $x$ and $y$")])
         for mode in (True, False):
-            self.out.write_bytes(b"old")
+            # Existing destinations must be readable to inspect student progress.
+            with fitz.open() as previous:
+                previous.new_page()
+                original = previous.tobytes()
+            self.out.write_bytes(original)
             with patch.object(texrender, "render_formula", side_effect=ValueError("PRIVATE")) as render:
                 plan = self.project.publish(self.out, two_up=mode)
                 self.assertEqual([(i.number, i.page, i.pin_id) for i in plan.issues],
                                  [(2, 0, pins[2].id), (3, 1, pins[1].id)])
                 self.assertIn("PRIVATE", plan.issues[0].detail)
-                self.assertEqual(self.out.read_bytes(), b"old")
+                self.assertEqual(self.out.read_bytes(), original)
                 self.project.publish(self.out, two_up=mode, approved=plan)
                 self.assertEqual(render.call_count, 2)
             with fitz.open(self.out) as pdf:

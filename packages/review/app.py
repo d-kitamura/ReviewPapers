@@ -15,7 +15,8 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
-from packages.review import decisions, recovery
+from packages.review import decisions, messages, recovery
+from packages.review.pdfchecks import UnreadableOutput
 from packages.review.revisions import SaveConflict
 from packages.review.reportpdf import ExportProgress, PreparedComments
 from packages.review.delivery import ExportStatus
@@ -24,7 +25,7 @@ from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, RangeHandles
 from packages.review.preview import HoverPreview
-from packages.review.project import EXTENSION, Project
+from packages.review.project import EXTENSION, CheckedOutput, Project
 from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
 from packages.review.search import Match, match_rects
 from packages.review.searchbar import SearchBar
@@ -318,7 +319,7 @@ class ReviewApp:
                       lambda project: self._start(project, imported=True))
         else:
             self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
-                      lambda project: self._start(project, path))
+                      lambda project: self._start(project, path), reading_work=True)
 
     def _start(self, project: Project, path: Path | None = None, *, imported=False,
                recovered: recovery.Session | None = None) -> None:
@@ -582,11 +583,18 @@ class ReviewApp:
         def write():
             try:
                 self.project.save(path)
-            except SaveConflict as conflict:
-                return conflict
+            except (OSError, SaveConflict) as exc:
+                return exc
 
         def saved(conflict):
-            if conflict:
+            if isinstance(conflict, OSError):
+                choice = self._decision(decisions.save_problem, messages.save_notice(conflict, pdf=False))
+                if choice == "retry":
+                    self._run("作業ファイルを保存中…", write, saved)
+                elif choice == "copy":
+                    self._save(choose=True, close_after=close_after, copy_of=path)
+                return
+            if isinstance(conflict, SaveConflict):
                 if self._decision(decisions.save_copy, str(conflict)):
                     self._save(choose=True, close_after=close_after, copy_of=path)
                 return
@@ -610,7 +618,8 @@ class ReviewApp:
         finally:
             self.busy = False
 
-    def _publish(self, *, two_up: bool = True) -> None:
+    def _publish(self, *, two_up: bool = True, copy_of: Path | None = None,
+                 prepared: PreparedComments | None = None) -> None:
         if self.busy or self.editor.resume_if_open():
             return
         if self.export_status:
@@ -618,23 +627,49 @@ class ReviewApp:
             self._hint()
         layout = "2アップ" if two_up else "従来形式"
         prefix = "添削結果_2アップ_" if two_up else "添削結果_"
+        suggested = (copy_of.stem + "_別名.pdf" if copy_of else prefix + self.record.pdf_relpath)
         name = filedialog.asksaveasfilename(
             parent=self.root, title=f"コメント付きPDFの保存先を選択（{layout}）", defaultextension=".pdf",
-            initialfile=prefix + self.record.pdf_relpath, filetypes=[("PDF", "*.pdf")])
+            initialfile=suggested, initialdir=str(copy_of.parent) if copy_of else None,
+            filetypes=[("PDF", "*.pdf")])
         if not name:
             return
         path = Path(name).absolute()
 
-        def start(approved=None):
-            # Use a separate mailbox for each run, including retries after
-            # approval. No worker touches Tk or schedules UI callbacks.
+        def start(approved=None, overwrite=None):
+            # Reuse only an accepted typesetting plan. Permission to replace a
+            # checked copy never carries over to another path or another retry.
             events = queue.SimpleQueue()
-            self._run("PDFを発行中…",
-                      lambda: self.project.publish(path, two_up=two_up, approved=approved,
-                                                   progress=events.put),
-                      finish, progress=events)
 
-        def finish(result):
+            def publish():
+                try:
+                    return self.project.publish(path, two_up=two_up, approved=approved,
+                                                overwrite=overwrite, progress=events.put)
+                except (OSError, SaveConflict, UnreadableOutput) as exc:
+                    return exc
+                except Exception as exc:
+                    # Native MuPDF errors are not necessarily Python OSErrors.
+                    if messages.space_error(exc):
+                        return exc
+                    raise
+
+            self._run("PDFを発行中…", publish, lambda result: finish(result, approved), progress=events)
+
+        def finish(result, approved):
+            if isinstance(result, CheckedOutput):
+                choice = self._decision(decisions.checked_pdf, result.count)
+                if choice == "copy":
+                    self._publish(two_up=two_up, copy_of=path, prepared=result.prepared)
+                elif choice == "overwrite":
+                    start(result.prepared, result.revision)
+                return
+            if isinstance(result, Exception):
+                choice = self._decision(decisions.save_problem, messages.save_notice(result, pdf=True))
+                if choice == "copy":
+                    self._publish(two_up=two_up, copy_of=path, prepared=approved)
+                elif choice == "retry":
+                    start(approved)
+                return
             if isinstance(result, PreparedComments):
                 action, pin_id = self._decision(decisions.check_math, result.issues)
                 if action == "edit":
@@ -647,7 +682,7 @@ class ReviewApp:
                 self.export_status.finished(path)
                 self.export_status.grid()
 
-        start()
+        start(prepared)
 
     def _close(self) -> None:
         # Windows may send WM_CLOSE from the taskbar while the grab is released.
@@ -678,7 +713,7 @@ class ReviewApp:
         self.root.destroy()
 
     def _run(self, message: str, operation: Callable, on_success: Callable,
-             *, on_error: Callable | None = None,
+             *, on_error: Callable | None = None, reading_work: bool = False,
              progress: queue.SimpleQueue[ExportProgress] | None = None) -> None:
         """Pause edits while a worker owns the project. Only Tk polls the queue."""
         if self.busy:
@@ -736,7 +771,10 @@ class ReviewApp:
             except Exception as exc:
                 if on_error:
                     on_error()
-                messagebox.showerror("処理を完了できませんでした", str(exc), parent=self.root)
+                notice = messages.read_notice(exc, work=reading_work)
+                if progress is not None:
+                    notice = messages.Notice("PDFを発行できませんでした", notice.message)
+                messagebox.showerror(notice.title, notice.message, parent=self.root)
 
         threading.Thread(target=worker, daemon=True).start()
         self.root.after(60, poll)

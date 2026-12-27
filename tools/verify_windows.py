@@ -167,14 +167,34 @@ def verify(app: Path, work: Path) -> None:
             with fitz.open(output) as doc:
                 sheet = doc[0 if mode else 1]
                 assert "エラー" not in sheet.get_text()
-                lines = [s["text"] for b in sheet.get_text("dict")["blocks"]
-                         for line in b.get("lines", []) for s in line["spans"]
-                         if "cour" in s["font"].lower()]
-                copied = "\n".join(lines)
-                assert len(lines) > 1 and r"\mathbb{C}" in copied
+                # A malformed comment can use the same typeface as the code.
+                # Copy only the grey source box, as a reader would.
+                box, = (d["rect"] for d in sheet.get_drawings()
+                        if d["fill"] and abs(d["fill"][0] - .95) < .001)
+                copied = sheet.get_text(clip=box).strip()
+                assert len(copied.splitlines()) > 1 and r"\mathbb{C}" in copied
+                assert "".join(copied.split()) == "".join(reopened.record.comments[0].text.split())
                 texrender.render_formula(copied)
+        # Verify fallback fonts and the overwrite barrier with the actual ZIP.
+        from packages.review.project import CheckedOutput
+        protected = home / "修正状況.pdf"
+        before = protected.read_bytes()
+        reopened.record.comments[0].text = "$α + β = γ$"
+        reopened.record.comments[1].text = r"$\text{平均}_i = \mu$"
+        for mode in (True, False):
+            plan = reopened.publish(protected, two_up=mode)
+            assert [issue.number for issue in plan.issues] == [1, 2]
+            assert r"\alpha" in plan.issues[0].detail
+            warning = reopened.publish(protected, two_up=mode, approved=plan)
+            assert isinstance(warning, CheckedOutput) and warning.count == 2
+            assert protected.read_bytes() == before
+            assert reopened.publish(output, two_up=mode, approved=plan) is None
+            with fitz.open(output) as doc:
+                page = doc[0 if mode else 1]
+                for pin in reopened.record.comments[:2]:
+                    assert page.get_text().count(pin.text) == 2
         print("Offline resources OK: RPS round trip, 2 layouts, 8 highlight actions, "
-              "8 jumps, 4 navigation links, 8 checkboxes, error decisions and TeX copy.")
+              "8 jumps, 4 navigation links, 8 checkboxes, error decisions, Unicode TeX copy and checked PDF protection.")
 
 
 if __name__ == "__main__":

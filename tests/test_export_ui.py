@@ -230,7 +230,7 @@ class FooterTests(ExportTests):
 
         with patch.object(app.project, "publish", side_effect=slow), \
                 patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(self.out)), \
-                patch("packages.review.app.messagebox.showerror") as error:
+                patch("packages.review.decisions.save_problem", return_value="cancel") as error:
             app._publish()
             try:
                 self.wait(lambda: "2 / 5" in view.message["text"])
@@ -243,6 +243,7 @@ class FooterTests(ExportTests):
                 resume.set()
             self.wait(lambda: not app.busy)
             error.assert_called_once()
+            self.assertIn("空き容量", error.call_args.args[1].message)
             self.assertFalse(view.winfo_ismapped())
             self.assertFalse(app.page_label.instate(["disabled"]))
 

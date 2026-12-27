@@ -43,7 +43,7 @@ pixi run --as-is test
 .\.pixi\envs\default\python.exe -m venv --system-site-packages build\builder
 .\build\builder\Scripts\python.exe -m pip install "pyinstaller==6.22.3" "pyinstaller-hooks-contrib==2026.11"
 .\build\builder\Scripts\python.exe -B -X utf8 tools\build_windows.py --texlive C:\texlive\2020
-Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.14-Windows-x64.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.15-Windows-x64.zip -Algorithm SHA256
 ```
 
 `tools/build_windows.py` はビルド専用の一時フォルダを作る。Tectonicをバイナリとして指定し、PyInstallerがそのDLLを収集する。
@@ -59,6 +59,14 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.14-Windows-x64.zip -Algorithm
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
+
+### v0.1.15 のビルドと検証
+
+- 2026-12-27（日本時間）にWindows x64版を作成。ZIPは93,933,011バイト、SHA-256 は `d79a409e1f6d7e2ae391875140896f096b5cbd8aca5f71c488c408966df94dcc`。アプリの版を更新し、作業ファイルは形式1のまま維持した。
+- ソースからのテスト161件が成功。v0.1.0〜v0.1.14で作成したテスト用原稿を新版で編集し、旧版で読み直して保存する225通りで原稿とコメントの一致を確認した。PixiのGUIで新規作成とv0.1.14からの再開も確認した。
+- ZIPの1,088項目とアイコン10サイズを検査した。展開したexeの起動、版表示、応答と正常終了を確認。ビルド用Pythonでexeの埋め込みコードを読み込むテスト132件が成功。新規と旧15版からの再開の計16ケースで、個別の設定フォルダを使って同梱のTeXと両形式の発行を確認した。
+- WindowsのTk画面ではチェック2件の上書き確認でEsc・別名保存・上書きを試した。別の処理でPDFを開いた状態で保存に失敗した後、ハンドルを解放して「再試行」から保存できた。容量不足は例外を模擬して確認した。
+- 同梱環境で2アップ・従来形式の両方について、日本語・ギリシャ文字の原文発行と長いTeXのコピーを確認した。長い式はグレー欄の矩形で抽出し、原文と照合後に再コンパイルした。PDF.jsが保存した①⑦⑩のチェックを3件と検出し、MuPDFとpypdfで10欄の値と表示を照合した。Popplerで通常の見本10ページと原文発行の見本3ページを目視確認。代替フォントの警告はあったが、確認対象の文字に欠落は見られなかった。別の完全オフラインPC、Adobe Reader・Edgeでの今回の直接操作は未検証。
 
 ### v0.1.14 の公開記録
 
@@ -183,7 +191,7 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.14-Windows-x64.zip -Algorithm
 配布版の更新時には [NOTICE.md](../NOTICE.md) の改変日、タグ、依存ライブラリの版とソース入手先も確認する。
 `tools/verify_windows.py` はZIPから取り出したライセンスと原作表示をリポジトリのファイルと照合し、同梱文書のソースURLに対象の版番号が入っているか検証する。
 
-- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `0.1.14`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
+- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `0.1.15`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
 - 画面、配布名、同梱の「はじめに.txt」、exeの「プロパティ → 詳細」は共通の `__version__` を使う。Windows内部の数値表現には末尾に0を加える。タスクバー用アプリIDは版をまたいで固定する。
 - 原画は `packages/review/ReviewPapers.svg`。図柄を変更したときだけ下記のコマンドでICOを再生成し、SVGとICOを一緒にコミットする。通常のビルドとアプリの実行にはSVG変換用のライブラリは不要。
 
@@ -194,6 +202,7 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.14-Windows-x64.zip -Algorithm
 
 ## 検証手順と今回の結果
 
+- v0.1.15 では `test_returned_pdf.py` で原文のコピー、チェック保護、保存失敗時の操作を確認する。`verify_windows.py` はコピー欄の矩形から長い式を抽出し、本文に原文で残した別の式があっても混ぜずに再コンパイルする。両形式で修正済みチェックの検出と日本語・ギリシャ文字の原文も検証する。
 - v0.1.14 では `test_export_ui.py` でページ番号の入力、倍率の維持、進捗表示、発行後のボタンとエラー時の復帰を確認する。両レイアウトでコメントのない原稿や複数枚にわたるコメント一覧も検証する。
 - v0.1.13 では `test_safeguards.py`、`test_recovery.py` で保存競合、キャンセルと別名保存、数式のエラー一覧、選んだ指摘の修正と原文発行を確認する。`verify_windows.py` で配布物だけを使って両形式の長い行列式を抽出し、折り返しを含めて再コンパイルする。
 - v0.1.12 では `test_two_up.py` と `test_interleaved.py` で両形式の前後リンク、指摘のないページのスキップ、複数枚の続き、先頭と末尾の扱いを検査する。`test_recovery.py` では起動画面の操作、添削画面での間隔変更、タイマーの再設定と下書きの保存を確認する。

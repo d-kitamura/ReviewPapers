@@ -88,10 +88,66 @@ def _text(page: fitz.Page, x: float, y: float, text: str,
     page.insert_text(fitz.Point(x, y), text, **options)
 
 
+@lru_cache(maxsize=1)
+def _mono_font() -> fitz.Font:
+    return fitz.Font("cour")
+
+
+def _literal_font(char: str) -> fitz.Font:
+    # The built-in one-byte Courier encoding turns non-Latin text into dots.
+    # Keep ASCII (including backslashes, spaces and _) in the monospace font.
+    mono = _mono_font()
+    if char.isascii() or mono.has_glyph(ord(char)):
+        return mono
+    if _FONT_FILE and _font_metrics(_FONT_FILE).has_glyph(ord(char)):
+        return _font_metrics(_FONT_FILE)
+    return mono  # TextWriter can select a fallback for other math symbols.
+
+
+@lru_cache(maxsize=1024)
+def _visible_char(char: str) -> str:
+    if char.isascii() or _literal_font(char).has_glyph(ord(char), fallback=True):
+        return char
+    return f"[U+{ord(char):04X}]"
+
+
+def _literal_width(char: str) -> float:
+    return _literal_font(char).text_length(_visible_char(char), fontsize=FONT_SIZE)
+
+
+def _literal_line(page: fitz.Page, x: float, y: float, text: str,
+                  size: float, maximum_width: float) -> None:
+    if not text:
+        return
+    if text.isascii():
+        size = min(size, maximum_width / (0.60 * len(text)))
+        page.insert_text((x, y), text, fontsize=size, fontname="cour", color=_C_BLACK)
+        return
+
+    # Write adjacent runs to one baseline, allowing full-width Japanese.
+    # Size against real advances even if a single TeX token spans a line.
+    # A rare unsupported symbol should be identifiable even in a reader that
+    # ignores ActualText. Keep the original string for accessible extraction.
+    visible = "".join(_visible_char(char) for char in text)
+    runs = [(font, "".join(chars)) for font, chars in groupby(visible, _literal_font)]
+    width = sum(font.text_length(run, fontsize=1) for font, run in runs)
+    size = min(size, maximum_width / max(1, width))
+    writer = fitz.TextWriter(page.rect)
+    point = fitz.Point(x, y)
+    for font, run in runs:
+        _, point = writer.append(point, run, font=font, language="ja", fontsize=size)
+    writer.write_text(page, color=_C_BLACK)
+    # One glyph can represent several Unicode characters. Store the exact
+    # line for readers that honor ActualText, independent of the font cmap.
+    doc = page.parent
+    stream = page.get_contents()[-1]
+    actual = text.encode("utf-16-be").hex().encode("ascii")
+    doc.update_stream(stream, b"/Span << /ActualText <FEFF" + actual
+                      + b"> >> BDC\n" + doc.xref_stream(stream) + b"\nEMC\n")
+
+
 def _code_text(page: fitz.Page, x: float, y: float, text: str) -> None:
-    # A single very long control word may exceed the normal line width.
-    size = min(CODE_FONT_SIZE, (LIST_WIDTH - SOURCE_PADDING) / (0.60 * max(1, len(text))))
-    page.insert_text(fitz.Point(x, y), text, fontsize=size, fontname="cour", color=_C_BLACK)
+    _literal_line(page, x, y, text, CODE_FONT_SIZE, LIST_WIDTH - SOURCE_PADDING)
 
 
 @lru_cache(maxsize=1)
@@ -148,7 +204,7 @@ def _plain_text_blocks(text: str, maximum_width: float) -> list[dict]:
     def flush(force: bool = False) -> None:
         nonlocal runs, line_width
         if runs or force:
-            blocks.append({"kind": "line", "runs": runs,
+            blocks.append({"kind": "line", "runs": runs, "literal": True,
                            "height": max([LINE_HEIGHT] + [run["height"] for run in runs])})
         runs = []
         line_width = 0.0
@@ -158,7 +214,7 @@ def _plain_text_blocks(text: str, maximum_width: float) -> list[dict]:
         if character == "\n":
             flush(force=True)
             continue
-        width = _character_width(character)
+        width = _literal_width(character)
         if runs and line_width + width > maximum_width:
             flush()
         _append_text_run(runs, character, width)
@@ -246,6 +302,17 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
         formula = _formula_run(segment.source, maximum_width)
         if formula["kind"] == "error":
             errors.append(formula["detail"])
+            if segment.kind == "inline_math" and "\n" not in segment.source:
+                # Leave a short literal in the sentence just like a rendered
+                # inline formula. Long or multiline sources still wrap below.
+                width = sum(_literal_width(char) for char in segment.source)
+                if width <= maximum_width:
+                    if current_runs and current_width + width > maximum_width:
+                        flush_line()
+                    current_runs.append({"kind": "literal", "value": segment.source,
+                                         "height": LINE_HEIGHT, "width": width})
+                    current_width += width
+                    continue
             flush_line()
             blocks.extend(_plain_text_blocks(segment.source, maximum_width))
             continue
@@ -267,7 +334,11 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
         for source_index, source in enumerate(sources):
             if source_index:
                 code_lines.append("")
-            code_lines.extend(source_lines(source, chars_per_line))
+            # Non-ASCII glyphs can need a full em. Keep long Japanese
+            # examples readable instead of shrinking an entire source line.
+            columns = chars_per_line if source.isascii() else int(
+                (maximum_width - SOURCE_PADDING) / CODE_FONT_SIZE)
+            code_lines.extend(source_lines(source, columns))
         blocks.append({
             "kind": "source_box",
             "lines": code_lines,
@@ -291,10 +362,13 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
             line_height = block["height"]
             cursor_x = x
             for run in block["runs"]:
-                if run["kind"] == "text":
+                if run["kind"] in ("text", "literal"):
                     baseline = y + (line_height + FONT_SIZE) / 2 - 1
-                    _text(page, cursor_x, baseline, run["value"],
-                          color=block.get("color", _C_BLACK))
+                    if block.get("literal") or run["kind"] == "literal":
+                        _literal_line(page, cursor_x, baseline, run["value"], FONT_SIZE, run["width"])
+                    else:
+                        _text(page, cursor_x, baseline, run["value"],
+                              color=block.get("color", _C_BLACK))
                 else:
                     formula_y = y + (line_height - run["height"]) / 2
                     _draw_formula(page, cursor_x, formula_y, run)
