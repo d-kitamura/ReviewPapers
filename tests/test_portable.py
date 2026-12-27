@@ -60,7 +60,7 @@ class PortableTests(unittest.TestCase):
 
     def test_missing_file_does_not_use_path_or_network(self):
         with patch.object(texrender.shutil, "which") as search, \
-                patch.object(texrender.subprocess, "run") as launch:
+                patch.object(texrender.subprocess, "Popen") as launch:
             for name in self.resources:
                 with self.subTest(missing=name):
                     resource = self.runtime / name

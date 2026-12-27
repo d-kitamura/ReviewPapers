@@ -74,7 +74,7 @@ def paper_icon(parent: tk.Widget, scale: float) -> ttk.Label:
     return label
 
 
-def _swatch(color: str, size: int, checked: bool) -> ImageTk.PhotoImage:
+def _swatch(parent: tk.Widget, color: str, size: int, checked: bool) -> ImageTk.PhotoImage:
     # Draw at high resolution so the circles and ticks stay crisp on high DPI.
     image = Image.new("RGBA", (96, 96))
     draw = ImageDraw.Draw(image)
@@ -82,7 +82,7 @@ def _swatch(color: str, size: int, checked: bool) -> ImageTk.PhotoImage:
     if checked:
         draw.ellipse((3, 3, 92, 92), outline=INK, width=6)
         draw.line([(25, 47), (42, 63), (71, 32)], fill=INK, width=9, joint="curve")
-    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS))
+    return ImageTk.PhotoImage(image.resize((size, size), Image.Resampling.LANCZOS), master=parent)
 
 
 def color_picker(parent: tk.Widget, selected: tk.StringVar, scale: float) -> ttk.Frame:
@@ -91,7 +91,7 @@ def color_picker(parent: tk.Widget, selected: tk.StringVar, scale: float) -> ttk
     ttk.Label(frame, text="コメント色", style="Muted.TLabel").pack(side="left", padx=(0, 8))
     for key, (name, color) in COLORS.items():
         size = round(22 * scale)
-        swatches = (_swatch(color, size, False), _swatch(color, size, True))
+        swatches = (_swatch(frame, color, size, False), _swatch(frame, color, size, True))
         button = tk.Radiobutton(
             frame, variable=selected, value=key, text=" " + name, indicatoron=False,
             image=swatches[0], selectimage=swatches[1], compound="left",

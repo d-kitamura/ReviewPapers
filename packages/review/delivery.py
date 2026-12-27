@@ -30,7 +30,7 @@ def open_output(pdf: Path, *, folder: bool) -> None:
 class ExportStatus(ttk.Frame):
     """Keep progress and the two shortcuts in the same space as the usual hint."""
 
-    def __init__(self, parent, scale: float):
+    def __init__(self, parent, scale: float, cancel):
         super().__init__(parent)
         self.pdf: Path | None = None
         self.columnconfigure(0, weight=1)
@@ -45,9 +45,12 @@ class ExportStatus(ttk.Frame):
                                       command=lambda: self._open(True))
         self.open_pdf.grid(row=0, column=1, padx=4)
         self.open_folder.grid(row=0, column=2)
-        self.bar = ttk.Progressbar(self, length=round(90 * scale),
+        self.cancel = ttk.Button(self, text="キャンセル", style="Small.TButton",
+                                 command=cancel, cursor="hand2", width=10)
+        self.cancel.grid(row=0, column=2)
+        self.bar = ttk.Progressbar(self, length=round(64 * scale),
                                    style="Export.Horizontal.TProgressbar")
-        self.bar.grid(row=0, column=1, columnspan=2, sticky="ew", padx=5)
+        self.bar.grid(row=0, column=1, sticky="ew", padx=5)
         self.clear()
 
     def _fit_text(self, _event=None) -> None:
@@ -86,6 +89,8 @@ class ExportStatus(ttk.Frame):
         self._event = None
         self.bar.stop()
         self.bar.grid_remove()
+        self.cancel.grid_remove()
+        self.cancel.state(["!disabled"])
         self.open_pdf.grid_remove()
         self.open_folder.grid_remove()
         self.message.configure(text="")
@@ -99,7 +104,12 @@ class ExportStatus(ttk.Frame):
             self.bar.configure(mode="indeterminate", maximum=100)
             self.bar.start(24)
         self.bar.grid()
+        self.cancel.grid()
         self._fit_text()
+
+    def cancelling(self) -> None:
+        self.cancel.state(["disabled"])
+        self.progress(ExportProgress("キャンセル中…"))
 
     def finished(self, path: Path) -> None:
         self.clear()

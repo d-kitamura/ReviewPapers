@@ -14,6 +14,7 @@ from typing import Optional
 import fitz
 
 from packages.review import pdfchecks, pdfhighlight, pdfview, texrender
+from packages.review.cancellation import ExportCancelled, checkpoint
 from packages.review.texlines import source_lines
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.selection import PIN_RADIUS_PT, pin_positions
@@ -191,6 +192,8 @@ def _formula_run(source: str, maximum_width: float) -> dict:
             "width": artifact.width * scale,
             "height": artifact.height * scale,
         }
+    except ExportCancelled:
+        raise
     except Exception as exc:
         # An individual compiler failure should not discard other valid math.
         return {"kind": "error", "detail": str(exc) or type(exc).__name__}
@@ -255,6 +258,7 @@ def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = N
     for number, pin in enumerate(sorted_pins(record.comments), 1):
         if progress:
             progress(ExportProgress("コメント・数式を確認中", number, len(record.comments), "コメント"))
+        checkpoint()
         blocks, errors = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
         prepared.blocks[pin.id] = blocks
         if errors:
@@ -287,6 +291,7 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
         current_width = 0.0
 
     for segment in segments:
+        checkpoint()
         if segment.kind == "text":
             for character in segment.source.replace(r"\$", "$"):
                 if character == "\n":
@@ -468,6 +473,7 @@ def _draw_navigation(doc: fitz.Document, listings: list[_ListingNav], offset: fl
     left, right = offset + MARGIN, offset + A4_W - MARGIN
     mid = (left + right) / 2
     for i, current in enumerate(listings):
+        checkpoint()
         page = doc[current.sheet]
         top = current.bottom + NAV_GAP
         page.draw_rect((left, top, right, top + NAV_HEIGHT), fill=_C_NAV, color=None)
@@ -714,6 +720,7 @@ def _copy_paper_links(source: fitz.Document, doc: fitz.Document,
                       sections: list[list[int]], placements: list[fitz.Matrix]) -> None:
     """Form XObjects do not carry links. Remap after every sheet is known."""
     for original, sheets in enumerate(sections):
+        checkpoint()
         for link in source[original].get_links():
             if "from" not in link:
                 continue
@@ -743,6 +750,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         prepared = prepare_comments(record, progress)
     if progress:
         progress(ExportProgress("原稿を読み込み中…"))
+    checkpoint()
     with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
         groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
@@ -773,6 +781,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             if progress:
                 # Count original pages, including unmarked ones, not continuation sheets.
                 progress(ExportProgress("原稿ページを作成中", original + 1, len(source), "原稿"))
+            checkpoint()
             entries = groups.get(original, [])
             positions = pin_positions([pin for _, pin in entries], paper)
             targets = {}
@@ -788,6 +797,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             first_list = output_pages + (0 if two_up else 1)
             _add_bookmarks(toc, first_list + 1, page_label, len(entries), ranges)
             for index, listing in enumerate(lists):
+                checkpoint()
                 page = doc.new_page(width=offset + A4_W, height=A4_H)
                 if two_up:
                     # PyMuPDF detects font names inside imported forms too.
@@ -816,6 +826,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             # A local continuation takes priority over jumping to part one.
             # Remote comments always navigate to their first sheet.
             for index in sheets if two_up else [original]:
+                checkpoint()
                 _mark_original(doc[index], entries, positions, targets, placement,
                                local_by_sheet.get(index, {}))
             sections.append(sheets if two_up else [original, *sheets])
@@ -823,6 +834,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
 
         if progress:
             progress(ExportProgress("リンクとチェック欄を作成中…"))
+        checkpoint()
         if two_up:
             _copy_paper_links(source, doc, sections, placements)
         elif record.comments:
@@ -838,4 +850,5 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             os.makedirs(output_dir, exist_ok=True)
         if progress:
             progress(ExportProgress("PDFを保存中…"))
+        checkpoint()
         doc.save(output_path, garbage=4, deflate=True)

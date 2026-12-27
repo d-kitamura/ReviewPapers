@@ -4,7 +4,7 @@
 
 ## 1. 現在の方針
 
-1回の起動で原稿を1件だけ添削する。起動画面では「PDFを開く」か「途中から再開」を選ぶ。自動バックアップの間隔は添削画面右下から変更できる。
+1回の起動で原稿を1件だけ添削する。起動画面では「PDFを開く」か「途中から再開」を選ぶ。Windowsでは原稿PDFか `.rps` を1件ドロップしてもよい。自動バックアップの間隔は添削画面右下から変更できる。
 フォルダ設定、原稿切り替え、返却先の固定、発行済み判定、チェックリスト、採点は扱わない。
 編集用の作業ファイルと学生用のPDFを独立して保存する。
 
@@ -54,7 +54,9 @@ Ctrl + Z / Ctrl + Y は原稿と一覧の各ウィンドウに限定する。入
 | `review_app.py` | WindowsのアプリIDとDPIの初期化、Tk起動 |
 | `packages/review/__init__.py` | アプリ名、版番号、アイコンの場所。Windows版のビルドでも参照 |
 | `packages/review/pager.py` | ページ番号の入力、検証、取り消し |
-| `packages/review/delivery.py` | 発行中の進捗表示、発行後のPDFと保存先を開く操作 |
+| `packages/review/filedrop.py` | Windows起動画面のファイル受け付け |
+| `packages/review/cancellation.py` | 発行ワーカーの中止と保存確定の排他制御 |
+| `packages/review/delivery.py` | 発行中の進捗表示・キャンセル、発行後のPDFと保存先を開く操作 |
 | `packages/review/messages.py` | ファイルの読み込み・保存エラーに応じた日本語の案内 |
 | `packages/review/app.py` | 起動、単一原稿の状態、ファイル選択、Canvas、コメント一覧 |
 | `packages/review/revisions.py` | 読み込んだ作業ファイルの内容比較と保存直前の排他制御 |
@@ -313,6 +315,14 @@ LINK_VIEW_PADDING = 6ポイント
 - `decisions.checked_pdf` は別名保存を先頭にする。上書きを明示したときだけ対応する版の情報を引き継ぎ、処理再開時と一時ファイル置換直前に確認する。同じPCのReviewPapers同士では最終確認と置換をロックで保護する。同期サービスや他のアプリによる変更の完全な排他は行わない。
 - `messages.py` で例外を利用者向けの日本語に変換する。保存や発行の失敗時は `decisions.save_problem` で再試行、別名保存、キャンセルを選べる。ワーカーからTkは呼ばない。別名保存と再試行ではPDFの形式は保ち、上書き許可は引き継がない。作業ファイルが保存されるまで未保存状態と復旧データを維持する。
 
+### 9.2 起動画面へのドロップと発行の中止（v0.1.16）
+
+- Windows版の `WelcomeDrop` は起動画面の表示時に、Tkの親ウィンドウへ [SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass) と [DragAcceptFiles](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-dragacceptfiles) でドロップ受付を登録する。ネイティブ側で受け取るのはUnicodeのパス1件のみ。複数件は警告対象とし、常に `DragFinish` でハンドルを解放する。Tkのタイマーがパスを受け取り、ボタン操作と同じ `_read_pdf` / `_read_work` を呼ぶ。旧JSONの取り込みはダイアログに限定する。
+- 読み込み失敗時は起動画面のまま再操作できる。成功して起動画面を破棄したら登録とタイマーを解除する。Windows以外では従来のボタンを使う。ウィンドウと画像の対応を明示するため、原稿・選択範囲・色見本の生成時には表示先のTkウィジェットを渡す。
+- 発行開始や再試行ごとに `ExportControl` を生成する。中止ボタンとEscは同じ `request()` を呼ぶ。ワーカーでのみ `active()` を使い、コメント・数式・ページ・リンク・フォームの処理中に `checkpoint()` で中止を検出する。中止を数式エラーや上書き確認に変換しない。進捗キューに残った古い表示は捨て、ワーカー終了後に編集を再開する。
+- Tectonicは `Popen.communicate` で両出力を読みながら約150msごとに確認し、キャンセルや制限時間超過の際は当該プロセスだけを終了・回収する。PyMuPDFの実行中の呼び出しは完了を待つ。PDFは同じフォルダの一時ファイルへ出力し、保存先の再照合後、`os.replace` 直前に `begin_commit()` と中止要求を排他制御する。先に中止された場合は既存PDFを維持する。置換に進んだ後は結果を成功または保存エラーとして扱う。作業ファイルの保存には中止処理を入れない。
+- 回帰テストは `tests/test_drop_cancel.py`。Windowsで自分のテストウィンドウに `WM_DROPFILES` を送り、拡張子の大小文字、空白・日本語・波括弧、複数ファイル、破損後の再開、編集開始後の解除を検証する。F1へのヘルプ割り当ては見送り。
+
 ## 10. テストと確認手順
 
 1. `pixi run test` で旧JSON、範囲選択、作業ファイルの移動、失敗時の保護、再発行、色、数式とリンクを検証する。
@@ -369,7 +379,7 @@ LINK_VIEW_PADDING = 6ポイント
 31. 同日、[v0.1.12](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.12) を一般公開。タグは `40338cc` を指す。原稿の指摘があるページを前後に移動できるリンクを追加し、起動画面から自動バックアップ間隔の設定を外した。実装は8.1節、互換性と配布版の検証は[公開記録](windows_portable.md#v0112-の公開記録)に記載。
 32. 2026-12-27、[v0.1.13](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.13) を一般公開。タグは `074eea0` を指す。作業ファイルの上書き防止、長いTeXの折り返し、発行前の数式確認を追加した。実装は5.1節と8.2節、検証は[公開記録](windows_portable.md#v0113-の公開記録)に記載。
 33. 同日、[v0.1.14](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.14) を一般公開。タグは `86ed358` を指す。発行したPDFと保存先のフォルダを開くボタン、ページ番号による移動、発行中の進捗表示を追加した。実装は6.7節、検証結果は[公開記録](windows_portable.md#v0114-の公開記録)に記載。
-34. 2026-12-27、v0.1.15を実装し、Windows版をビルド。数式の文字欠け対策、チェック済みPDFの上書き確認、ファイルエラーの日本語案内を追加した。実装は8.2節と9.1節、配布物の確認は[検証記録](windows_portable.md#v0115-のビルドと検証)に記載。
+34. 2026-12-27、[v0.1.15](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.15) を一般公開（`7ed95f4`）。数式の文字欠け対策、チェック済みPDFの上書き確認、ファイルエラーの日本語案内を追加した。実装は8.2節と9.1節、配布物の確認は[検証記録](windows_portable.md#v0115-のビルドと検証)に記載。
 
 ## 13. 開発時の注意
 

@@ -7,6 +7,8 @@ import re
 
 import fitz
 
+from packages.review.cancellation import ExportCancelled, checkpoint
+
 # Fit in the existing right margin, clear of the comment's link and TeX box.
 SIZE = 16
 GAP = 5
@@ -30,6 +32,7 @@ def checked_count(path: Path) -> int:
             # dictionary while saving. A visible check can still survive.
             checked = set()
             for page in doc:
+                checkpoint()
                 for widget in page.widgets(types=[fitz.PDF_WIDGET_TYPE_CHECKBOX]):
                     name = widget.field_name or ""
                     match = re.fullmatch(r"RP_done_([1-9][0-9]*)_*", name)
@@ -47,7 +50,7 @@ def checked_count(path: Path) -> int:
                             or (kind == "name" and state != "/Off")):
                         checked.add(name)
             return len(checked)
-    except (OSError, UnreadableOutput):
+    except (OSError, UnreadableOutput, ExportCancelled):
         raise
     except Exception as exc:
         raise UnreadableOutput("保存先のPDFのチェック状態を確認できません。") from exc
@@ -98,6 +101,7 @@ def add_boxes(doc: fitz.Document, rows: dict[int, list[tuple[int, float]]], marg
     if doc.is_form_pdf:
         used = {w.field_name.split(".")[0] for p in doc for w in p.widgets() if w.field_name}
     for index, entries in rows.items():
+        checkpoint()
         page = doc[index]
         for number, y in entries:
             name = f"RP_done_{number}"

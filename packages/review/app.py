@@ -16,6 +16,8 @@ from PIL import Image, ImageTk
 
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
 from packages.review import decisions, messages, recovery
+from packages.review.cancellation import ExportControl
+from packages.review.filedrop import WelcomeDrop
 from packages.review.pdfchecks import UnreadableOutput
 from packages.review.revisions import SaveConflict
 from packages.review.reportpdf import ExportProgress, PreparedComments
@@ -77,6 +79,7 @@ class ReviewApp:
     _pin_drag: PinDrag | None = None
     _page_request: tuple[int, int] | None = None
     export_status: ExportStatus | None = None
+    _export: ExportControl | None = None
 
     def __init__(self, root: tk.Tk, *, recovery_folder: Path | None = None):
         self.root = root
@@ -145,6 +148,7 @@ class ReviewApp:
         self.status.pack(pady=(self.px(16), 0))
         self.actions = [self.open_button, self.resume_button]
         self.root.bind("<Control-o>", lambda _: self._open())
+        self.drop = WelcomeDrop(self.home, self._drop)
         self.open_button.focus_set()
 
     def _backup_settings(self, parent: tk.Widget) -> ttk.Menubutton:
@@ -287,15 +291,33 @@ class ReviewApp:
         button.configure(menu=menu)
         return button
 
+    def _drop(self, path: Path | None) -> None:
+        if self.busy or self.project is not None:
+            return
+        if path is None or path.suffix.lower() not in (".pdf", EXTENSION) or path.is_dir():
+            messagebox.showwarning("ファイルを開けません",
+                                   "PDF または .rps ファイルを1つだけドロップしてください。",
+                                   parent=self.root)
+            return
+        if path.suffix.lower() == ".pdf":
+            self._read_pdf(path)
+        else:
+            self._read_work(path)
+
     def _open(self) -> None:
         if self.busy:
             return
         path = filedialog.askopenfilename(parent=self.root, title="原稿PDFを開く",
                                           filetypes=[("PDF", "*.pdf")])
         if path:
-            self._run("PDFを読み込み中…", lambda: Project.from_pdf(Path(path)), self._start)
+            self._read_pdf(Path(path))
+
+    def _read_pdf(self, path: Path) -> None:
+        self._run("PDFを読み込み中…", lambda: Project.from_pdf(path), self._start)
 
     def _resume(self) -> None:
+        if self.busy:
+            return
         name = filedialog.askopenfilename(
             parent=self.root, title="途中から再開",
             filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION), ("旧版のコメント", "*.json")])
@@ -318,8 +340,11 @@ class ReviewApp:
             self._run("コメントを読み込み中…", import_legacy,
                       lambda project: self._start(project, imported=True))
         else:
-            self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
-                      lambda project: self._start(project, path), reading_work=True)
+            self._read_work(path)
+
+    def _read_work(self, path: Path) -> None:
+        self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
+                  lambda project: self._start(project, path), reading_work=True)
 
     def _start(self, project: Project, path: Path | None = None, *, imported=False,
                recovered: recovery.Session | None = None) -> None:
@@ -406,7 +431,7 @@ class ReviewApp:
         self.status = ttk.Label(slot, style="Muted.TLabel", width=1, anchor="e")
         self.status.grid(row=0, column=0, sticky="ew")
         slot.bind("<Configure>", self._fit_hint)
-        self.export_status = ExportStatus(slot, self.UI_SCALE)
+        self.export_status = ExportStatus(slot, self.UI_SCALE, self._cancel_export)
         self.export_status.grid(row=0, column=0, sticky="ew")
         self.export_status.grid_remove()
         self._hint()
@@ -618,6 +643,10 @@ class ReviewApp:
         finally:
             self.busy = False
 
+    def _cancel_export(self) -> None:
+        if self._export is not None and self._export.request():
+            self.export_status.cancelling()
+
     def _publish(self, *, two_up: bool = True, copy_of: Path | None = None,
                  prepared: PreparedComments | None = None) -> None:
         if self.busy or self.editor.resume_if_open():
@@ -640,11 +669,13 @@ class ReviewApp:
             # Reuse only an accepted typesetting plan. Permission to replace a
             # checked copy never carries over to another path or another retry.
             events = queue.SimpleQueue()
+            control = ExportControl()
 
             def publish():
                 try:
-                    return self.project.publish(path, two_up=two_up, approved=approved,
-                                                overwrite=overwrite, progress=events.put)
+                    with control.active():
+                        return self.project.publish(path, two_up=two_up, approved=approved,
+                                                    overwrite=overwrite, progress=events.put)
                 except (OSError, SaveConflict, UnreadableOutput) as exc:
                     return exc
                 except Exception as exc:
@@ -653,7 +684,8 @@ class ReviewApp:
                         return exc
                     raise
 
-            self._run("PDFを発行中…", publish, lambda result: finish(result, approved), progress=events)
+            self._run("PDFを発行中…", publish, lambda result: finish(result, approved),
+                      progress=events, control=control)
 
         def finish(result, approved):
             if isinstance(result, CheckedOutput):
@@ -714,7 +746,8 @@ class ReviewApp:
 
     def _run(self, message: str, operation: Callable, on_success: Callable,
              *, on_error: Callable | None = None, reading_work: bool = False,
-             progress: queue.SimpleQueue[ExportProgress] | None = None) -> None:
+             progress: queue.SimpleQueue[ExportProgress] | None = None,
+             control: ExportControl | None = None) -> None:
         """Pause edits while a worker owns the project. Only Tk polls the queue."""
         if self.busy:
             return
@@ -724,6 +757,7 @@ class ReviewApp:
         self.busy = True
         for button in self.actions:
             button.state(["disabled"])
+        self._export = control
         if progress is not None:
             self.export_status.progress(ExportProgress(message))
             self.export_status.grid()
@@ -747,13 +781,14 @@ class ReviewApp:
                     while True:
                         latest = progress.get_nowait()
                 except queue.Empty:
-                    if latest is not None:
+                    if latest is not None and not (control and control.cancelled):
                         self.export_status.progress(latest)
             try:
                 result, error = results.get_nowait()
             except queue.Empty:
                 self.root.after(60, poll)
                 return
+            self._export = None
             if progress is not None:
                 self.export_status.clear()
             self.busy = False
@@ -764,6 +799,11 @@ class ReviewApp:
                 self._hint()
             else:
                 self.status.configure(text=HOME_VERSION)
+            # Only restore editing once the worker has released the document
+            # and its temporary file. A queued confirmation may now be stale.
+            if control and control.cancelled:
+                self._message("PDFの発行をキャンセルしました")
+                return
             try:
                 if error:
                     raise error
@@ -892,7 +932,7 @@ class ReviewApp:
                 continue
             dx, dy, image = pdfview.render_region(self.doc, i, self.zoom, clip)
             self.canvas.delete(f"page-{i}")
-            self._photos[i] = ImageTk.PhotoImage(image)
+            self._photos[i] = ImageTk.PhotoImage(image, master=self.canvas)
             self._rendered_bounds[i] = clip
             item = self.canvas.create_image(box["x0"] + dx, box["y0"] + dy, anchor="nw",
                                             image=self._photos[i], tags=(f"page-{i}",))
@@ -969,7 +1009,7 @@ class ReviewApp:
         for rect in selection.rects:
             x0, y0, x1, y1 = (round(value * self.zoom) for value in rect)
             size = max(1, x1 - x0), max(1, y1 - y0)
-            photo = ImageTk.PhotoImage(Image.new("RGBA", size, color))
+            photo = ImageTk.PhotoImage(Image.new("RGBA", size, color), master=self.canvas)
             photos.append(photo)
             item = self.canvas.create_image(self.page_layout[page]["x0"] + x0,
                                             self.page_layout[page]["y0"] + y0,
@@ -1196,7 +1236,9 @@ class ReviewApp:
         return self._handles.hit(self.canvas.canvasx(x), self.canvas.canvasy(y))
 
     def _escape(self, _event) -> str | None:
-        if self._drag_start is not None:
+        if self._export is not None:
+            self._cancel_export()
+        elif self._drag_start is not None:
             self._cancel_gesture()
         elif self._selection:
             self._clear_selection()

@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_STORED, ZipFile
 
 from packages.review import pdfchecks, pdfview, reportpdf
+from packages.review.cancellation import ExportControl, checkpoint, current_export
 from packages.review.record import ReviewRecord, decode_record
 from packages.review.viewstate import ViewState
 from packages.review.revisions import WorkRevision, save_guard
@@ -21,7 +22,8 @@ FORMAT_VERSION = 1
 
 
 @contextmanager
-def _atomic_output(path: Path, *, expected: WorkRevision | None = None):
+def _atomic_output(path: Path, *, expected: WorkRevision | None = None,
+                   export: ExportControl | None = None):
     """Keep a previous save intact even if generation or replacement fails."""
     with NamedTemporaryFile(dir=path.parent, suffix=path.suffix, delete=False) as handle:
         temporary = Path(handle.name)
@@ -32,6 +34,8 @@ def _atomic_output(path: Path, *, expected: WorkRevision | None = None):
         else:
             with save_guard(path):
                 expected.verify(path)
+                if export is not None:
+                    export.begin_commit()
                 os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
@@ -146,6 +150,7 @@ class Project:
         progress: reportpdf.ProgressCallback | None = None,
     ) -> reportpdf.PreparedComments | CheckedOutput | None:
         """Return problems for a decision before creating or replacing any PDF."""
+        checkpoint()
         if path.suffix.lower() != ".pdf":
             raise ValueError("発行先には拡張子 .pdf を指定してください。")
         # After a portable file has moved, the original absolute path may
@@ -158,6 +163,7 @@ class Project:
         if overwrite is not None:
             overwrite.verify(path)
         prepared = approved if approved is not None else reportpdf.prepare_comments(self.record, progress)
+        checkpoint()
         if approved is None and prepared.issues:
             return prepared
         if overwrite is None and revision.digest is not None:
@@ -168,8 +174,10 @@ class Project:
                 return CheckedOutput(revision, count, prepared)
         # A second viewer may have saved a tick while we were rendering.
         # Compare again under the same local lock used by .rps saves.
-        with _atomic_output(path, expected=revision) as temporary:
+        checkpoint()
+        with _atomic_output(path, expected=revision, export=current_export.get()) as temporary:
             reportpdf.generate_comment_pdf(
                 self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}",
                 two_up=two_up, prepared=prepared, progress=progress)
+            checkpoint()
         return None

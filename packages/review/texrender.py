@@ -19,12 +19,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 import fitz
 from PIL import Image
+
+from packages.review.cancellation import checkpoint
 
 SegmentKind = Literal["text", "inline_math", "display_math"]
 _RENDERER_VERSION = "1"
@@ -231,6 +234,32 @@ def _check_typesetting(source: str) -> None:
         + "\n数式は半角英数字とTeXコマンドで書き、日本語は数式の外に移してください。")
 
 
+def _compile(args: list[str], *, timeout: int, **options) -> subprocess.CompletedProcess:
+    """Drain both pipes while allowing a long Tectonic run to be cancelled."""
+    checkpoint()
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as process:
+        deadline = time.monotonic() + timeout
+        try:
+            while True:
+                checkpoint()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(args, timeout)
+                try:
+                    stdout, stderr = process.communicate(timeout=min(0.15, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            # Only this formula's process owns the temporary directory. Reap
+            # it and its pipe readers before TemporaryDirectory cleans it up.
+            process.kill()
+            process.communicate()
+            raise
+        checkpoint()
+        return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
+
+
 def render_formula(source: str, cache_dir: str | None = None,
                    timeout_seconds: int = 240) -> FormulaArtifact:
     """Compile one formula to a tightly cropped vector PDF and cache it."""
@@ -257,17 +286,15 @@ def render_formula(source: str, cache_dir: str | None = None,
             creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
             command, environment = _compiler(cache)
             try:
-                completed = subprocess.run(
+                completed = _compile(
                     [*command, "--outdir", str(output_dir), str(tex_path)],
                     cwd=temporary,
                     env=environment,
-                    capture_output=True,
                     text=True,
                     encoding="utf-8",
                     errors="replace",
                     timeout=timeout_seconds,
                     creationflags=creationflags,
-                    check=False,
                 )
             except subprocess.TimeoutExpired as exc:
                 raise TeXRenderError("数式のコンパイルが時間切れになりました。") from exc
