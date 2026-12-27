@@ -380,6 +380,7 @@ LINK_VIEW_PADDING = 6ポイント
 32. 2026-12-27、[v0.1.13](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.13) を一般公開。タグは `074eea0` を指す。作業ファイルの上書き防止、長いTeXの折り返し、発行前の数式確認を追加した。実装は5.1節と8.2節、検証は[公開記録](windows_portable.md#v0113-の公開記録)に記載。
 33. 同日、[v0.1.14](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.14) を一般公開。タグは `86ed358` を指す。発行したPDFと保存先のフォルダを開くボタン、ページ番号による移動、発行中の進捗表示を追加した。実装は6.7節、検証結果は[公開記録](windows_portable.md#v0114-の公開記録)に記載。
 34. 2026-12-27、[v0.1.15](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.15) を一般公開（`7ed95f4`）。数式の文字欠け対策、チェック済みPDFの上書き確認、ファイルエラーの日本語案内を追加した。実装は8.2節と9.1節、配布物の確認は[検証記録](windows_portable.md#v0115-のビルドと検証)に記載。
+35. 同日、[v0.1.16](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.16) を一般公開（`09bedf2`）。Windowsの起動画面へのドロップと発行中のキャンセルを追加した。実装は9.2節、配布物と旧版互換性の検証は[公開記録](windows_portable.md#v0116-の公開記録)に記載。
 
 ## 13. 開発時の注意
 

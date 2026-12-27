@@ -62,6 +62,7 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v0.1.16-Windows-x64.zip -Algorithm
 
 ### v0.1.16 の公開記録
 
+- 2026-12-27（日本時間）に [v0.1.16](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.16) を最新版として一般公開。タグは[検証済みのコミット](https://github.com/d-kitamura/ReviewPapers/commit/09bedf24b76dcba105d5c98e19cc65f3b5795f9d) `09bedf2` を指す。下書きと公開後の両方で配布物をダウンロードし、ZIPとチェックサムの一致を確認した。公開されたタグのソースも照合した。
 - Windows x64版のZIPは93,944,239バイト、SHA-256 は `1bb912e75b1f7b776225b403e5af94694ea6508f377f1d164dc450442da6765f`。作業ファイルは形式1を維持した。
 - ソースから169件のテストに合格。v0.1.0〜v0.1.15の各版で作成したテスト用 `.rps` を新版で編集し、旧版で再保存する256通りで原稿とコメントの一致を確認した。PixiのGUIでは新規作成とv0.1.15からの再開を検証した。
 - ZIPの内容と整合性を確認し、展開したexeの起動・版番号・Windowsのドロップ受付フラグ・正常終了を確認した。exeに格納したコードを読み出して140件のテストに合格。新規と従来の16版それぞれで設定・キャッシュを分離し、開発環境の設定を外して同梱TeXと両レイアウトでの発行を確認した。
