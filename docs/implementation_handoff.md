@@ -385,6 +385,7 @@ LINK_VIEW_PADDING = 6ポイント
 37. 同日、[README](../README.md)の冒頭に[操作例のGIF](images/review-walkthrough.gif)を追加した。v1.0.0のTk画面を架空原稿の範囲選択、入力、確定、発行の順に記録し、実際の2アップPDFで同じ番号を拡大した。字幕、ポインタと拡大部分は説明用の合成。保存先選択は省略している。画面や出力を変更するときは静止画と合わせて見直す。
 38. 同日、[数式入力のGIF](images/align-preview.gif)をREADMEに追加した。v1.0.0のコメント編集画面で「align\*挿入」を実行し、READMEの `align*` 例を読み取って順に入力した。配布版に同梱のTectonicで1行目と2行目の自動プレビューを記録した。字幕、カーソル、強調枠、再生速度は説明用に調整した。数式例やエディタを変更するときはGIFと静止画も確認する。
 39. 同日、[返却PDFの操作GIF](images/reader-review.gif)をREADMEに追加した。v1.0.0の架空原稿の2アップPDFをAdobe Acrobat Readerで開き、初期状態、①の強調、①のチェック、②の強調の4画面を記録した。赤い輪とチェックはReaderの実際の表示。字幕、ポインタと下段の拡大表示は説明用。別名保存したPDFで①だけがチェックされ、6欄すべてのフィールド値と表示状態が一致することを確認した。
+40. 同日、[返却PDFのサンプル](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.0/ReviewPapers-sample.pdf)をv1.0.0のリリースに追加し、READMEの操作GIFの直前から直接ダウンロードできるようにした。生成PDFはGit管理外。GIFと同じ架空原稿で再発行し、Popplerで幅1,785ピクセルに描画した結果が `docs/images/review-example.png` と一致した。公開ファイルは4,224,980バイト、SHA-256 は `90d4d8a419a49b4503cba3e01d52cfaae2eafa524422823d0f1d7edef1ad8025`。6件とも未チェックで12個の強調リンクがある。公開先から再取得したPDFでReaderの強調表示、別名保存後のチェック状態を検証した。タグとWindows版ZIPに変更はない。
 
 ## 13. 開発時の注意
 

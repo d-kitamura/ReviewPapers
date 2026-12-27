@@ -84,6 +84,10 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 **ReviewPapersのインストールは不要です。** 受け取ったPDFをAdobe Acrobat ReaderやMicrosoft Edgeなどで開きます。
 
+[**GIFと同じ添削結果のサンプルPDFをダウンロード（約4.2 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.0/ReviewPapers-sample.pdf)
+
+架空の原稿に6件のコメントを付けた、未チェックのPDFです。ダウンロードしたファイルを **Adobe Acrobat Reader** で開き、下のGIFのように右側のコメント①をクリックしてみてください。
+
 ![Adobe Acrobat Readerで右のコメント①をクリックすると、原稿の「予想される」とコメントの①に赤い輪が付く。右端にチェックを入れ、②に移ると①のチェックは残る。](docs/images/reader-review.gif)
 
 Adobe Acrobat Readerでの操作例です。下段は、原稿の該当箇所、コメント、①のチェック欄を拡大しています。
