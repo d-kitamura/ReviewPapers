@@ -20,6 +20,7 @@ review_results/
 
 # Only the reviewed examples from the fictional manuscript belong in the guide.
 !/docs/images/review-walkthrough.gif
+!/docs/images/align-preview.gif
 !/docs/images/review-workspace.png
 !/docs/images/review-editor.png
 !/docs/images/review-example.png

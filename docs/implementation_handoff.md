@@ -383,6 +383,7 @@ LINK_VIEW_PADDING = 6ポイント
 35. 同日、[v0.1.16](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.16) を一般公開（`09bedf2`）。Windowsの起動画面へのドロップと発行中のキャンセルを追加した。実装は9.2節、配布物と旧版互換性の検証は[公開記録](windows_portable.md#v0116-の公開記録)に記載。
 36. 同日、[v1.0.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.0) を初の正式版として一般公開（`29b7cfc`）。電子署名は見送り、実際の操作画面と返却用PDFの見本をREADMEと[操作ガイド](user_guide.md)に掲載した。作業ファイルの形式は1のまま。旧17版との互換性、配布物、掲載画像の検証は[公開記録](windows_portable.md#v100-の公開記録)に記載。
 37. 同日、[README](../README.md)の冒頭に[操作例のGIF](images/review-walkthrough.gif)を追加した。v1.0.0のTk画面を架空原稿の範囲選択、入力、確定、発行の順に記録し、実際の2アップPDFで同じ番号を拡大した。字幕、ポインタと拡大部分は説明用の合成。保存先選択は省略している。画面や出力を変更するときは静止画と合わせて見直す。
+38. 同日、[数式入力のGIF](images/align-preview.gif)をREADMEに追加した。v1.0.0のコメント編集画面で「align\*挿入」を実行し、READMEの `align*` 例を読み取って順に入力した。配布版に同梱のTectonicで1行目と2行目の自動プレビューを記録した。字幕、カーソル、強調枠、再生速度は説明用に調整した。数式例やエディタを変更するときはGIFと静止画も確認する。
 
 ## 13. 開発時の注意
 
