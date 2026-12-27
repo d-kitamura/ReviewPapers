@@ -381,6 +381,7 @@ LINK_VIEW_PADDING = 6ポイント
 33. 同日、[v0.1.14](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.14) を一般公開。タグは `86ed358` を指す。発行したPDFと保存先のフォルダを開くボタン、ページ番号による移動、発行中の進捗表示を追加した。実装は6.7節、検証結果は[公開記録](windows_portable.md#v0114-の公開記録)に記載。
 34. 2026-12-27、[v0.1.15](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.15) を一般公開（`7ed95f4`）。数式の文字欠け対策、チェック済みPDFの上書き確認、ファイルエラーの日本語案内を追加した。実装は8.2節と9.1節、配布物の確認は[検証記録](windows_portable.md#v0115-のビルドと検証)に記載。
 35. 同日、[v0.1.16](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.16) を一般公開（`09bedf2`）。Windowsの起動画面へのドロップと発行中のキャンセルを追加した。実装は9.2節、配布物と旧版互換性の検証は[公開記録](windows_portable.md#v0116-の公開記録)に記載。
+36. 同日、[v1.0.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.0) を初の正式版として一般公開（`29b7cfc`）。電子署名は見送り、実際の操作画面と返却用PDFの見本をREADMEと[操作ガイド](user_guide.md)に掲載した。作業ファイルの形式は1のまま。旧17版との互換性、配布物、掲載画像の検証は[公開記録](windows_portable.md#v100-の公開記録)に記載。
 
 ## 13. 開発時の注意
 
