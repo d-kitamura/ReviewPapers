@@ -14,10 +14,12 @@ __pycache__/
 review_results/
 *.png
 *.jpg
+*.gif
 *.svg
 !packages/review/ReviewPapers.svg
 
 # Only the reviewed examples from the fictional manuscript belong in the guide.
+!/docs/images/review-walkthrough.gif
 !/docs/images/review-workspace.png
 !/docs/images/review-editor.png
 !/docs/images/review-example.png
