@@ -211,7 +211,7 @@ class RecoveryGuiTests(RecoveryFixture):
         self.pin.text = "A $x"
         pin = new_comment_pin(0, 180, 220, r"B \begin{align*}")
         self.project.record.comments.insert(0, pin)
-        app._start(self.project, imported=True)
+        app._start(self.project)
         self.wait()
         out = self.folder.parent / "学生用.pdf"
         with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(out)):
@@ -370,8 +370,9 @@ class RecoveryGuiTests(RecoveryFixture):
 
     def test_write_failure_warns_without_losing_edits_and_retries(self):
         app = self.app
-        app._start(self.project, imported=True)
+        app._start(self.project)
         self.wait()
+        app.session.change(self.pin, replace(self.pin, text="未保存の変更"))
         with patch.object(app.backups.writer.session, "write", side_effect=OSError("disk full")):
             app._checkpoint()
             self.wait()
@@ -387,7 +388,7 @@ class RecoveryGuiTests(RecoveryFixture):
 
     def test_backup_warning_fits_minimum_width_even_with_scaled_fonts(self):
         app = self.app
-        app._start(self.project, imported=True)
+        app._start(self.project)
         self.wait()
         self.root.wm_state("normal")
         self.root.minsize(720, 460)

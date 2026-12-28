@@ -65,8 +65,8 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(self.first.text, "0")
         self.assertTrue(h.dirty)
 
-    def test_recovered_and_imported_documents_need_explicit_save(self):
-        h = CommentHistory(imported=True)
+    def test_recovered_and_repaired_documents_need_explicit_save(self):
+        h = CommentHistory(unsaved=True)
         h.change(self.pins, self.first, None)
         h.move(self.pins, redo=False)
         self.assertTrue(h.dirty)

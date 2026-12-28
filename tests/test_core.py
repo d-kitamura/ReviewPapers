@@ -10,15 +10,7 @@ import fitz
 
 from packages.review import texrender
 from packages.review.project import Project
-from packages.review.record import (
-    ReviewRecord,
-    issued_status,
-    load_record,
-    mark_issued,
-    new_comment_pin,
-    save_record,
-    sorted_pins,
-)
+from packages.review.record import ReviewRecord, new_comment_pin, sorted_pins
 from packages.review.reportpdf import (
     LINK_VIEW_PADDING,
     PIN_RADIUS,
@@ -45,18 +37,6 @@ class ManuscriptTests(unittest.TestCase):
 
 
 class RecordTests(unittest.TestCase):
-    def test_round_trip_and_issue_status(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "results", "01.json")
-            record = ReviewRecord("山田太郎_v1", "山田太郎_v1", "paper.pdf")
-            record.comments.append(new_comment_pin(0, 100, 200, "ここを修正"))
-            save_record(path, record)
-            self.assertEqual(issued_status(path), "unissued")
-            loaded = load_record(path)
-            self.assertEqual(loaded.comments[0].text, "ここを修正")
-            mark_issued(path, loaded)
-            self.assertEqual(issued_status(path), "")
-
     def test_pin_reading_order(self):
         pins = [
             new_comment_pin(1, 20, 20, "third"),

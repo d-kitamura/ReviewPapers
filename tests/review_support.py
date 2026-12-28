@@ -24,7 +24,7 @@ def review_window(project, work_path=None):
     app.root = Mock()
     app.editor = Mock()
     app.editor.resume_if_open.return_value = False
-    app.session = EditSession(project, imported=True)
+    app.session = EditSession(project, unsaved=True)
     app.history.mark_saved = Mock(wraps=app.history.mark_saved)
     app.busy = False
     app.status = Mock()

@@ -136,11 +136,10 @@ class Project:
     legacy_units: bool = field(default=False, repr=False, compare=False)
 
     @classmethod
-    def from_pdf(cls, path: Path, legacy: ReviewRecord | None = None) -> Project:
+    def from_pdf(cls, path: Path) -> Project:
         check_source_name(path.name)
-        record = legacy or ReviewRecord(path.stem, path.stem, path.name, path.stat().st_mtime)
-        record.pdf_relpath = path.name
-        return cls(path.read_bytes(), record, path, legacy_units=legacy is not None)
+        record = ReviewRecord(path.stem, path.stem, path.name, path.stat().st_mtime)
+        return cls(path.read_bytes(), record, path)
 
     @classmethod
     def load(cls, path: Path) -> Project:

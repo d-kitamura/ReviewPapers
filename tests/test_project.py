@@ -1,6 +1,5 @@
 """Single-document workflow, portable work files, and color regression tests."""
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,7 +13,7 @@ from packages.review.app import ReviewApp
 from packages.review.session import EditSession
 from packages.review.history import CommentHistory
 from packages.review.project import EXTENSION, Project
-from packages.review.record import COLORS, TextSelection, load_record, new_comment_pin
+from packages.review.record import COLORS, TextSelection, new_comment_pin
 from packages.review.reportpdf import HIGHLIGHT_FILL_OPACITY, PIN_FILL_OPACITY
 
 
@@ -49,15 +48,25 @@ class ProjectTests(unittest.TestCase):
         restored.save(self.work)
         self.assertEqual(Project.load(self.work).record.comments[0].color, "green")
 
-    def test_old_point_comment_import_without_color(self):
-        path = self.folder / "旧版.json"
-        path.write_text(json.dumps(dict(
-            target_id="sample", target_name="sample", pdf_relpath=self.source.name,
-            comments=[dict(id="first", page=0, pdf_x=90, pdf_y=70, text="確認")],
-        )), encoding="utf-8")
-        imported = Project.from_pdf(self.source, load_record(str(path)))
-        imported.save(self.work)
-        self.assertEqual(Project.load(self.work).record.comments[0].color, "yellow")
+    def test_format_one_work_file_preserves_metadata_and_defaults(self):
+        # Independent of the current writer, including optional fields that
+        # may be absent in files saved by earlier versions.
+        data = ('{"version":1,"record":{"target_id":"paper","target_name":"原稿",'
+                '"pdf_relpath":"paper.pdf","issued_at":"2025-03-01","updated_at":"2025-02-01",'
+                '"comments":[{"id":"a","page":0,"pdf_x":42,"pdf_y":72,"text":"確認"}]}}')
+        with ZipFile(self.work, "w") as archive:
+            archive.writestr("review.json", data)
+            archive.writestr("original.pdf", self.project.pdf)
+        original = self.work.read_bytes()
+        project = Project.load(self.work)
+        pin, = project.record.comments
+        self.assertEqual((pin.text, pin.selection, pin.color), ("確認", None, "yellow"))
+        self.assertEqual(project.record.issued_at, "2025-03-01")
+        self.assertEqual(project.record.updated_at, "2025-02-01")
+        copy = self.folder / "別名.rps"
+        project.save(copy)
+        self.assertEqual(Project.load(copy).record, project.record)
+        self.assertEqual(self.work.read_bytes(), original)
 
     def test_cannot_replace_source_or_mix_file_types(self):
         self.project.save(self.work)
@@ -118,7 +127,7 @@ class SessionTests(unittest.TestCase):
     def setUp(self):
         self.app = ReviewApp.__new__(ReviewApp)
         project = Mock(record=Mock(pdf_relpath="sample.pdf", comments=[]), repaired=False)
-        self.app.session = EditSession(project, imported=True)
+        self.app.session = EditSession(project, unsaved=True)
         self.app.backup_warning = Mock()
         self.app.backups = Mock(failed=False, writer=None)
         self.app.root = Mock()
@@ -140,7 +149,7 @@ class SessionTests(unittest.TestCase):
         app.save_status = Mock()
         app.comment_list = None
         for dirty, prefix in [(True, "* "), (False, "")]:
-            app.session.history = CommentHistory(imported=dirty)
+            app.session.history = CommentHistory(unsaved=dirty)
             ReviewApp._refresh(app)
             app.root.title.assert_called_with(f"{prefix}sample.pdf  —  ReviewPapers v{__version__}")
 

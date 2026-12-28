@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2026-12-29 更新。対象はv1.0.8のアプリと公開後に整理したソースツリー。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2026-12-29 更新。対象はv1.0.8公開後のソースツリー。配布済みのv1.0.8との差分は第4節を参照。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -31,11 +31,11 @@ Windows x64版はPyInstallerのフォルダ形式で配布できる。利用者�
 - 作業ファイルの初回保存と Ctrl + Shift + S では保存先を尋ね、書き込み成功後だけ `work_path` を更新して `dirty` を解除する。
 - 未保存の終了時は保存・破棄・キャンセルを選べる。保存先の選択を取り消した場合や書き込みに失敗した場合は終了しない。
 - PDF発行のたびに保存先を尋ね、現在のコメントを使う。発行の前後で `dirty` と `work_path` を維持する。
-- 旧版のJSONは「途中から再開」のファイル種別から選ぶ。利用者が明示した原稿PDFと組み合わせ、未保存の作業として開始する。旧版の記録が指すパスを自動で開かない。ページ寸法が同じ別原稿を機械的に区別することはできない。
+- 「途中から再開」は `.rps` 専用。ファイル選択欄に別の拡張子を直接入力した場合は、読み込み前に警告して起動画面に戻す。
 
 ### 3.1 コメントの操作履歴
 
-`CommentHistory` は1操作分のリスト位置と変更前後のピンだけを最大100件保持する。位置や範囲の変更でも同じIDを保つ。`TextSelection` の矩形列は記録時と再適用時に複製し、履歴を編集内容から独立させる。保存に成功したときだけカーソルを保存位置として記録し、そこまで戻ると未保存マークを消す。取り消し後の新規操作で分岐したときや上限を超えたときは、到達不能な保存位置を無効にする。復元・旧JSON取り込みは保存先未定で始める。操作履歴はディスクへ書かない。
+`CommentHistory` は1操作分のリスト位置と変更前後のピンだけを最大100件保持する。位置や範囲の変更でも同じIDを保つ。`TextSelection` の矩形列は記録時と再適用時に複製し、履歴を編集内容から独立させる。保存に成功したときだけカーソルを保存位置として記録し、そこまで戻ると未保存マークを消す。取り消し後の新規操作で分岐したときや上限を超えたときは、到達不能な保存位置を無効にする。バックアップからの復元時と選択範囲の補正時は未保存として扱い、保存先をあらためて選ぶ。操作履歴はディスクへ書かない。
 
 Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウィンドウに限定する。入力欄はTkの文字編集を使い、初期テキストを挿入後に `edit_reset` して以前の本文を誤って消さないようにする。操作後は同じ経路でCanvas・番号・保存状態と件数を更新する。一覧の行は表示中だけ更新し、非表示中の変更は次回表示時に反映する。
 
@@ -76,7 +76,7 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/preview.py` | 編集画面と吹き出しの共通組版・表示、ポインタ移動時の表示制御 |
 | `packages/review/viewstate.py` | 閲覧位置の検証、ズーム倍率、同一PCの再開位置 |
 | `packages/review/project.py` | 原稿の保持、作業ファイルの読み書き、発行先保護 |
-| `packages/review/record.py` | コメント、色、並び順、旧JSONの変換 |
+| `packages/review/record.py` | コメント、色、並び順、作業ファイルとバックアップに共通の記録の検証 |
 | `packages/review/pdfview.py`、`selection.py` | PDF画像と座標、文字範囲、丸数字の位置 |
 | `packages/review/texrender.py`、`reportpdf.py` | TeX処理、ページの組み立てとリンク付き出力 |
 | `packages/review/pdftext.py`、`pdfcompose.py`、`pdfdraw.py` | PDF用フォントと文字幅、組版・改ページ、描画 |
@@ -86,9 +86,8 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/pdfchecks.py` | 修正済み欄の生成と検出、従来形式のページ並べ替え |
 | `packages/review/pdfworker.py`、`winjob.py` | PDF処理の子プロセス実行、Windowsでの終了管理 |
 | `packages/review/errors.py` | 利用者に伝える例外の定義 |
-| `packages/review/legacy.py` | 旧JSONの書き込みと発行状態確認用の互換関数 |
 
-旧フォルダ管理用の `packages/papers/` と `packages/review/domain.py` はv1.0.8公開後に削除した。アプリの起動・編集・発行では使っていなかった。旧スクリプトからの参照を調べる場合は[削除前のソース](https://github.com/d-kitamura/ReviewPapers/tree/v1.0.8/packages)を参照。旧JSONの取り込みと `.rps` の読み込みは現行版でも維持する。
+v1.0.8公開後、旧フォルダ管理用モジュールと、単独のJSONを原稿PDFと組み合わせて取り込む機能を削除した。過去の実装は[公開版のソース](https://github.com/d-kitamura/ReviewPapers/tree/v1.0.8/packages)を参照。公開初版からの `.rps` は引き続き形式1で読み書きする。
 
 ## 5. 作業ファイル
 
@@ -100,7 +99,7 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `review.json` | UTF-8の `version`（現在1）、`record`（ReviewRecord）、任意の `view`（閲覧位置・倍率）と `display_points`（回転と特殊な座標単位を併用した原稿の識別、9.4節） |
 
 再開時は固定名の2項目がそれぞれ1つだけあることを確認し、ディスクに展開せずに読む。JSONの重複キー、形式バージョン、色、ページ、矩形などを検査する。
-`pdf_relpath` は表示用ファイル名。旧版の `issued_at` と `updated_at` は発行可否に使わない。
+`pdf_relpath` は表示用ファイル名。形式1の `issued_at` と `updated_at` は再保存時に値を保ち、発行可否には使わない。
 `CommentPin` はID、0始まりのページ、表示向きのPDF座標、本文、任意の `selection`（文字列と各行の矩形）、`color` のキーを持つ。
 `record.COLORS` をGUI・PDFの共通定義にする。色がない旧版は黄、範囲がない場合は位置コメント。
 新規追加時は直前に追加した色を引き継ぐ。丸数字は保存時の固定番号を持たず、表示と発行で `sorted_pins` を共用し、ページ内の近い高さ（14pt内）を左から並べる。範囲は先頭行の文字の位置で並べる。
@@ -324,7 +323,7 @@ LINK_VIEW_PADDING = 6ポイント
 
 ### 9.2 起動画面へのドロップと発行の中止（v0.1.16）
 
-- Windows版の `WelcomeDrop` は起動画面の表示時に、Tkの親ウィンドウへ [SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass) と [DragAcceptFiles](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-dragacceptfiles) でドロップ受付を登録する。ネイティブ側で受け取るのはUnicodeのパス1件のみ。複数件は警告対象とし、常に `DragFinish` でハンドルを解放する。Tkのタイマーがパスを受け取り、ボタン操作と同じ `_read_pdf` / `_read_work` を呼ぶ。旧JSONの取り込みはダイアログに限定する。
+- Windows版の `WelcomeDrop` は起動画面の表示時に、Tkの親ウィンドウへ [SetWindowSubclass](https://learn.microsoft.com/en-us/windows/win32/api/commctrl/nf-commctrl-setwindowsubclass) と [DragAcceptFiles](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-dragacceptfiles) でドロップ受付を登録する。ネイティブ側で受け取るのはUnicodeのパス1件のみ。複数件は警告対象とし、常に `DragFinish` でハンドルを解放する。Tkのタイマーがパスを受け取り、ボタン操作と同じ `_read_pdf` / `_read_work` を呼ぶ。
 - 読み込み失敗時は起動画面のまま再操作できる。成功して起動画面を破棄したら登録とタイマーを解除する。Windows以外では従来のボタンを使う。ウィンドウと画像の対応を明示するため、原稿・選択範囲・色見本の生成時には表示先のTkウィジェットを渡す。
 - 発行開始や再試行ごとに `ExportControl` を生成する。中止ボタンとEscは同じ `request()` を呼ぶ。ワーカーでのみ `active()` を使い、コメント・数式・ページ・リンク・フォームの処理中に `checkpoint()` で中止を検出する。中止を数式エラーや上書き確認に変換しない。進捗キューに残った古い表示は捨て、ワーカー終了後に編集を再開する。
 - Tectonicは `Popen.communicate` で両出力を読みながら約150msごとに確認し、キャンセルや制限時間超過の際は当該プロセスだけを終了・回収する。親は子に中止を通知し、処理が4秒以内に応答しなければ子を停止する（9.7節）。PDFは同じフォルダの一時ファイルへ出力し、保存先の再照合後、`os.replace` 直前に `begin_commit()` と中止要求を排他制御する。先に中止された場合は既存PDFを維持する。置換に進んだ後は結果を成功または保存エラーとして扱う。作業ファイルの保存には中止処理を入れない。
@@ -404,9 +403,9 @@ LINK_VIEW_PADDING = 6ポイント
 | 表示位置とドラッグ | `viewport.arrange` は原稿幅が異なる場合の配置を計算する。`crop` は画面外と描画済みの領域を判定する。`PointerGesture` は移動量がしきい値を超えるまでクリックの可能性を残す。丸数字・範囲端の操作を優先し、文字選択かスクロールかは押下地点で一度だけ決める。選択後は範囲だけを保持する。 |
 | PDFの見た目とページ順 | `pdftext` でフォント・文字幅と描画を対応させ、`pdfcompose` で数式と本文を組み、改ページを決める。行やTeXソース欄の型はここに定義する。`pdfdraw` が配置に従って描画し、`reportpdf` がページ順とリンク先を確定する。強調とチェック欄は各専用モジュールで処理する。 |
 
-旧JSONは `record.load_record` と `decode_record` で読む。旧版の書き込みと発行判定に使った `save_record`、`mark_issued`、`issued_status` は `legacy.py` に分離し、`record` からも呼べる。現在のGUIはこれらを呼ばず、作業の保存は `Project.save` で行う。
+`Project.from_pdf` は原稿PDFから空のコメント一覧を作る。`Project.load` は `.rps` 内の `review.json` と `original.pdf` を読み、`Project.save` が両方をまとめて保存する。`record.load_json` と `record.decode_record` は作業ファイルと自動バックアップの両方で使う。`legacy_units` は旧版の座標補正用で、復元時にも必要になる。
 
-`tests/review_support.py` に保存時の同期テストとTkウィジェット探索をまとめた。`tests/test_workflows.py` は旧版の書き込み関数に依存しない固定JSON、下書きと履歴の分離、ドラッグの判定、描画範囲の再利用、一覧の並べ替えと編集を検査する。
+`tests/review_support.py` に保存時の同期テストとTkウィジェット探索をまとめた。`tests/test_workflows.py` は下書きと履歴の分離、ドラッグの判定、描画範囲の再利用、一覧の並べ替えと編集を検査する。
 
 ### 9.9 原稿の表示キャッシュ（v1.0.7）
 
@@ -426,14 +425,14 @@ LINK_VIEW_PADDING = 6ポイント
 
 ## 10. テストと確認手順
 
-1. `pixi install --locked` の後に `pixi run --as-is test` で旧JSON、範囲選択、作業ファイルの移動、失敗時の保護、再発行、色、数式とリンクを検証する。
+1. `pixi install --locked` の後に `pixi run --as-is test` で旧版の `.rps`、範囲選択、作業ファイルの移動、失敗時の保護、再発行、色、数式とリンクを検証する。
 2. `pixi run make-fixtures` と `pixi run gui` でダミー原稿を1件開く。
 3. 範囲・位置のコメントを別の色で付け、数式プレビュー、丸数字とハイライトからの編集、一覧の表示と非表示を確認する。`tests/test_direct_edit.py` では実際のTk Canvasで複数行、重なり、ズーム、再描画、選択の解除、保存データの保持を検査する。
 4. 途中保存して終了し、`.rps` から再開する。コメント、番号、色、原稿が一致することを確認する。
 5. 出力先を選んで発行する。PDFの全ページを画像化して確認し、左右の強調と解除、別ページと従来形式のリンク、透明度、ソース欄の選択と原稿の非変更を確認する。
 6. `tests/test_interleaved.py` で一覧3ページの挿入、コメントのないページ、長文とソースの改ページ、原稿内リンクと回転ページ、丸数字の一致、隣接・密集時の配置を確認する。画面では「契約」と「約」を別々に指定し、保存・再開後にも各番号から対応するコメントを開けることを確認する。
 7. `tests/test_two_up.py` で標準形式とメニュー、回転原稿の文字と範囲の一致、原稿の再掲、元のリンク先、フォント、区切り線、TeXソース欄を確認する。両形式をPoppler等で全ページ描画し、丸数字や日本語が欠けていないことを確認する。
-8. `tests/test_workflows.py` と `tests/test_integrity.py` で既存ファイルの取り込み、保存処理と入力検証を確認する。`tests/test_fidelity.py` と `tests/test_pdfworker.py` で特殊な原稿と子プロセスの失敗時の挙動を確認する。
+8. `tests/test_drop_cancel.py` で再開時の拡張子とキャンセル、`tests/test_project.py` と `tests/test_integrity.py` で形式1の読み込み・再保存と入力検証を確認する。`tests/test_fidelity.py` と `tests/test_pdfworker.py` で特殊な原稿と子プロセスの失敗時の挙動を確認する。
 9. `tests/test_page_cache.py`、`tests/test_viewstate.py`、`tests/test_viewport.py` でキャッシュの上限、連続ズーム、表示位置を確認する。配布版は[Windows版の作成手順](windows_portable.md)に従う。
 
 ## 11. 現在の制約と注意点

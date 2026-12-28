@@ -1,35 +1,17 @@
 """Contracts at the boundaries between Tk, the editing session and file readers."""
 
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import tkinter as tk
 import unittest
 from unittest.mock import Mock
 
 from packages.review.commentlist import CommentList
 from packages.review.manipulation import Pan, PointerGesture, TextDrag
-from packages.review.record import DEFAULT_COLOR, ReviewRecord, load_record, new_comment_pin
+from packages.review.record import ReviewRecord, new_comment_pin
 from packages.review.viewport import arrange, crop
 from review_support import canvas_session
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_legacy_json_without_using_any_writer(self):
-        # A literal pre-selection file keeps the reader test independent of
-        # future changes to (or retirement of) the old folder-based writer.
-        data = ('{"target_id":"paper","target_name":"原稿","pdf_relpath":"paper.pdf",'
-                '"issued_at":"2025-03-01","updated_at":"2025-02-01","comments":['
-                '{"id":"a","page":0,"pdf_x":42,"pdf_y":72,"text":"確認"}]}')
-        with TemporaryDirectory() as folder:
-            path = Path(folder) / "review.json"
-            path.write_bytes(data.encode("utf-8"))
-            record = load_record(str(path))
-            self.assertEqual(path.read_bytes(), data.encode("utf-8"))
-        self.assertEqual(record.issued_at, "2025-03-01")
-        self.assertEqual(record.updated_at, "2025-02-01")
-        pin, = record.comments
-        self.assertEqual((pin.text, pin.selection, pin.color), ("確認", None, DEFAULT_COLOR))
-
     def test_draft_is_separate_from_history_and_can_be_emptied(self):
         record = ReviewRecord("paper", "原稿", "paper.pdf")
         session = canvas_session(record)

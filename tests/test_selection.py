@@ -1,6 +1,5 @@
 """Regression tests for point and text-range review comments."""
 
-import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -11,9 +10,8 @@ import fitz
 
 from packages.review.app import ReviewApp
 from review_support import canvas_session
-from packages.review.record import (
-    ReviewRecord, load_record, new_comment_pin, save_record, sorted_pins,
-)
+from packages.review.project import Project
+from packages.review.record import ReviewRecord, new_comment_pin, sorted_pins
 from packages.review.reportpdf import (
     HIGHLIGHT_FILL_OPACITY, LINK_VIEW_PADDING, PIN_RADIUS, generate_comment_pdf,
 )
@@ -92,23 +90,21 @@ class SelectionTests(unittest.TestCase):
 
     def test_point_and_selection_round_trip_and_order(self):
         with TemporaryDirectory() as folder:
-            path = str(Path(folder) / "sample.json")
-            record = ReviewRecord("sample", "sample", "sample.pdf")
+            path = Path(folder) / "sample.rps"
             point = new_comment_pin(0, 120, 115, "note")
-            record.comments.append(point)
-            save_record(path, record)
-            self.assertNotIn("selection", json.loads(Path(path).read_text("utf8"))["comments"][0])
-            loaded = load_record(path)
-            self.assertIsNone(loaded.comments[0].selection)
+            record = ReviewRecord("sample", "sample", "sample.pdf", comments=[point])
+            Project(self.doc.tobytes(), record).save(path)
+            loaded = Project.load(path)
+            self.assertIsNone(loaded.record.comments[0].selection)
             selected = self.text.select((0, 6), (0, 10))
             pin = new_comment_pin(0, 45, 115, "分かる", selected)
-            loaded.comments.insert(0, pin)
-            save_record(path, loaded)
-            reloaded = load_record(path)
-            self.assertEqual(sorted_pins(reloaded.comments), [point, pin])
-            reloaded.comments[0].text = "編集後"
-            save_record(path, reloaded)
-            self.assertEqual(load_record(path).comments[0].selection, selected)
+            loaded.record.comments.insert(0, pin)
+            loaded.save(path)
+            reloaded = Project.load(path)
+            self.assertEqual(sorted_pins(reloaded.record.comments), [point, pin])
+            reloaded.record.comments[0].text = "編集後"
+            reloaded.save(path)
+            self.assertEqual(Project.load(path).record.comments[0].selection, selected)
 
     def test_selection_published_with_original_text_and_links(self):
         self.page.insert_text((60, 144), "この結果", fontname="japan", fontsize=12)

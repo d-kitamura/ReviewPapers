@@ -17,9 +17,9 @@ class PendingEdit:
 
 
 class EditSession:
-    def __init__(self, project: Project, *, imported: bool = False):
+    def __init__(self, project: Project, *, unsaved: bool = False):
         self.project = project
-        self.history = CommentHistory(imported=imported or project.repaired)
+        self.history = CommentHistory(unsaved=unsaved or project.repaired)
         comments = project.record.comments
         self.color = comments[-1].color if comments else DEFAULT_COLOR
         self.pending: PendingEdit | None = None

@@ -15,7 +15,7 @@ from packages.review import recovery
 from packages.review.errors import UserError
 from packages.review.history import CommentHistory
 from packages.review.project import Project
-from packages.review.record import TextSelection, decode_record, load_record, new_comment_pin
+from packages.review.record import TextSelection, decode_record, new_comment_pin
 
 # Use an actual child so neither finally blocks nor Python's normal shutdown
 # run. The child works only in the synthetic session passed by the test.
@@ -167,10 +167,6 @@ class IntegrityTests(unittest.TestCase):
     def test_duplicate_members_json_keys_and_boolean_version_rejected_without_writing(self):
         raw = json.dumps({"version": 1, "record": asdict(self.project.record)})
         duplicate = raw.replace('"comments":', '"comments": [], "comments":')
-        legacy = self.base / "old.json"
-        legacy.write_text(duplicate, encoding="utf-8")
-        with self.assertRaises(UserError):
-            load_record(str(legacy))
         path = self.base / "damaged.rps"
         for data, extra in [(duplicate, None), (raw.replace('"version": 1', '"version": true'), None),
                             (raw, "original.pdf"), (raw, "review.json")]:

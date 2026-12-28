@@ -18,12 +18,12 @@ class _Change:
 class CommentHistory:
     LIMIT = 100
 
-    def __init__(self, *, imported: bool = False):
+    def __init__(self, *, unsaved: bool = False):
         self._changes: list[_Change] = []
         self._cursor = 0
-        # None means there is no reachable saved state (import, recovery,
+        # None means there is no reachable saved state (recovery, repair,
         # branching after undo, or eviction of the saved revision).
-        self._saved = None if imported else 0
+        self._saved = None if unsaved else 0
 
     @property
     def dirty(self) -> bool:

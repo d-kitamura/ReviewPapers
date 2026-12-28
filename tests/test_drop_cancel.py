@@ -130,6 +130,10 @@ class WindowTests(ReviewCase):
     def close(self):
         if self.app.doc is not None:
             self.app.doc.close()
+        # The home frame owns the file-drop poller. Let its Destroy
+        # binding cancel it before cleaning up the root's remaining timers.
+        if self.app.home.winfo_exists():
+            self.app.home.destroy()
         for timer in self.root.tk.call("after", "info"):
             self.root.after_cancel(timer)
         self.root.destroy()
@@ -148,7 +152,10 @@ class WindowTests(ReviewCase):
         self.root.update()
 
     def test_button_and_escape_cancel_during_save_then_reissue(self):
-        self.app._start(self.project, imported=True)
+        self.app._start(self.project)
+        pin = self.app.record.comments[0]
+        self.app.session.change(pin, replace(pin, text="変更後"))
+        self.assertTrue(self.app.dirty)
         self.root.update()
         view = self.app.export_status
         generate = pdfworker.run
@@ -193,7 +200,7 @@ class WindowTests(ReviewCase):
 
     def test_pending_search_resize_and_scroll_wait_for_cancel_then_reissue(self):
         app = self.app
-        app._start(self.project, imported=True)
+        app._start(self.project)
         self.wait(lambda: app.page_layout and app._resize_after_id is None)
         old = self.pdf.read_bytes() + b"\n% previous issue"
         self.out.write_bytes(old)
@@ -309,6 +316,29 @@ class WindowTests(ReviewCase):
             self.root.update()
             self.assertEqual(displayed(), ["84"])
             self.assertLessEqual(len(app._comment_items), 9)
+
+    def test_resume_offers_only_work_files_and_accepts_uppercase_extension(self):
+        with patch("packages.review.app.filedialog.askopenfilename", return_value=str(self.work)) as choose:
+            self.app.resume_button.invoke()
+            self.wait(lambda: self.app.project is not None)
+        choose.assert_called_once()
+        self.assertEqual([pattern for _, pattern in choose.call_args.kwargs["filetypes"]], ["*.rps"])
+        self.assertEqual(self.app.work_path, self.work)
+        self.assertEqual(self.app.record, self.project.record)
+        self.assertFalse(self.app.dirty)
+
+    def test_cancel_or_manually_entered_non_work_file_leaves_home_open(self):
+        for name in ("", str(self.folder / "notes.json"), str(self.pdf)):
+            with self.subTest(name=name), \
+                    patch("packages.review.app.filedialog.askopenfilename", return_value=name) as choose, \
+                    patch("packages.review.app.messagebox.showwarning") as warning, \
+                    patch.object(self.app, "_run") as run:
+                self.app.resume_button.invoke()
+                choose.assert_called_once()
+                run.assert_not_called()
+                self.assertEqual(warning.call_count, int(bool(name)))
+                self.assertIsNone(self.app.project)
+                self.assertTrue(self.app.resume_button.winfo_exists())
 
     def test_invalid_drops_do_not_replace_manuscript(self):
         folder = self.folder / "folder.pdf"

@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
-from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
+from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, style
 from packages.review import messages, recovery
 from packages.review.backupui import BackupController
 from packages.review.commentlist import CommentList
@@ -29,7 +29,7 @@ from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, PointerGesture, RangeHandles, TextDrag
 from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
-from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection
+from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection, sorted_pins
 from packages.review.search import Match, comment_sources, match_rects, page_source
 from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import (
@@ -175,7 +175,7 @@ class ReviewApp:
         # Keep the original backup locked through the read and the entire
         # recovered session. A failed restore remains available for retry.
         def restore(snapshot: recovery.Snapshot) -> None:
-            self._start(snapshot.project, imported=True, recovered=session)
+            self._start(snapshot.project, recovered=session)
             if session.fell_back:
                 messagebox.showwarning("前回分を復元しました",
                                        "最新の記録が不完全なため、その前の記録を復元しました。"
@@ -257,38 +257,27 @@ class ReviewApp:
             return
         name = filedialog.askopenfilename(
             parent=self.root, title="途中から再開",
-            filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION), ("旧版のコメント", "*.json")])
+            filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION)])
         if not name:
             return
         path = Path(name)
-        if path.suffix.lower() == ".json":
-            # Never follow a path supplied by an imported JSON file.
-            pdf = filedialog.askopenfilename(parent=self.root, title="旧版の記録に対応する原稿PDFを選択",
-                                             initialdir=path.parent, filetypes=[("PDF", "*.pdf")])
-            if not pdf:
-                return
-
-            def import_legacy():
-                record = record_mod.load_record(str(path))
-                if record is None:
-                    raise FileNotFoundError(path)
-                return Project.from_pdf(Path(pdf), record)
-
-            self._run("コメントを読み込み中…", import_legacy,
-                      lambda project: self._start(project, imported=True))
-        else:
-            self._read_work(path)
+        # A native file picker can also accept a manually entered file name.
+        if path.suffix.lower() != EXTENSION:
+            messagebox.showwarning("ファイルを開けません",
+                                   "途中保存した .rps ファイルを選択してください。", parent=self.root)
+            return
+        self._read_work(path)
 
     def _read_work(self, path: Path) -> None:
         self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
                   lambda project: self._start(project, path), reading_work=True)
 
-    def _start(self, project: Project, path: Path | None = None, *, imported=False,
+    def _start(self, project: Project, path: Path | None = None, *,
                recovered: recovery.Session | None = None) -> None:
         self.doc = project.open_document()
         self._page_cache = pdfview.PageCache(self.doc)
         self._text_cache = PageTextCache(self.doc)
-        self.session = EditSession(project, imported=imported)
+        self.session = EditSession(project, unsaved=recovered is not None)
         self.work_path = path
         self._view_cache = cache_path(path) if path else None
         # A local reading session can be more recent than the last explicit
@@ -313,8 +302,6 @@ class ReviewApp:
         self._bind_history(self.root)
         self._workspace()
         self._refresh()
-        if imported and not recovered:
-            self._checkpoint()
 
     def _workspace(self) -> None:
         top = ttk.Frame(self.root, padding=(self.px(16), self.px(12)))
@@ -1335,7 +1322,7 @@ class ReviewApp:
         if isinstance(drag, PinDrag):
             if starting:
                 # Keep the record and the PDF rendering untouched until drop.
-                drag.number = record_mod.sorted_pins(self.record.comments).index(drag.pin) + 1
+                drag.number = sorted_pins(self.record.comments).index(drag.pin) + 1
                 for item, owner in self._comment_items.items():
                     if owner is drag.pin:
                         self.canvas.itemconfigure(item, state="hidden")

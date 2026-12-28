@@ -1,23 +1,14 @@
-"""Comment data shared by work files and the legacy JSON importer."""
+"""Comment data and validation shared by .rps work files and recovery snapshots."""
 
 from __future__ import annotations
 
 import dataclasses
 import json
 import math
-import os
 import uuid
 from dataclasses import dataclass, field
-from typing import Optional
 
 from packages.review.errors import UserError
-
-# Keep the standalone legacy JSON helpers available at their original import paths.
-from packages.review.legacy import (
-    issued_status as issued_status,
-    mark_issued as mark_issued,
-    save_record as save_record,
-)
 
 # Stable keys in work files. Both the editor and the PDF use these RGB values.
 COLORS = {
@@ -69,6 +60,7 @@ class ReviewRecord:
     pdf_relpath: str
     pdf_mtime: float = 0.0
     comments: list[CommentPin] = field(default_factory=list)
+    # Preserve format 1 metadata on round trips. It never controls publication.
     updated_at: str = ""
     issued_at: str = ""
 
@@ -178,10 +170,3 @@ def decode_record(data: dict) -> ReviewRecord:
     known = {field.name for field in dataclasses.fields(ReviewRecord)}
     values = {key: value for key, value in data.items() if key in known and key != "comments"}
     return ReviewRecord(**values, comments=comments)
-
-
-def load_record(path: str) -> Optional[ReviewRecord]:
-    if not os.path.exists(path):
-        return None
-    with open(path, "rb") as handle:
-        return decode_record(load_json(handle.read()))
