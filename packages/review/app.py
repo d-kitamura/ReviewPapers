@@ -29,7 +29,7 @@ from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, PointerGesture, RangeHandles, TextDrag
 from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
-from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection, sorted_pins
+from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection
 from packages.review.search import Match, comment_sources, match_rects, page_source
 from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import (
@@ -1322,7 +1322,7 @@ class ReviewApp:
         if isinstance(drag, PinDrag):
             if starting:
                 # Keep the record and the PDF rendering untouched until drop.
-                drag.number = sorted_pins(self.record.comments).index(drag.pin) + 1
+                drag.number = self._pin_layout.number_for(drag.pin)
                 for item, owner in self._comment_items.items():
                     if owner is drag.pin:
                         self.canvas.itemconfigure(item, state="hidden")

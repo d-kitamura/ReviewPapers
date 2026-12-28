@@ -6,7 +6,7 @@
 
 ## 起動と更新
 
-[Windows x64版の配布ページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.8)からZIPを入手し、**すべて展開** して `ReviewPapers.exe` を起動します。更新時は新しいフォルダに展開します。起動画面の「途中から再開」の下、添削中のタイトルバー、またはexeの **プロパティ → 詳細 → 製品バージョン** で版番号を確認できます。
+[Windows x64版の配布ページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.9)からZIPを入手し、**すべて展開** して `ReviewPapers.exe` を起動します。更新時は新しいフォルダに展開します。起動画面の「途中から再開」の下、添削中のタイトルバー、またはexeの **プロパティ → 詳細 → 製品バージョン** で版番号を確認できます。
 
 <img src="images/welcome.png" alt="起動画面の中央。PDFを開く、途中から再開、バージョン1.0.0、ドロップの案内。" width="340">
 

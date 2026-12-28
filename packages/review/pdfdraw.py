@@ -49,7 +49,7 @@ def _draw_formula(page: fitz.Page, x: float, y: float, run: FormulaRun) -> None:
 
 
 def _draw_blocks(page: fitz.Page, x: float, y: float,
-                 maximum_width: float, blocks: list[Block]) -> float:
+                 maximum_width: float, blocks: list[Block]) -> None:
     for block in blocks:
         if block["kind"] == "line":
             line_height = block["height"]
@@ -83,7 +83,6 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
                 _code_text(page, x + 6, baseline, line)
                 baseline += CODE_LINE_HEIGHT
             y += block["height"]
-    return y
 
 
 def draw_heading(page: fitz.Page, offset: float, title: str, comment_title: str,

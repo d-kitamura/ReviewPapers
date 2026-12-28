@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import tkinter as tk
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 from zipfile import ZipFile
 
 import fitz
@@ -196,6 +196,24 @@ class GestureTests(unittest.TestCase):
         self.press_key("<Escape>")
         self.assertIsNone(self.root.grab_current())
         app.editor.open.assert_not_called()
+
+    def test_drag_reuses_displayed_number_until_drop(self):
+        app = self.app
+        # Move the first pin below the selected text, then drag its range handle.
+        # The two pins change order only when the first drag is committed.
+        start, end = self.point(270, 90), self.point(170, 190)
+        app._on_canvas_button_press(start)
+        with patch.object(type(self.pin), "reading_position", new_callable=PropertyMock,
+                          side_effect=AssertionError("unexpected sort during drag")):
+            app._on_canvas_b1_motion(end)
+        self.assertEqual(app._pin_drag.number, 1)
+        app._on_canvas_button_release(end)
+        self.assertEqual(app._pin_layout.number_for(self.pin), 2)
+        start = self.grip(1)
+        app._on_canvas_button_press(start)
+        app._on_canvas_b1_motion(self.offset(start, -24))
+        self.assertEqual(app._pin_drag.number, 1)
+        app._on_canvas_button_release(self.offset(start, -24))
 
     def test_point_preview_one_undo_redo_and_click(self):
         app = self.app

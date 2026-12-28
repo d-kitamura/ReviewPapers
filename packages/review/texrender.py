@@ -78,12 +78,8 @@ def _is_escaped(text: str, position: int) -> bool:
 
 
 def _append_text(segments: list[CommentSegment], value: str) -> None:
-    if not value:
-        return
-    if segments and segments[-1].kind == "text":
-        previous = segments[-1]
-        segments[-1] = CommentSegment("text", previous.source + value)
-    else:
+    # parse_comment passes all text between consecutive formulas at once.
+    if value:
         segments.append(CommentSegment("text", value))
 
 

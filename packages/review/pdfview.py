@@ -51,13 +51,6 @@ def _rasterize(display: fitz.DisplayList, zoom: float, pixels: Bounds) -> Bitmap
     return Bitmap(pixels, pix.x, pix.y, (pix.width, pix.height), pix.samples)
 
 
-def render_region(doc: fitz.Document, page_number: int, zoom: float,
-                  pixels: Bounds) -> tuple[int, int, Image.Image]:
-    """Render a single region without retaining any state."""
-    bitmap = _rasterize(doc[page_number].get_displaylist(), zoom, pixels)
-    return bitmap.x, bitmap.y, bitmap.image()
-
-
 class PageCache:
     """Tk-thread cache for the immutable PDF in a single review session."""
 

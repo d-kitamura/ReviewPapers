@@ -14,6 +14,13 @@ class PinLayout:
         self._geometry: dict[int, tuple] = {}
         self._appearance: dict[int, tuple] = {}
 
+    def number_for(self, pin: CommentPin) -> int:
+        """Use the displayed manuscript-wide number until the drag is committed."""
+        for number, current in self.rows[pin.page]:
+            if current is pin:
+                return number
+        raise ValueError("Pin is not in the current layout")
+
     def update(self, comments: list[CommentPin]) -> set[int]:
         # The history mutates live pins. Snapshot values, not references to
         # the old pin, and ignore text: it never affects the canvas geometry.

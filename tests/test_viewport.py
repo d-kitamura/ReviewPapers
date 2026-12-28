@@ -230,7 +230,10 @@ class ViewportTests(unittest.TestCase):
             page.set_rotation(rotation)
             rect = page.search_for("予想")[0] * page.rotation_matrix
             pixels = (rect * fitz.Matrix(2.5, 2.5)).irect
-            x, y, image = pdfview.render_region(self.app.doc, 1, 2.5, tuple(pixels))
-            self.assertEqual((x, y), (pixels.x0, pixels.y0))
-            self.assertEqual(image.size, (pixels.width, pixels.height))
-            self.assertLess(image.getextrema()[0][0], 100)
+            box = {"x0": 0, "y0": 0, "width": round(page.rect.width * 2.5),
+                   "height": round(page.rect.height * 2.5)}
+            # Changing the PDF rotation invalidates any cached drawing commands.
+            bitmap = pdfview.PageCache(self.app.doc).render(1, box, tuple(pixels), 2.5, 250)
+            self.assertEqual((bitmap.x, bitmap.y), (pixels.x0, pixels.y0))
+            self.assertEqual(bitmap.size, (pixels.width, pixels.height))
+            self.assertLess(bitmap.image().getextrema()[0][0], 100)

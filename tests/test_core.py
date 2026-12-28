@@ -69,6 +69,15 @@ class TeXRenderingTests(unittest.TestCase):
             ],
         )
 
+    def test_adjacent_formulas_preserve_literal_dollars_and_omit_empty_text(self):
+        display = r"\begin{align*}z &= x+y\end{align*}"
+        comment = r"金額は\$5。$x$$y$" + display + "です。"
+        segments = texrender.parse_comment(comment)
+        self.assertEqual([(s.kind, s.source) for s in segments], [
+            ("text", r"金額は\$5。"), ("inline_math", "$x$"), ("inline_math", "$y$"),
+            ("display_math", display), ("text", "です。"),
+        ])
+
     def test_parser_rejects_incomplete_and_unsafe_tex(self):
         with self.assertRaises(texrender.TeXSyntaxError):
             texrender.parse_comment("数式 $x_i")
