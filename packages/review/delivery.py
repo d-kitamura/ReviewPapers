@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tkinter as tk
 from tkinter import font, messagebox, ttk
 
 from packages.review.reportpdf import ExportProgress

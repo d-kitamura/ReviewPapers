@@ -93,16 +93,16 @@ def verify(app: Path, work: Path) -> None:
     )
     with patch.object(sys, "frozen", True, create=True), \
             patch.object(sys, "_MEIPASS", str(runtime), create=True):
-        from packages.review import reportpdf, texrender
+        from packages.review import pdftext, texrender
         from packages.review.project import Project
         from packages.review.record import new_comment_pin
 
-        assert Path(reportpdf._FONT_FILE).parent == runtime
+        assert Path(pdftext.FONT_FILE).parent == runtime
         # Exercise the portable font and bundled MuPDF fallback, independent
         # of any Japanese or mathematical fonts installed on this PC.
         with fitz.open() as sample:
             page = sample.new_page()
-            reportpdf._text(page, 50, 60, "集合ℝ⟹∑")
+            pdftext.draw_text(page, 50, 60, "集合ℝ⟹∑")
             assert "集合ℝ⟹∑" in page.get_text()
             assert "\x00" not in page.get_text()
         pdf = home / "原稿.pdf"

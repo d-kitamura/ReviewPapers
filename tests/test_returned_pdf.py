@@ -10,7 +10,7 @@ from zipfile import BadZipFile
 import fitz
 
 from packages.review import messages, pdfchecks, preview, reportpdf, texrender
-from packages.review.app import ReviewApp
+from review_support import review_window
 from packages.review.project import CheckedOutput, Project
 from packages.review.record import new_comment_pin
 from packages.review.revisions import SaveConflict
@@ -43,20 +43,7 @@ class ReturnTests(unittest.TestCase):
         return self.out.read_bytes()
 
     def app(self):
-        app = ReviewApp.__new__(ReviewApp)
-        app.root = Mock()
-        app.editor = Mock()
-        app.editor.resume_if_open.return_value = False
-        app.project = self.project
-        app.record = self.project.record
-        app.busy = False
-        app.history = Mock()
-        app.history.dirty = True
-        app.history.mark_saved.side_effect = lambda: setattr(app.history, "dirty", False)
-        app._checkpoint = app._refresh = Mock()
-        app._current_view = Mock(return_value=None)
-        app._run = lambda _, start, done, **options: done(start())
-        return app
+        return review_window(self.project)
 
     def test_warn_before_both_layouts_and_bind_approval_to_one_revision(self):
         for mode in (True, False):

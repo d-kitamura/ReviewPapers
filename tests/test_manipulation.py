@@ -145,7 +145,7 @@ class GestureTests(unittest.TestCase):
         self.assertEqual(app._selection.text, "予想される．")
         self.press_key("<Shift-Left>")
         self.assertEqual(app._selection.text, "予想される")
-        self.assertEqual(app._selection_start, (0, 6))
+        self.assertEqual(app._pending_range.start, (0, 6))
         self.assertIs(self.root.grab_current(), app._selection_menu)
         self.press_key("<Return>")
         app.editor.open.assert_called_once()
@@ -214,7 +214,7 @@ class GestureTests(unittest.TestCase):
             app._on_canvas_button_release(end)
             self.assertEqual(self.note, original)
             self.assertFalse(app.dirty)
-            self.assertIsNone(app._drag_start)
+            self.assertIsNone(app._gesture)
             self.assertFalse(app.canvas.find_withtag("selection"))
         app.editor.open.assert_not_called()
 

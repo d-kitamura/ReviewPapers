@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import json
 import math
 import os
@@ -12,6 +11,12 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from packages.review.errors import UserError
+# Retain the original import paths for callers of the folder-based API.
+from packages.review.legacy import (
+    issued_status as issued_status,
+    mark_issued as mark_issued,
+    save_record as save_record,
+)
 
 # Stable keys in work files. Both the editor and the PDF use these RGB values.
 COLORS = {
@@ -179,38 +184,3 @@ def load_record(path: str) -> Optional[ReviewRecord]:
         return None
     with open(path, "rb") as handle:
         return decode_record(load_json(handle.read()))
-
-
-def _write_atomic(path: str, record: ReviewRecord) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    temporary = path + ".tmp"
-    data = dataclasses.asdict(record)
-    # Keep point-only records readable by versions predating text selection.
-    for comment in data["comments"]:
-        if comment["color"] == DEFAULT_COLOR:
-            del comment["color"]
-        if comment["selection"] is None:
-            del comment["selection"]
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=2)
-    os.replace(temporary, path)
-
-
-def save_record(path: str, record: ReviewRecord) -> None:
-    record.updated_at = dt.datetime.now().isoformat(timespec="seconds")
-    _write_atomic(path, record)
-
-
-def mark_issued(path: str, record: ReviewRecord) -> None:
-    record.issued_at = dt.datetime.now().isoformat(timespec="seconds")
-    _write_atomic(path, record)
-
-
-def issued_status(path: str) -> str:
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            data = json.load(handle)
-        issued_at = data.get("issued_at", "")
-        return "" if issued_at and issued_at >= data.get("updated_at", "") else "unissued"
-    except Exception:
-        return "unissued"

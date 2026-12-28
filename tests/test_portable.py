@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from packages.review import APP_ICON, APP_TITLE, __version__, reportpdf, texrender
+from packages.review import APP_ICON, APP_TITLE, __version__, pdftext, texrender
 
 
 class AppIdentityTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class PortableTests(unittest.TestCase):
     def test_bundled_japanese_font(self):
         font = self.runtime / "HaranoAjiGothic-Regular.otf"
         font.touch()
-        self.assertEqual(reportpdf._find_japanese_font(), str(font))
+        self.assertEqual(pdftext.find_japanese_font(), str(font))
 
     def test_pixi_keeps_original_compiler(self):
         with patch.object(sys, "frozen", False), patch.object(

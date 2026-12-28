@@ -11,6 +11,7 @@ import fitz
 
 from packages.review import __version__
 from packages.review.app import ReviewApp
+from packages.review.session import EditSession
 from packages.review.history import CommentHistory
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, TextSelection, load_record, new_comment_pin
@@ -116,10 +117,10 @@ class ProjectTests(unittest.TestCase):
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.app = ReviewApp.__new__(ReviewApp)
-        self.app.history = CommentHistory(imported=True)
+        project = Mock(record=Mock(pdf_relpath="sample.pdf", comments=[]), repaired=False)
+        self.app.session = EditSession(project, imported=True)
         self.app.backup_warning = Mock()
-        self.app.backup = None
-        self.app.backup_failed = False
+        self.app.backups = Mock(failed=False, writer=None)
         self.app.root = Mock()
         self.app.editor = Mock()
         self.app._preview = Mock()
@@ -128,8 +129,6 @@ class SessionTests(unittest.TestCase):
         self.app.work_path = None
         self.app._initial_view = None
         self.app.page_layout = []
-        self.app.record = Mock(pdf_relpath="sample.pdf")
-        self.app.project = Mock()
         self.app._refresh = Mock()
         self.app._run = lambda _, run, done, **kw: done(run())
         self.app.status = Mock()
@@ -139,9 +138,9 @@ class SessionTests(unittest.TestCase):
         app.record.comments = []
         app.list_button = Mock()
         app.save_status = Mock()
-        app.comment_window = None
+        app.comment_list = None
         for dirty, prefix in [(True, "* "), (False, "")]:
-            app.history = CommentHistory(imported=dirty)
+            app.session.history = CommentHistory(imported=dirty)
             ReviewApp._refresh(app)
             app.root.title.assert_called_with(f"{prefix}sample.pdf  —  ReviewPapers v{__version__}")
 
@@ -187,14 +186,14 @@ class SessionTests(unittest.TestCase):
         app._draw_pins = Mock()
         app._pointer = None
         app._hint = Mock()
-        app.color = "yellow"
+        app.session.color = "yellow"
         app.record.comments = []
         app.history.mark_saved()
         app._open_comment_dialog(0, 10, 20)
         commit, _ = app.editor.open.call_args.args[-2:]
         commit("first", "blue")
         self.assertTrue(app.dirty)
-        self.assertEqual(app.color, "blue")
+        self.assertEqual(app.session.color, "blue")
         first = app.record.comments[0]
         app._open_comment_dialog(0, 40, 20)
         commit, _ = app.editor.open.call_args.args[-2:]

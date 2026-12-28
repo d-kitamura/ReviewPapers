@@ -25,15 +25,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v1.0.3 では自動バックアップの中断時の復元、作業ファイルの検証、修正済みチェックの上書き保護とエラー表示を改善しました。
 - v1.0.4 では発行中のキャンセル、長い原稿での描画と編集、数式プレビューの更新、Windowsの文字入力を改善しました。
 - v1.0.5 ではPDF発行・数式プレビュー・バックアップのPDF検証を別プロセスに分離し、処理中断時の保護を改善しました。
+- v1.0.6 では編集・バックアップ・保存・検索とPDF組版の内部構成を整理し、互換性の確認を強化しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v1.0.5 のソースコード
+## v1.0.6 のソースコード
 
-[ReviewPapers v1.0.5 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.0.5.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.0.5/docs/windows_portable.md)を公開しています。
+[ReviewPapers v1.0.6 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.0.6.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.0.6/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

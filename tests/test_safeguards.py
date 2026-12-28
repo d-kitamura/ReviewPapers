@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import fitz
 
-from packages.review.app import ReviewApp
+from review_support import review_window
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
 from packages.review.revisions import SaveConflict, save_guard
@@ -39,21 +39,7 @@ class DocumentTests(unittest.TestCase):
         self.project.save(self.work)
 
     def window(self):
-        app = ReviewApp.__new__(ReviewApp)
-        app.root = Mock()
-        app.busy = False
-        app.editor = Mock()
-        app.editor.resume_if_open.return_value = False
-        app.status = Mock()
-        app.project = self.project
-        app.record = self.project.record
-        app.history = Mock()
-        app.history.dirty = True
-        app.history.mark_saved.side_effect = lambda: setattr(app.history, "dirty", False)
-        app._refresh = app._checkpoint = app._current_view = Mock(return_value=None)
-        app._run = lambda _, start, done, **kw: done(start())
-        app.work_path = self.work
-        return app
+        return review_window(self.project, self.work)
 
     def change_elsewhere(self):
         other = Project.load(self.work)

@@ -1,0 +1,354 @@
+"""Measure comments once, then paginate the same blocks for both layouts."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import Literal, TypedDict
+
+from packages.review import pdfchecks, texrender
+from packages.review.cancellation import checkpoint
+from packages.review.errors import UserError
+from packages.review.pdftext import CODE_FONT_SIZE, FONT_SIZE, character_width, check_glyphs, literal_width
+from packages.review.record import CommentPin, ReviewRecord, sorted_pins
+from packages.review.revisions import WorkRevision
+from packages.review.selection import PIN_RADIUS_PT
+from packages.review.texlines import source_lines
+
+A4_W, A4_H = 595, 842
+MARGIN = pdfchecks.MARGIN
+LINE_HEIGHT = 18
+CODE_LINE_HEIGHT = 13
+SOURCE_LABEL_HEIGHT = 19
+SOURCE_PADDING = 12
+COMMENT_GAP = 20
+LIST_TOP = 102
+NAV_GAP = 14
+NAV_HEIGHT = 34
+# Reserve space before pagination so even a full page can carry both controls.
+LIST_BOTTOM = A4_H - 26 - NAV_GAP - NAV_HEIGHT
+LIST_HEIGHT = LIST_BOTTOM - LIST_TOP
+TEXT_INSET = 26
+LIST_WIDTH = A4_W - 2 * MARGIN - TEXT_INSET
+PIN_RADIUS = PIN_RADIUS_PT
+
+
+# Only these values cross the export worker boundary. In particular, a
+# formula carries its cache path and measurements, never an open document.
+class TextRun(TypedDict):
+    kind: Literal["text", "literal"]
+    value: str
+    width: float
+    height: float
+
+
+class FormulaRun(TypedDict):
+    kind: Literal["formula"]
+    value: texrender.FormulaArtifact
+    width: float
+    height: float
+
+
+class FormulaError(TypedDict):
+    kind: Literal["error"]
+    detail: str
+
+
+Run = TextRun | FormulaRun
+
+
+class Line(TypedDict):
+    kind: Literal["line"]
+    runs: list[Run]
+    height: float
+    literal: bool
+
+
+class Display(TypedDict):
+    kind: Literal["display"]
+    run: FormulaRun
+    height: float
+
+
+class SourceBox(TypedDict):
+    kind: Literal["source_box"]
+    lines: list[str]
+    height: float
+
+
+def source_box(lines: list[str]) -> SourceBox:
+    return {"kind": "source_box", "lines": lines,
+            "height": len(lines) * CODE_LINE_HEIGHT + SOURCE_PADDING}
+
+
+class SourceLabel(TypedDict):
+    kind: Literal["source_label"]
+    height: float
+
+
+Block = Line | Display | SourceBox | SourceLabel
+
+
+@dataclass(frozen=True)
+class ExportProgress:
+    """Current item in one real work phase. Final I/O has no known item count."""
+    label: str
+    current: int = 0
+    total: int = 0
+    unit: str = ""
+
+
+ProgressCallback = Callable[[ExportProgress], None]
+
+
+@dataclass(frozen=True)
+class FormulaIssue:
+    pin_id: str
+    page: int
+    number: int
+    detail: str
+
+
+@dataclass
+class PreparedComments:
+    """One export only. Share the very same typesetting between check and output."""
+    blocks: dict[str, list[Block]]
+    issues: list[FormulaIssue]
+    # Baseline for a resumed export. This is never consent to erase ticks.
+    destination: WorkRevision | None = None
+
+
+def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = None) -> PreparedComments:
+    prepared = PreparedComments({}, [])
+    for number, pin in enumerate(sorted_pins(record.comments), 1):
+        if progress:
+            progress(ExportProgress("コメント・数式を確認中", number, len(record.comments), "コメント"))
+        checkpoint()
+        try:
+            blocks, errors = build_comment_blocks(pin.text or " ", LIST_WIDTH)
+        except UserError as exc:
+            raise UserError(f"p. {pin.page + 1} コメント{number}　{exc}") from exc
+        prepared.blocks[pin.id] = blocks
+        if errors:
+            prepared.issues.append(FormulaIssue(pin.id, pin.page, number, "\n\n".join(errors)))
+    return prepared
+
+
+def _append_text_run(runs: list[Run], character: str, width: float) -> None:
+    if runs and runs[-1]["kind"] == "text":
+        runs[-1]["value"] += character
+        runs[-1]["width"] += width
+    else:
+        runs.append({"kind": "text", "value": character, "width": width,
+                     "height": LINE_HEIGHT})
+
+
+def _formula_run(source: str, maximum_width: float) -> FormulaRun | FormulaError:
+    try:
+        artifact = texrender.render_formula(source)
+        # Grow the vector equation with the body while keeping large align blocks on the sheet.
+        scale = min(FONT_SIZE / 9, maximum_width / artifact.width, (LIST_HEIGHT - 8) / artifact.height)
+        return {
+            "kind": "formula",
+            "value": artifact,
+            "width": artifact.width * scale,
+            "height": artifact.height * scale,
+        }
+    except texrender.TeXEnvironmentError:
+        raise
+    except (texrender.TeXSyntaxError, texrender.TeXRenderError) as exc:
+        # Only input errors offer the option to print the literal source.
+        # Filesystem failures and cancellation must stop this export.
+        return {"kind": "error", "detail": str(exc) or type(exc).__name__}
+
+
+def _plain_text_blocks(text: str, maximum_width: float) -> list[Block]:
+    blocks: list[Block] = []
+    runs: list[Run] = []
+    line_width = 0.0
+
+    def flush(force: bool = False) -> None:
+        nonlocal runs, line_width
+        if runs or force:
+            blocks.append({"kind": "line", "runs": runs, "literal": True,
+                           "height": max([LINE_HEIGHT] + [run["height"] for run in runs])})
+        runs = []
+        line_width = 0.0
+
+    # This path is for literal fallback only, including escaped dollar signs.
+    for character in text:
+        if character == "\n":
+            flush(force=True)
+            continue
+        width = literal_width(character)
+        if runs and line_width + width > maximum_width:
+            flush()
+        _append_text_run(runs, character, width)
+        line_width += width
+    flush()
+    return blocks
+
+
+def build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[Block], list[str]]:
+    """Keep diagnostics separate from every block that may reach the student."""
+    try:
+        segments = texrender.parse_comment(comment)
+    except texrender.TeXSyntaxError as exc:
+        # With unmatched delimiters there is no reliable math/text boundary.
+        return _plain_text_blocks(comment, maximum_width), [str(exc)]
+
+    errors = []
+    blocks: list[Block] = []
+    current_runs: list[Run] = []
+    current_width = 0.0
+
+    def flush_line(force: bool = False) -> None:
+        nonlocal current_runs, current_width
+        if current_runs or force:
+            blocks.append({
+                "kind": "line",
+                "runs": current_runs, "literal": False,
+                "height": max([LINE_HEIGHT] + [run["height"] for run in current_runs]),
+            })
+        current_runs = []
+        current_width = 0.0
+
+    for segment in segments:
+        checkpoint()
+        if segment.kind == "text":
+            plain = segment.source.replace(r"\$", "$").replace("\r\n", "\n").replace("\r", "\n")
+            plain = plain.expandtabs(4)
+            check_glyphs(plain.replace("\n", ""))
+            for character in plain:
+                if character == "\n":
+                    flush_line(force=True)
+                    continue
+                width = character_width(character)
+                if current_runs and current_width + width > maximum_width:
+                    flush_line()
+                _append_text_run(current_runs, character, width)
+                current_width += width
+            continue
+
+        formula = _formula_run(segment.source, maximum_width)
+        if formula["kind"] == "error":
+            errors.append(formula["detail"])
+            if segment.kind == "inline_math" and "\n" not in segment.source:
+                # Leave a short literal in the sentence just like a rendered
+                # inline formula. Long or multiline sources still wrap below.
+                width = sum(literal_width(char) for char in segment.source)
+                if width <= maximum_width:
+                    if current_runs and current_width + width > maximum_width:
+                        flush_line()
+                    current_runs.append({"kind": "literal", "value": segment.source,
+                                         "height": LINE_HEIGHT, "width": width})
+                    current_width += width
+                    continue
+            flush_line()
+            blocks.extend(_plain_text_blocks(segment.source, maximum_width))
+            continue
+        if segment.kind == "display_math":
+            flush_line()
+            blocks.append({"kind": "display", "run": formula,
+                           "height": max(LINE_HEIGHT, formula["height"]) + 8})
+            continue
+        if current_runs and current_width + formula["width"] > maximum_width:
+            flush_line()
+        current_runs.append(formula)
+        current_width += formula["width"]
+    flush_line()
+
+    sources = [segment.source for segment in segments if segment.kind != "text"]
+    if sources:
+        chars_per_line = max(20, int((maximum_width - SOURCE_PADDING) / (CODE_FONT_SIZE * 0.60)))
+        code_lines: list[str] = []
+        for source_index, source in enumerate(sources):
+            if source_index:
+                code_lines.append("")
+            # Non-ASCII glyphs can need a full em. Keep long Japanese
+            # examples readable instead of shrinking an entire source line.
+            columns = chars_per_line if source.isascii() else int(
+                (maximum_width - SOURCE_PADDING) / CODE_FONT_SIZE)
+            code_lines.extend(source_lines(source, columns))
+        blocks.append(source_box(code_lines))
+    return blocks, errors
+
+
+def number_label(n: int) -> str:
+    if n > 50:
+        return str(n)
+    if n <= 20:
+        return chr(ord("①") + n - 1)
+    if n <= 35:
+        return chr(ord("㉑") + n - 21)
+    return chr(ord("㊱") + n - 36)
+
+
+def range_label(first: int, last: int) -> str:
+    """Match the pins up to Unicode's ㊿. Never mix formats across that boundary."""
+    label = str if last > 50 else number_label
+    return label(first) if first == last else f"{label(first)}〜{label(last)}"
+
+
+def comment_parts(blocks: list[Block]) -> Iterator[list[Block]]:
+    """Keep ordinary entries together. Split oversized entries at line boundaries.
+
+    Each slice fits on an empty page. Keep the copy label and its box together,
+    repeating the label if the TeX source itself spans several pages.
+    """
+    part: list[Block] = []
+    height = 0.0
+    for block in blocks:
+        if block["kind"] == "source_box":
+            lines = block["lines"]
+            overhead = SOURCE_LABEL_HEIGHT + SOURCE_PADDING
+            while lines:
+                count = int((LIST_HEIGHT - height - overhead) // CODE_LINE_HEIGHT)
+                if count < 1:
+                    yield part
+                    part, height = [], 0
+                    continue
+                chunk, lines = lines[:count], lines[count:]
+                part.append({"kind": "source_label", "height": SOURCE_LABEL_HEIGHT})
+                part.append(source_box(chunk))
+                height += overhead + len(chunk) * CODE_LINE_HEIGHT
+            continue
+        if part and height + block["height"] > LIST_HEIGHT:
+            yield part
+            part, height = [], 0
+        part.append(block)
+        height += block["height"]
+    if part:
+        yield part
+
+
+@dataclass
+class Entry:
+    """One comment (or part of a long comment) placed on one list page."""
+    number: int
+    pin: CommentPin
+    y: float
+    blocks: list[Block]
+    first_part: bool
+
+    @property
+    def bottom(self) -> float:
+        return self.y + max(2 * PIN_RADIUS, sum(block["height"] for block in self.blocks))
+
+
+def paginate(entries: list[tuple[int, CommentPin]],
+              prepared: PreparedComments) -> Iterator[list[Entry]]:
+    """Share the exact line breaks and page breaks between the two formats."""
+    listing = []
+    y = LIST_TOP
+    for number, pin in entries:
+        for part_index, part in enumerate(comment_parts(prepared.blocks[pin.id])):
+            height = max(2 * PIN_RADIUS, sum(block["height"] for block in part))
+            if listing and (part_index or y + height > LIST_BOTTOM):
+                yield listing
+                listing = []
+                y = LIST_TOP
+            listing.append(Entry(number, pin, y, part, first_part=part_index == 0))
+            y = listing[-1].bottom + COMMENT_GAP
+    if listing:
+        yield listing

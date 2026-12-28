@@ -5,7 +5,7 @@ from tkinter import ttk
 
 from packages.review import style
 from packages.review.messages import Notice
-from packages.review.editor import _modal_while_visible
+from packages.review.tkinput import modal_while_visible
 from packages.review.reportpdf import FormulaIssue, number_label
 
 
@@ -14,7 +14,7 @@ def _show(dialog: tk.Toplevel, focus: tk.Widget) -> None:
     dialog.transient(parent)
     dialog.configure(bg=style.PAPER)
     dialog.bind("<Escape>", lambda _: dialog.destroy())
-    _modal_while_visible(dialog, focus)
+    modal_while_visible(dialog, focus)
     dialog.update_idletasks()
     width, height = dialog.winfo_reqwidth(), dialog.winfo_reqheight()
     x = parent.winfo_rootx() + (parent.winfo_width() - width) // 2

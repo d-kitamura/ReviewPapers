@@ -10,6 +10,7 @@ from unittest.mock import Mock
 import fitz
 
 from packages.review.app import ReviewApp
+from review_support import canvas_session
 from packages.review.record import (
     ReviewRecord, load_record, new_comment_pin, save_record, sorted_pins,
 )
@@ -123,11 +124,10 @@ class SelectionTests(unittest.TestCase):
         app.UI_SCALE = 1
         app.zoom = 2
         app.doc = self.doc
-        app.record = ReviewRecord("sample", "sample", "sample.pdf")
+        app.session = canvas_session(ReviewRecord("sample", "sample", "sample.pdf"))
         app.root = Mock()
         app._selection_menu = Mock()
         app._selection_menu.winfo_manager.return_value = ""
-        app._selection = None
         app._comment_items = {}
         app._preview = Mock()
         app.editor = Mock(read_input=None)

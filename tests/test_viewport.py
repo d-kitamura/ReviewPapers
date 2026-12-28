@@ -8,6 +8,7 @@ import fitz
 
 from packages.review import pdfview
 from packages.review.app import ReviewApp
+from review_support import canvas_session
 from packages.review.record import ReviewRecord
 
 
@@ -19,7 +20,7 @@ class ViewportTests(unittest.TestCase):
         app.doc.new_page(width=600, height=800)
         page = app.doc.new_page(width=600, height=800)
         page.insert_text((160, 280), "予想される", fontname="japan", fontsize=12)
-        app.record = ReviewRecord("paper", "paper", "paper.pdf")
+        app.session = canvas_session(ReviewRecord("paper", "paper", "paper.pdf"))
         app.canvas = Mock()
         app.canvas.winfo_width.return_value = 602
         app.canvas.winfo_height.return_value = 400
@@ -35,7 +36,7 @@ class ViewportTests(unittest.TestCase):
         app.page_layout = []
         app.page_index = 0
         app.zoom_percent = 100
-        app._drag_start = app._pointer = None
+        app._gesture = app._pointer = None
         app._text_page = app._page_text = None
         app._photos = {}
         app._sync_pin_pages = Mock()

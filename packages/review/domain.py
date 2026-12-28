@@ -1,4 +1,4 @@
-"""Domain boundary used by the generic PDF commenting GUI."""
+"""Legacy folder-based interface, retained for callers outside the current GUI."""
 
 from __future__ import annotations
 

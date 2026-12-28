@@ -12,6 +12,7 @@ import fitz
 
 from packages.review import texrender
 from packages.review.app import ReviewApp
+from packages.review.pdfcompose import source_box
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
 from packages.review.reportpdf import (
@@ -193,7 +194,7 @@ class SpreadTests(unittest.TestCase):
         self.pins = [new_comment_pin(0, 100, 120, "First\nsecond line"),
                      new_comment_pin(0, 140, 180, r"Inline $\bm{x}_i$", color="blue"),
                      new_comment_pin(0, 175, 190, "Last")]
-        with patch("packages.review.reportpdf.texrender.render_formula", side_effect=texrender.TeXRenderError("test")):
+        with patch("packages.review.texrender.render_formula", side_effect=texrender.TeXRenderError("test")):
             for options, offset, index in [({}, A4_W, 0), ({"two_up": False}, 0, 1)]:
                 page = self.publish(allow_raw=True, **options)[index]
                 if offset:
@@ -251,7 +252,7 @@ class SpreadTests(unittest.TestCase):
 
     def test_private_formula_diagnostic_is_omitted_and_source_is_kept(self):
         self.pins = [new_comment_pin(0, 100, 140, "Inline $x$")]
-        with patch("packages.review.reportpdf.texrender.render_formula",
+        with patch("packages.review.texrender.render_formula",
                    side_effect=texrender.TeXRenderError("W" * 120 + " end")):
             page = self.publish(allow_raw=True)[0]
         self.assertNotIn("WW", page.get_text())
@@ -344,8 +345,8 @@ class SpreadTests(unittest.TestCase):
 
     def test_source_only_continuation_responds_only_on_the_number(self):
         self.pins = [new_comment_pin(0, 80, 120, "formula")]
-        huge = [{"kind": "source_box", "lines": ["source"] * 120}]
-        with patch("packages.review.reportpdf._build_comment_blocks", return_value=(huge, [])):
+        huge = [source_box(["source"] * 120)]
+        with patch("packages.review.pdfcompose.build_comment_blocks", return_value=(huge, [])):
             doc = self.publish()
         # 120 lines occupy three comment sheets, then the two blank originals.
         self.assertEqual(len(doc), 5)

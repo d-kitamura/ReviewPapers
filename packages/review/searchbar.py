@@ -2,30 +2,45 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
 import threading
 from time import monotonic
 import tkinter as tk
 from tkinter import ttk
-from typing import TYPE_CHECKING
 
 from packages.review import style
-from packages.review.editor import bind_ime_text
-from packages.review.search import Match, Source, comment_sources, find_all, page_source
-
-if TYPE_CHECKING:
-    from packages.review.app import ReviewApp
+from packages.review.tkinput import bind_ime_text
+from packages.review.search import Match, Source, find_all
 
 
 SCOPES = ("本文とコメント", "PDF本文", "コメント")
 
 
+@dataclass(frozen=True)
+class SearchActions:
+    """Only the UI thread calls these hooks, including the page reader."""
+    page_count: int
+    read_page: Callable[[int], Source]
+    comments: Callable[[], list[Source]]
+    can_search: Callable[[], bool]
+    focus: Callable[[], None]
+    before_jump: Callable[[], None]
+    paused: Callable[[], bool]
+    ready: Callable[[], bool]
+    display: Callable[[Match, bool], None]
+    edit: Callable[[str], None]
+
+
 class SearchBar(ttk.Frame):
     """Keep the original PDF and editor usable while the bar is open."""
 
-    def __init__(self, app: ReviewApp, body: tk.Frame):
-        super().__init__(app.root, padding=(app.px(16), 2, app.px(16), app.px(8)))
-        self.app = app
+    def __init__(self, root: tk.Tk, body: tk.Frame, canvas: tk.Canvas,
+                 px: Callable[[int], int], actions: SearchActions):
+        super().__init__(root, padding=(px(16), 2, px(16), px(8)))
+        self.canvas = canvas
+        self.actions = actions
         self.body = body
         self.pages: list[Source] = []
         self.hits: list[Match] = []
@@ -39,11 +54,11 @@ class SearchBar(ttk.Frame):
         self.columnconfigure(0, weight=1)
         self.query = tk.StringVar(self)
         self.entry = ttk.Entry(self, textvariable=self.query, width=10)
-        self.entry.grid(row=0, column=0, sticky="ew", ipady=app.px(4))
+        self.entry.grid(row=0, column=0, sticky="ew", ipady=px(4))
         bind_ime_text(self.entry)
         self.scope = ttk.Combobox(self, state="readonly", values=SCOPES, width=14)
         self.scope.current(0)
-        self.scope.grid(row=0, column=1, padx=app.px(8))
+        self.scope.grid(row=0, column=1, padx=px(8))
         self.count = ttk.Label(self, text="", anchor="center", width=13)
         self.count.grid(row=0, column=2)
         self.prev = ttk.Button(self, text="前へ", command=lambda: self.step(-1),
@@ -52,10 +67,10 @@ class SearchBar(ttk.Frame):
                                style="Small.TButton", width=5)
         close = ttk.Button(self, text="閉じる", command=self.hide, style="Small.TButton", width=6)
         for col, button in enumerate((self.prev, self.next, close), start=3):
-            button.grid(row=0, column=col, padx=(app.px(5), 0))
+            button.grid(row=0, column=col, padx=(px(5), 0))
 
         detail = ttk.Frame(self)
-        detail.grid(row=1, column=0, columnspan=6, sticky="ew", pady=(app.px(4), 0))
+        detail.grid(row=1, column=0, columnspan=6, sticky="ew", pady=(px(4), 0))
         detail.columnconfigure(1, weight=1)
         self.location = ttk.Label(detail, foreground=style.TEAL)
         self.location.grid(row=0, column=0, sticky="w")
@@ -63,7 +78,7 @@ class SearchBar(ttk.Frame):
                                wrap="none", bg=style.PAPER, fg=style.INK, state="disabled",
                                font=(style.FAMILY, 10), takefocus=False, exportselection=False)
         self.snippet.tag_configure("match", foreground="#103D63", background="#A8DEFF")
-        self.snippet.grid(row=0, column=1, sticky="ew", padx=app.px(8))
+        self.snippet.grid(row=0, column=1, sticky="ew", padx=px(8))
         self.edit = ttk.Button(detail, text="コメントを編集", command=self.edit_comment,
                                style="Small.TButton")
         self.edit.grid(row=0, column=2, sticky="e")
@@ -85,10 +100,9 @@ class SearchBar(ttk.Frame):
         return self.hits[self.index] if self.hits else None
 
     def show(self) -> str:
-        if self.app.busy or self.app.editor.resume_if_open() or self.app._drag_start:
+        if not self.actions.can_search():
             return "break"
-        self.app._clear_selection()
-        self.app._preview.hide()
+        self.actions.focus()
         if not self.winfo_manager():
             self.pack(fill="x", before=self.body)
             self.restart(delay=0)
@@ -102,7 +116,7 @@ class SearchBar(ttk.Frame):
         self._stop()
         self._reset()
         self.pack_forget()
-        self.app.canvas.focus_set()
+        self.canvas.focus_set()
         return "break"
 
     def _destroyed(self, event) -> None:
@@ -128,7 +142,7 @@ class SearchBar(ttk.Frame):
         self.edit.grid_remove()
         self.location.configure(text="検索する文字列を入力してください")
         self._snippet()
-        self.app.canvas.delete("search")
+        self.canvas.delete("search")
 
     def comments_changed(self) -> None:
         if self.winfo_manager() and self.scope.current() != 1 and self.query.get().strip():
@@ -147,8 +161,7 @@ class SearchBar(ttk.Frame):
 
     def _advance(self) -> None:
         self._timer = None
-        app = self.app
-        if app.busy or app.editor.read_input or app._drag_start or app._selection:
+        if self.actions.paused():
             self._timer = self.after(80, self._advance)
             return
         scope = self.scope.current()
@@ -159,18 +172,18 @@ class SearchBar(ttk.Frame):
                 # immutable strings only to the worker. No second PDF is opened.
                 if scope != 2:
                     deadline = monotonic() + 0.010
-                    while len(self.pages) < len(app.doc):
-                        self.pages.append(page_source(app.doc[len(self.pages)]))
+                    while len(self.pages) < self.actions.page_count:
+                        self.pages.append(self.actions.read_page(len(self.pages)))
                         if monotonic() >= deadline:
-                            self.location.configure(text=f"本文を読み込み中　{len(self.pages)} / {len(app.doc)} 頁")
+                            self.location.configure(text=f"本文を読み込み中　{len(self.pages)} / {self.actions.page_count} 頁")
                             self._timer = self.after(1, self._advance)
                             return
                 sources = list(self.pages) if scope != 2 else []
                 if scope != 1:
-                    sources.extend(comment_sources(app.record.comments))
+                    sources.extend(self.actions.comments())
                 self.location.configure(text="検索中…")
                 self._future = self._pool.submit(find_all, self.query.get(), sources, self._cancel)
-            if not self._future.done() or not app.page_layout:
+            if not self._future.done() or not self.actions.ready():
                 self._timer = self.after(20, self._advance)
                 return
             self.hits = self._future.result()
@@ -204,10 +217,10 @@ class SearchBar(ttk.Frame):
     def step(self, direction: int) -> str:
         if not self.winfo_manager():
             return self.show()
-        if self.app.busy or self.app.editor.resume_if_open() or self.app._drag_start:
+        if not self.actions.can_search():
             return "break"
         if self.hits:
-            self.app._clear_selection()
+            self.actions.before_jump()
             self.index = (self.index + direction) % len(self.hits)
             self._display(jump=True)
         elif self._timer is not None:
@@ -230,7 +243,7 @@ class SearchBar(ttk.Frame):
             self.edit.grid()
         self.location.configure(text=f"{source.page + 1} 頁　{kind}")
         self._snippet(hit.excerpt())
-        self.app._show_search_hit(hit, jump=jump)
+        self.actions.display(hit, jump)
 
     def _snippet(self, parts: tuple[str, str, str] = ("", "", "")) -> None:
         widget = self.snippet
@@ -244,5 +257,5 @@ class SearchBar(ttk.Frame):
 
     def edit_comment(self) -> None:
         hit = self.active
-        if hit and hit.source.pin_id and not self.app.busy:
-            self.app._edit_pin(hit.source.pin_id)
+        if hit and hit.source.pin_id:
+            self.actions.edit(hit.source.pin_id)

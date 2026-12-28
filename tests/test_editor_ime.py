@@ -12,15 +12,11 @@ from unittest.mock import Mock
 
 import fitz
 
-from packages.review.editor import CommentEditor, bind_ime_text
+from review_support import descendants
+from packages.review.editor import CommentEditor
+from packages.review.tkinput import bind_ime_text
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
-
-
-def descendants(parent):
-    for child in parent.winfo_children():
-        yield child
-        yield from descendants(child)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows Tk Unicode key events")

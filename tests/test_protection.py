@@ -14,7 +14,7 @@ from zipfile import ZipFile
 import fitz
 
 from packages.review import decisions, recovery
-from packages.review.app import ReviewApp
+from review_support import review_window
 from packages.review.project import Project
 from packages.review.record import TextSelection, new_comment_pin
 from packages.review.revisions import SaveConflict, save_guard
@@ -58,17 +58,7 @@ class ProtectionTests(unittest.TestCase):
         return p
 
     def window(self):
-        app = ReviewApp.__new__(ReviewApp)
-        app.root, app.editor, app.history = Mock(), Mock(), Mock()
-        app.history.dirty = True
-        app.history.mark_saved.side_effect = lambda: setattr(app.history, "dirty", False)
-        app.editor.resume_if_open.return_value = False
-        app.project, app.record = self.project, self.project.record
-        app.work_path = None
-        app.busy = False
-        app._checkpoint = app._refresh = app._current_view = Mock(return_value=None)
-        app._run = lambda message, run, done, **kw: done(run())
-        return app
+        return review_window(self.project)
 
     def test_clipped_range_reopens_with_editable_ends_and_draft(self):
         for angle in (0, 90, 180, 270):

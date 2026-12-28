@@ -10,8 +10,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
+from review_support import descendants
 from packages.review.app import ReviewApp
-from packages.review.editor import CommentEditor, _modal_while_visible
+from packages.review.editor import CommentEditor
+from packages.review.tkinput import modal_while_visible
 from packages.review.record import TextSelection, new_comment_pin
 
 
@@ -23,7 +25,7 @@ class ModalTests(unittest.TestCase):
         self.event = SimpleNamespace(widget=self.dialog)
         self.handlers = {}
         self.dialog.bind.side_effect = lambda event, fn, **kw: self.handlers.update({event: fn})
-        _modal_while_visible(self.dialog, self.source)
+        modal_while_visible(self.dialog, self.source)
 
     def test_unmap_releases_only_this_dialog_and_map_returns_focus(self):
         self.dialog.grab_current.return_value = self.dialog
@@ -56,12 +58,6 @@ class ModalTests(unittest.TestCase):
         app._clear_selection.assert_not_called()
         app._on_workspace_hidden(SimpleNamespace(widget=app.root))
         app._clear_selection.assert_called_once_with()
-
-
-def descendants(widget):
-    for child in widget.winfo_children():
-        yield child
-        yield from descendants(child)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Requires the Windows Tk window manager")

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import fitz
 
+from review_support import descendants as children
 from packages.review import recovery
 from packages.review.app import ReviewApp
 from packages.review.project import Project
@@ -110,12 +111,6 @@ class RecoveryTests(RecoveryFixture):
         self.assertFalse(session.path.exists())
 
 
-def children(widget):
-    for child in widget.winfo_children():
-        yield child
-        yield from children(child)
-
-
 class RecoveryGuiTests(RecoveryFixture):
     def setUp(self):
         super().setUp()
@@ -133,8 +128,8 @@ class RecoveryGuiTests(RecoveryFixture):
 
     def finish(self):
         app = self.app
-        if app.backup:
-            app.backup.close()
+        if app.backups.writer:
+            app.backups.writer.close()
         if app.doc is not None and not app.doc.is_closed:
             app.doc.close()
         try:
@@ -149,7 +144,7 @@ class RecoveryGuiTests(RecoveryFixture):
         until = time.monotonic() + 6
         while time.monotonic() < until:
             self.root.update()
-            if not self.app.busy and self.app._backup_poll is None:
+            if not self.app.busy and self.app.backups.poll is None:
                 return
             time.sleep(.01)
         self.fail("timed out waiting for save or recovery")
@@ -200,7 +195,7 @@ class RecoveryGuiTests(RecoveryFixture):
         self.wait()
         self.assertEqual(seen, ["キャンセル"])
         self.assertTrue(app.dirty)
-        self.assertEqual(app.backup.session.read().project.record, app.record)
+        self.assertEqual(app.backups.writer.session.read().project.record, app.record)
         copy = self.folder.parent / "別名.rps"
         with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(copy)):
             seen = self.respond("作業ファイルの保存", "別名で保存")
@@ -273,7 +268,7 @@ class RecoveryGuiTests(RecoveryFixture):
         source.edit_redo()
         self.button("変更を反映").invoke()
         self.wait()
-        self.assertIsNone(app.backup.session.read().draft)
+        self.assertIsNone(app.backups.writer.session.read().draft)
         self.assertEqual(len(app.record.comments), 1)
         self.assertEqual(app.record.comments[0], replace(
             self.draft, text=(self.draft.text + "追記").strip()))
@@ -307,16 +302,16 @@ class RecoveryGuiTests(RecoveryFixture):
         app._start(self.project)
         setting, = [w for w in children(self.root) if isinstance(w, ttk.Menubutton)
                     and w["text"].startswith("自動バックアップ")]
-        timer = app._backup_timer
+        timer = app.backups.timer
         setting.nametowidget(setting["menu"]).invoke(2)
         self.assertEqual(recovery.minutes(self.folder), 5)
-        self.assertNotEqual(app._backup_timer, timer)
+        self.assertNotEqual(app.backups.timer, timer)
         app._open_comment_dialog(0, 55, 100, selection=self.pin.selection)
         self.source().insert("1.0", "未確定")
-        self.root.after_cancel(app._backup_timer)
-        app._periodic_backup()
+        self.root.after_cancel(app.backups.timer)
+        app.backups.tick()
         self.wait()
-        snap = app.backup.session.read()
+        snap = app.backups.writer.session.read()
         self.assertEqual(snap.draft.text, "未確定")
         self.assertEqual(snap.draft.selection, self.pin.selection)
         self.assertEqual(snap.project.record.comments, [self.pin])
@@ -329,7 +324,7 @@ class RecoveryGuiTests(RecoveryFixture):
         self.button("追加").invoke()
         self.wait()
         self.assertTrue(app.dirty)
-        self.assertEqual(len(app.backup.session.read().project.record.comments), 2)
+        self.assertEqual(len(app.backups.writer.session.read().project.record.comments), 2)
         app._move_history(False)
         self.wait()
         self.assertFalse(app.dirty)
@@ -370,14 +365,14 @@ class RecoveryGuiTests(RecoveryFixture):
         self.assertEqual(app.editor.read_input(), ("追記", "pink"))
         self.button("キャンセル").invoke()
         self.wait()
-        self.assertIsNone(app.backup.session.read().draft)
+        self.assertIsNone(app.backups.writer.session.read().draft)
         self.assertEqual(app.record.comments, [self.pin])
 
     def test_write_failure_warns_without_losing_edits_and_retries(self):
         app = self.app
         app._start(self.project, imported=True)
         self.wait()
-        with patch.object(app.backup.session, "write", side_effect=OSError("disk full")):
+        with patch.object(app.backups.writer.session, "write", side_effect=OSError("disk full")):
             app._checkpoint()
             self.wait()
         self.assertIn("バックアップ失敗", app.backup_warning["text"])
@@ -386,9 +381,9 @@ class RecoveryGuiTests(RecoveryFixture):
         self.assertTrue(app.dirty)
         app._checkpoint()
         self.wait()
-        self.assertFalse(app.backup_failed)
+        self.assertFalse(app.backups.failed)
         self.assertFalse(app.backup_warning.winfo_ismapped())
-        self.assertEqual(app.backup.session.read().project.record, app.record)
+        self.assertEqual(app.backups.writer.session.read().project.record, app.record)
 
     def test_backup_warning_fits_minimum_width_even_with_scaled_fonts(self):
         app = self.app
@@ -397,7 +392,7 @@ class RecoveryGuiTests(RecoveryFixture):
         self.root.wm_state("normal")
         self.root.minsize(720, 460)
         self.root.geometry("720x460")
-        app.backup_failed = True
+        app.backups.failed = True
         app._save_indicator()
         for size in (10, 20):
             app.backup_warning.configure(font=("Yu Gothic UI", size))
@@ -409,7 +404,7 @@ class RecoveryGuiTests(RecoveryFixture):
             self.assertLessEqual(label.winfo_rootx() + label.winfo_width(),
                                  self.root.winfo_rootx() + self.root.winfo_width())
             self.assertIn("途中保存", label["text"])
-        app._cleanup_failed = True
+        app.backups.cleanup_failed = True
         app._save_indicator()
         self.assertIn("削除", label["text"])
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 import tkinter as tk
 
@@ -104,3 +105,35 @@ class PinDrag:
             return self.pin
         x, y = selection_anchor(selection)
         return replace(self.pin, pdf_x=max(0, x), pdf_y=max(0, y), selection=selection)
+
+
+@dataclass
+class TextDrag:
+    start: Position
+    end: Position | None = None
+    selection: TextSelection | None = None
+
+
+class Pan:
+    """A drag started off text and will keep scrolling until release."""
+
+
+@dataclass
+class PointerGesture:
+    """A press becomes exactly one kind of drag after crossing the threshold."""
+    start: tuple[int, int]
+    target: PinDrag | TextDrag | Pan | None = None
+    moved: bool = False
+
+    def advance(self, x: int, y: int, threshold: float,
+                locate: Callable[[int, int], Position | None]) -> bool:
+        if not self.moved:
+            sx, sy = self.start
+            if abs(x - sx) + abs(y - sy) <= threshold:
+                return False
+            # A pin or a resize grip takes priority over the text below it.
+            if self.target is None:
+                start = locate(sx, sy)
+                self.target = TextDrag(start) if start is not None else Pan()
+            self.moved = True
+        return True

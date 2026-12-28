@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import fitz
 
-from packages.review import reportpdf
+from packages.review import pdftext, reportpdf
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
 from packages.review.revisions import SaveConflict
@@ -279,7 +279,7 @@ class FidelityTests(unittest.TestCase):
     def test_plain_math_glyphs_and_missing_character_diagnostic(self):
         p = self.paper(lambda *_: None)
         p.record.comments = [new_comment_pin(0, 100, 100, "集合ℝ⟹∑、例" * 12)]
-        with patch.object(reportpdf, "_FONT_FILE", None):
+        with patch.object(pdftext, "FONT_FILE", None):
             for mode in (True, False):
                 p.publish(self.out, two_up=mode)
                 with fitz.open(self.out) as doc:

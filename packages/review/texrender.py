@@ -121,8 +121,6 @@ def parse_comment(text: str) -> list[CommentSegment]:
             if end >= len(text):
                 raise TeXSyntaxError("インライン数式を閉じる $ が見つかりません。")
             source = text[index:end + 1]
-            if source == "$$":
-                raise TeXSyntaxError("空のインライン数式は使用できません。")
             validate_formula_source(source, display=False)
             segments.append(CommentSegment("inline_math", source))
             index = end + 1

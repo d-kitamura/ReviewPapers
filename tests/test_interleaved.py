@@ -8,9 +8,10 @@ import unittest
 import fitz
 
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
+from packages.review.pdfcompose import comment_parts, source_box
 from packages.review.reportpdf import (
     LINK_VIEW_PADDING, LIST_HEIGHT, PIN_FILL_OPACITY, PIN_RADIUS,
-    _comment_parts, generate_comment_pdf,
+    generate_comment_pdf,
 )
 from packages.review.selection import pin_positions
 
@@ -126,9 +127,9 @@ class InterleavedTests(unittest.TestCase):
 
     def test_source_continuations_never_orphan_a_label_or_lose_code_lines(self):
         lines = [f"line{i}" for i in range(150)]
-        parts = list(_comment_parts([
-            {"kind": "line", "height": LIST_HEIGHT - 20},
-            {"kind": "source_box", "lines": lines},
+        parts = list(comment_parts([
+            {"kind": "line", "height": LIST_HEIGHT - 20, "runs": [], "literal": False},
+            source_box(lines),
         ]))
         self.assertEqual(len(parts[0]), 1)
         self.assertEqual([line for part in parts[1:] for line in part[1]["lines"]], lines)

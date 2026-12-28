@@ -4,7 +4,7 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はPDFビューアーだけで、TeXソースのコピーや修正済みチェックの保存ができます。
 
-[**Windows x64版をダウンロード（v1.0.5・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.5/ReviewPapers-v1.0.5-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.5)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.0.6・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.6/ReviewPapers-v1.0.6-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.6)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
@@ -12,7 +12,7 @@
 
 ## Windowsで使い始める
 
-1. [v1.0.5のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.5) の **Assets** から、`ReviewPapers-v1.0.5-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.0.6のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.6) の **Assets** から、`ReviewPapers-v1.0.6-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -26,14 +26,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.5-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.6-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.0.5の変更点**　原稿の表示と、PDF発行・数式プレビュー・バックアップ復元時のPDF検証を別々のプロセスで行うようにしました。発行処理が途中で停止しても、既存のPDFを残して再試行できます。[更新履歴](UPDATE_NOTES.md)
+**v1.0.6の変更点**　編集・保存・検索とPDF発行の内部処理を整理しました。操作方法とPDFのレイアウトは従来どおりです。これまでの全23版で保存した作業ファイルの再開とPDF発行を確認しました。[更新履歴](UPDATE_NOTES.md)
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
 
@@ -50,7 +50,7 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 | 作業ファイル `.rps` | 原稿とコメントを一緒に保存します。教員が後から添削を再開するときに使います。 |
 | コメント付きPDF | 学生に渡すファイルです。発行しても `.rps` は更新されません。 |
 
-**v0.1.0〜v0.1.16、v1.0.0〜v1.0.4からの移行**　これまでの `.rps` を **途中から再開** で開けます。元のファイルを残すには **Ctrl + Shift + S** で別名保存してください。
+**v0.1.0〜v0.1.16、v1.0.0〜v1.0.5からの移行**　これまでの `.rps` を **途中から再開** で開けます。元のファイルを残すには **Ctrl + Shift + S** で別名保存してください。
 
 ### 添削画面の例
 

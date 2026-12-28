@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
-from datetime import datetime
 from pathlib import Path
 import queue
 import sys
@@ -15,25 +13,27 @@ from tkinter import filedialog, messagebox, ttk
 from PIL import Image, ImageTk
 
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as record_mod, style
-from packages.review import decisions, messages, recovery
+from packages.review import messages, recovery
+from packages.review.backupui import BackupController
+from packages.review.commentlist import CommentList
+from packages.review.session import EditSession
 from packages.review.cancellation import ExportControl
 from packages.review.filedrop import WelcomeDrop
-from packages.review.errors import UserError
-from packages.review.pdfchecks import AmbiguousChecks, UnreadableOutput
-from packages.review.revisions import SaveConflict, SaveTargets
-from packages.review.reportpdf import ExportProgress, PreparedComments
+from packages.review.reportpdf import ExportProgress
+from packages.review.saveflow import SaveFlow
 from packages.review.delivery import ExportStatus
 from packages.review.pager import PagePicker
 from packages.review.pinlayout import PinLayout
 from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
-from packages.review.manipulation import BLUE, PinDrag, RangeHandles
+from packages.review.manipulation import BLUE, PinDrag, PointerGesture, RangeHandles, TextDrag
 from packages.review.preview import HoverPreview
-from packages.review.project import EXTENSION, CheckedOutput, Project
-from packages.review.record import COLORS, DEFAULT_COLOR, CommentPin, ReviewRecord, TextSelection
-from packages.review.search import Match, match_rects
-from packages.review.searchbar import SearchBar
+from packages.review.project import EXTENSION, Project
+from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection
+from packages.review.search import Match, comment_sources, match_rects, page_source
+from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import PIN_RADIUS_PT, PageText, Position, pin_positions, selection_anchor
+from packages.review.viewport import PageBox, arrange, crop
 from packages.review.viewstate import ZOOM_LEVELS, ViewState, cache_path, load_local, remember_local
 
 PIN_RADIUS = 10
@@ -78,7 +78,8 @@ class ReviewApp:
     # Created on demand. A session has at most one search bar and one PDF.
     search: SearchBar | None = None
     _handles: RangeHandles | None = None
-    _pin_drag: PinDrag | None = None
+    _gesture: PointerGesture | None = None
+    _pending_range: TextDrag | None = None
     _page_request: tuple[int, int] | None = None
     export_status: ExportStatus | None = None
     _export: ExportControl | None = None
@@ -93,54 +94,51 @@ class ReviewApp:
         root.geometry(f"{width}x{height}")
         root.minsize(min(self.px(720), width), min(self.px(460), height))
         root.protocol("WM_DELETE_WINDOW", self._close)
-        self.project: Project | None = None
+        self.session: EditSession | None = None
         self.work_path: Path | None = None
         self._view_cache: Path | None = None
         self._initial_view: ViewState | None = None
-        self.history = CommentHistory()
         self.busy = False
-        self.recovery_folder = recovery_folder
-        minutes = recovery.minutes(recovery_folder) if recovery_folder else recovery.DEFAULT_MINUTES
-        self.interval = tk.IntVar(root, value=minutes)
-        self.backup: recovery.BackupWriter | None = None
-        self._backup_timer: str | None = None
-        self._backup_poll: str | None = None
-        self.backup_failed = False
-        self._removing_backup = False
-        self._cleanup_failed = False
-        self.color = DEFAULT_COLOR
+        self.backups = BackupController(root, recovery_folder, on_tick=self._periodic_backup,
+                                        on_status=self._save_indicator)
         self.editor = CommentEditor(root, self.UI_SCALE)
         self.doc = None
         self.page_index = 0
         self.zoom_percent = 100  # Relative to fit-to-width, not the PDF's physical size.
         self.zoom = 1.0
-        self.record: ReviewRecord | None = None
-        self.page_layout: list[dict] = []
+        self.page_layout: list[PageBox] = []
         self._photos: dict[int, ImageTk.PhotoImage] = {}
         self._rendered_bounds: dict[int, tuple[int, int, int, int]] = {}
         self._pointer: tuple[int, int] | None = None
         self._resize_after_id: str | None = None
         self._deferred_layout = False
         self._layout_width = 0
-        self._drag_start: tuple[int, int] | None = None
-        self._is_dragging = False
         self._text_page: int | None = None
         self._page_text: PageText | None = None
-        self._selection_start: Position | None = None
-        self._selection_end: Position | None = None
-        self._selection: TextSelection | None = None
         self._highlight_photos: dict[int, list[ImageTk.PhotoImage]] = {}
         self._pin_layout = PinLayout()
         self._pin_items: dict[int, list[int]] = {}
         # Canvas IDs are local to the current drawing, never part of the .rps.
         self._comment_items: dict[int, CommentPin] = {}
         self._selection_photos: list[ImageTk.PhotoImage] = []
-        self.comment_window: tk.Toplevel | None = None
+        self.comment_list: CommentList | None = None
         self._welcome()
 
     @property
+    def project(self) -> Project | None:
+        return self.session.project if self.session else None
+
+    @property
+    def record(self) -> ReviewRecord | None:
+        return self.project.record if self.project else None
+
+    @property
+    def history(self) -> CommentHistory:
+        return self.session.history
+
+    @property
     def dirty(self) -> bool:
-        return self.history.dirty
+        return self.session is not None and self.history.dirty
 
     def px(self, value: int) -> int:
         return round(value * self.UI_SCALE)
@@ -162,124 +160,39 @@ class ReviewApp:
         self.drop = WelcomeDrop(self.home, self._drop)
         self.open_button.focus_set()
 
-    def _backup_settings(self, parent: tk.Widget) -> ttk.Menubutton:
-        button = ttk.Menubutton(parent)
-        menu = tk.Menu(button, tearoff=False)
-        button.configure(menu=menu, text=f"自動バックアップ　{self.interval.get()}分")
-
-        def select() -> None:
-            value = self.interval.get()
-            button.configure(text=f"自動バックアップ　{value}分")
-            if self.recovery_folder:
-                try:
-                    recovery.set_minutes(self.recovery_folder, value)
-                except OSError as exc:
-                    messagebox.showwarning("自動バックアップ", f"今回のみ設定を変更します。\n{exc}",
-                                           parent=self.root)
-            self._schedule_backup()
-
-        for minutes in recovery.INTERVALS:
-            menu.add_radiobutton(label=f"{minutes}分ごと", variable=self.interval,
-                                 value=minutes, command=select)
-        return button
-
     def offer_recovery(self) -> None:
-        if not self.recovery_folder or self.project or self.busy:
+        if self.project or self.busy:
             return
-        try:
-            paths = recovery.candidates(self.recovery_folder)
-        except OSError as exc:
-            messagebox.showwarning("バックアップを確認できません", str(exc), parent=self.root)
-            return
-        for path in paths:
-            session = recovery.Session(path)
-            try:
-                session.acquire()
-            except (OSError, ValueError):
-                continue  # Another instance is still using this manuscript.
-            keep_lock = False
-            try:
-                latest = session.latest()
-                if latest is None:
-                    continue
-                stamp = datetime.fromtimestamp(latest.stat().st_mtime)
-                hint = "書き込み中に中断されました。復元できる最新の記録を確認します。\n" if latest != session.state else ""
-                choice = messagebox.askyesnocancel(
-                    "自動バックアップから復元",
-                    f"{session.title()}　{stamp:%Y/%m/%d %H:%M}\n{hint}前回の添削を復元しますか？\n\n"
-                    "はい　原稿とコメント、入力中の下書きを開く\n"
-                    "いいえ　このバックアップを破棄する\n"
-                    "キャンセル　次回起動時まで保留する", parent=self.root)
-                if choice is False:
-                    if messagebox.askyesno("バックアップの破棄", "このバックアップを削除しますか？",
-                                           parent=self.root, default="no"):
-                        session.discard()
-                    continue
-                if choice is None:
-                    continue
-                keep_lock = True
-            except (OSError, ValueError) as exc:
-                messagebox.showwarning("バックアップを確認できません", str(exc), parent=self.root)
-                continue
-            finally:
-                if not keep_lock:
-                    session.release()
-            # Keep the original backup locked through the read and the entire
-            # recovered session. A failed restore remains available for retry.
-            def restore(snapshot: recovery.Snapshot) -> None:
-                self._start(snapshot.project, imported=True, recovered=session)
-                if session.fell_back:
-                    messagebox.showwarning("前回分を復元しました",
-                                           "最新の記録が不完全なため、その前の記録を復元しました。"
-                                           "コメントと下書きをご確認ください。", parent=self.root)
-                draft = snapshot.draft
-                if draft:
-                    pin = next((p for p in self.record.comments if p.id == draft.id), None)
-                    self._open_comment_dialog(draft.page, draft.pdf_x, draft.pdf_y, pin,
-                                              selection=draft.selection, draft=draft)
-
-            self._run("バックアップを復元中…", session.read, restore, on_error=session.release)
+        session = self.backups.choose()
+        if session is None:
             return
 
-    def _schedule_backup(self) -> None:
-        if self.backup is None:
-            return
-        if self._backup_timer:
-            self.root.after_cancel(self._backup_timer)
-        self._backup_timer = self.root.after(self.interval.get() * 60_000, self._periodic_backup)
+        # Keep the original backup locked through the read and the entire
+        # recovered session. A failed restore remains available for retry.
+        def restore(snapshot: recovery.Snapshot) -> None:
+            self._start(snapshot.project, imported=True, recovered=session)
+            if session.fell_back:
+                messagebox.showwarning("前回分を復元しました",
+                                       "最新の記録が不完全なため、その前の記録を復元しました。"
+                                       "コメントと下書きをご確認ください。", parent=self.root)
+            draft = snapshot.draft
+            if draft:
+                pin = next((p for p in self.record.comments if p.id == draft.id), None)
+                self._open_comment_dialog(draft.page, draft.pdf_x, draft.pdf_y, pin,
+                                          selection=draft.selection, draft=draft)
+
+        self._run("バックアップを復元中…", session.read, restore, on_error=session.release)
 
     def _periodic_backup(self) -> None:
-        self._backup_timer = None
-        self._schedule_backup()
         if not self.busy:
             self._checkpoint()
 
     def _checkpoint(self) -> None:
-        if self.backup is None:
-            return
-        draft = None
-        if self.editor.read_input:
-            text, color = self.editor.read_input()
-            candidate = replace(self._editing_pin, text=text, color=color)
-            if candidate != self._editing_pin and (self._editing_existing or text):
-                draft = candidate
-        snapshot = (recovery.Snapshot.capture(self.project, self._current_view(), draft)
-                    if self.dirty or draft else None)
-        if not self.backup.submit(snapshot):
-            return
-        self._removing_backup = snapshot is None
-        if not self._backup_poll:
-            self._backup_poll = self.root.after(120, self._check_backup)
-
-    def _check_backup(self) -> None:
-        future = self.backup.pending
-        if not future.done():
-            self._backup_poll = self.root.after(120, self._check_backup)
-            return
-        self._backup_poll = None
-        self.backup_failed = future.exception() is not None
-        self._cleanup_failed = self.backup_failed and self._removing_backup
-        self._save_indicator()
+        if self.backups.writer is not None:
+            draft = self.session.draft(self.editor.read_input)
+            snapshot = (recovery.Snapshot.capture(self.project, self._current_view(), draft)
+                        if self.dirty or draft else None)
+            self.backups.submit(snapshot)
 
     def _bind_history(self, window: tk.Toplevel | tk.Tk) -> None:
         # Each toplevel has its own bind tag. Text widgets in the modal editor
@@ -289,9 +202,9 @@ class ReviewApp:
         window.bind("<Control-Shift-Z>", lambda _: self._move_history(True))
 
     def _move_history(self, redo: bool) -> str:
-        if self.busy or self._drag_start is not None or self.editor.resume_if_open():
+        if self.busy or self._gesture is not None or self.editor.resume_if_open():
             return "break"
-        if self.history.move(self.record.comments, redo=redo):
+        if self.session.replay(redo=redo):
             if self._selection:
                 self._clear_selection()
             self._changed()
@@ -368,8 +281,7 @@ class ReviewApp:
     def _start(self, project: Project, path: Path | None = None, *, imported=False,
                recovered: recovery.Session | None = None) -> None:
         self.doc = project.open_document()
-        self.project = project
-        self.record = project.record
+        self.session = EditSession(project, imported=imported)
         self.work_path = path
         self._view_cache = cache_path(path) if path else None
         # A local reading session can be more recent than the last explicit
@@ -386,12 +298,7 @@ class ReviewApp:
                                 "ページ端や特殊な座標単位の影響を受けた選択範囲を、原稿と照合して補正しました。"
                                 "内容を確認し、別名で途中保存してください。元のファイルは変更していません。",
                                 parent=self.root)
-        self.history = CommentHistory(imported=imported or project.repaired)
-        if self.recovery_folder:
-            self.backup = recovery.BackupWriter(self.recovery_folder, recovered)
-            self._schedule_backup()
-        if self.record.comments:
-            self.color = self.record.comments[-1].color
+        self.backups.start(recovered)
         self.home.destroy()
         self.root.unbind("<Control-o>")
         self.root.bind("<Control-s>", lambda _: self._save())
@@ -453,7 +360,7 @@ class ReviewApp:
         self.zoom_label = ttk.Button(footer, text="100%", width=6, style="Small.TButton",
                                      command=lambda: self._zoom_center(100))
         self.zoom_label.pack(side="left", padx=self.px(12))
-        settings = self._backup_settings(footer)
+        settings = self.backups.settings(footer)
         settings.pack(side="right", padx=(self.px(10), 0))
         self.actions.append(settings)
         # Only one footer message occupies this slot. Leave the canvas size
@@ -522,9 +429,24 @@ class ReviewApp:
         if self.root.tk.call("tk", "windowingsystem") == "win32":
             self.root.bind("<Unmap>", self._on_workspace_hidden, add="+")
 
+    def _can_search(self) -> bool:
+        return not (self.busy or self.editor.resume_if_open() or self._gesture)
+
+    def _focus_search(self) -> None:
+        self._clear_selection()
+        self._preview.hide()
+
     def _open_search(self) -> str:
         if self.search is None:
-            self.search = SearchBar(self, self._body)
+            actions = SearchActions(
+                page_count=len(self.doc), read_page=lambda i: page_source(self.doc[i]),
+                comments=lambda: comment_sources(self.record.comments),
+                can_search=self._can_search, focus=self._focus_search, before_jump=self._clear_selection,
+                paused=lambda: bool(self.busy or self.editor.read_input or self._gesture or self._selection),
+                ready=lambda: bool(self.page_layout),
+                display=lambda hit, jump: self._show_search_hit(hit, jump=jump),
+                edit=self._edit_pin)
+            self.search = SearchBar(self.root, self._body, self.canvas, self.px, actions)
         return self.search.show()
 
     def _step_search(self, direction: int) -> str:
@@ -587,7 +509,7 @@ class ReviewApp:
         if event.widget is self.root:
             if self._selection_menu.winfo_manager():
                 self._clear_selection()
-            elif self._drag_start is not None:
+            elif self._gesture is not None:
                 self._cancel_gesture()
 
     def _message(self, text: str) -> None:
@@ -613,12 +535,13 @@ class ReviewApp:
         self.list_button.configure(text=f"コメント一覧  {len(self.record.comments)}")
         self.root.title(f"{'* ' if self.dirty else ''}{self.record.pdf_relpath}  —  {APP_TITLE}")
         self._save_indicator()
-        self._refresh_comment_tree()
+        if self.comment_list is not None:
+            self.comment_list.refresh(self.record.comments)
 
     def _save_indicator(self) -> None:
-        if self.backup_failed:
+        if self.backups.failed:
             warning = ("古いバックアップを削除できません。次回起動時に内容をご確認ください。"
-                       if self._cleanup_failed else "自動バックアップ失敗　コメントを確定し、［途中保存］で保存してください。")
+                       if self.backups.cleanup_failed else "自動バックアップ失敗　コメントを確定し、［途中保存］で保存してください。")
             self.backup_warning.configure(text=warning)
             self.backup_warning.grid()
         else:
@@ -630,66 +553,26 @@ class ReviewApp:
         else:
             status = "新規の添削"
         self.save_status.configure(text=status, foreground="#A04A0A"
-                                   if self.dirty or self.backup_failed else style.MUTED)
+                                   if self.dirty or self.backups.failed else style.MUTED)
 
-    def _save(self, *, choose=False, close_after=False, copy_of: Path | None = None,
-              targets: SaveTargets | None = None) -> None:
+    def _flow(self) -> SaveFlow:
+        return SaveFlow(self.root, self.project, run=self._run, decide=self._decision,
+                        current_view=self._current_view, on_saved=self._saved,
+                        on_export=self._published, edit_pin=self._edit_pin)
+
+    def _save(self, *, choose=False, close_after=False) -> None:
         if self.busy or self.editor.resume_if_open():
             return
-        path = self.work_path
-        if not path or choose:
-            stem = copy_of.stem + "_別名" if copy_of else Path(self.record.pdf_relpath).stem
-            if not copy_of and self.project.repaired:
-                stem += "_補正"
-            name = filedialog.asksaveasfilename(
-                parent=self.root, title="原稿とコメントを途中保存", initialfile=stem + EXTENSION,
-                defaultextension=EXTENSION, filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION)])
-            if not name:
-                return
-            path = Path(name)
+        self._flow().save(None if choose else self.work_path, close_after=close_after)
 
-        # Snapshot the actual Tk viewport here, before the worker starts.
-        self.project.view = self._current_view()
-
-        targets = targets or SaveTargets()
-
-        def write():
-            try:
-                expected = self.project.save_baseline(path) or targets.baseline(path)
-            except SaveConflict as exc:
-                return exc
-            except OSError:
-                return SaveConflict("保存先の状態を確認できませんでした。")
-            try:
-                self.project.save(path, expected=expected)
-            except (OSError, SaveConflict, ValueError) as exc:
-                return exc
-
-        def saved(conflict):
-            if isinstance(conflict, ValueError):
-                messagebox.showerror("作業ファイルを保存できませんでした",
-                                     messages.save_notice(conflict, pdf=False).message, parent=self.root)
-                return
-            if isinstance(conflict, OSError):
-                choice = self._decision(decisions.save_problem, messages.save_notice(conflict, pdf=False))
-                if choice == "retry":
-                    self._run("作業ファイルを保存中…", write, saved)
-                elif choice == "copy":
-                    self._save(choose=True, close_after=close_after, copy_of=path, targets=targets)
-                return
-            if isinstance(conflict, SaveConflict):
-                if self._decision(decisions.save_copy, str(conflict)):
-                    self._save(choose=True, close_after=close_after, copy_of=path, targets=targets)
-                return
-            self.work_path = path
-            self._view_cache = cache_path(path)
-            self.history.mark_saved()
-            self._checkpoint()
-            self._refresh()
-            if close_after:
-                self._close()
-
-        self._run("作業ファイルを保存中…", write, saved)
+    def _saved(self, path: Path, close_after: bool) -> None:
+        self.work_path = path
+        self._view_cache = cache_path(path)
+        self.history.mark_saved()
+        self._checkpoint()
+        self._refresh()
+        if close_after:
+            self._close()
 
     def _decision(self, ask, data):
         # Win+D may temporarily release the grab. No other edit, save or
@@ -704,87 +587,18 @@ class ReviewApp:
         if self._export is not None and self._export.request():
             self.export_status.cancelling()
 
-    def _publish(self, *, two_up: bool = True, copy_of: Path | None = None,
-                 prepared: PreparedComments | None = None, targets: SaveTargets | None = None) -> None:
+    def _publish(self, *, two_up: bool = True) -> None:
         if self.busy or self.editor.resume_if_open():
             return
         if self.export_status:
             self.export_status.clear()
             self._hint()
-        layout = "2アップ" if two_up else "従来形式"
-        prefix = "添削結果_2アップ_" if two_up else "添削結果_"
-        suggested = (copy_of.stem + "_別名.pdf" if copy_of else prefix + self.record.pdf_relpath)
-        name = filedialog.asksaveasfilename(
-            parent=self.root, title=f"コメント付きPDFの保存先を選択（{layout}）", defaultextension=".pdf",
-            initialfile=suggested, initialdir=str(copy_of.parent) if copy_of else None,
-            filetypes=[("PDF", "*.pdf")])
-        if not name:
-            return
-        path = Path(name).absolute()
-        targets = targets or SaveTargets()
+        self._flow().publish(two_up=two_up)
 
-        def start(approved=None, overwrite=None):
-            # Reuse only an accepted typesetting plan. Permission to replace a
-            # checked copy never carries over to another path or another retry.
-            events = queue.SimpleQueue()
-            control = ExportControl()
-
-            def publish():
-                try:
-                    with control.active():
-                        try:
-                            expected = targets.baseline(path)
-                        except OSError:
-                            return SaveConflict("保存先の状態を確認できませんでした。")
-                        return self.project.publish(path, two_up=two_up, approved=approved,
-                                                    expected=expected, overwrite=overwrite, progress=events.put)
-                except (OSError, SaveConflict, UnreadableOutput, UserError) as exc:
-                    return exc
-                except Exception as exc:
-                    # Native MuPDF errors are not necessarily Python OSErrors.
-                    if messages.space_error(exc):
-                        return exc
-                    raise
-
-            self._run("PDFを発行中…", publish, lambda result: finish(result, approved),
-                      progress=events, control=control)
-
-        def finish(result, approved):
-            if isinstance(result, CheckedOutput):
-                choice = self._decision(decisions.checked_pdf, result.count)
-                if choice == "copy":
-                    self._publish(two_up=two_up, copy_of=path, prepared=result.prepared, targets=targets)
-                elif choice == "overwrite":
-                    start(result.prepared, result.revision)
-                return
-            if isinstance(result, (SaveConflict, AmbiguousChecks)):
-                if self._decision(decisions.publish_copy, str(result)):
-                    self._publish(two_up=two_up, copy_of=path, prepared=approved, targets=targets)
-                return
-            if isinstance(result, UserError):
-                notice = messages.publish_notice(result)
-                messagebox.showerror(notice.title, notice.message, parent=self.root)
-                return
-            if isinstance(result, Exception):
-                choice = self._decision(decisions.save_problem, messages.save_notice(result, pdf=True))
-                if choice == "copy":
-                    self._publish(two_up=two_up, copy_of=path, prepared=approved, targets=targets)
-                elif choice == "retry":
-                    start(approved)
-                return
-            if isinstance(result, PreparedComments):
-                action, pin_id = self._decision(decisions.check_math, result.issues)
-                if action == "edit":
-                    self._edit_pin(pin_id)
-                elif action == "publish":
-                    start(result)
-                return
-            # Only a completed atomic replacement makes this path actionable.
-            if self.export_status:
-                self.export_status.finished(path)
-                self.export_status.grid()
-
-        start(prepared)
+    def _published(self, path: Path) -> None:
+        if self.export_status:
+            self.export_status.finished(path)
+            self.export_status.grid()
 
     def _close(self) -> None:
         # Windows may send WM_CLOSE from the taskbar while the grab is released.
@@ -804,14 +618,7 @@ class ReviewApp:
             if self.work_path and self._view_cache:
                 remember_local(self._view_cache, self._current_view())
             self.doc.close()
-        if self.backup:
-            for timer in (self._backup_timer, self._backup_poll):
-                if timer:
-                    self.root.after_cancel(timer)
-            try:
-                self.backup.close()
-            except OSError as exc:
-                messagebox.showwarning("自動バックアップを削除できません", str(exc), parent=self.root)
+        self.backups.close()
         self.root.destroy()
 
     def _run(self, message: str, operation: Callable, on_success: Callable,
@@ -917,7 +724,7 @@ class ReviewApp:
         self._zoom_at(percent, self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2)
 
     def _zoom_at(self, percent: int, x: int, y: int) -> None:
-        if (not self.page_layout or self._drag_start is not None
+        if (not self.page_layout or self._gesture is not None
                 or self._selection or self.busy or percent == self.zoom_percent):
             return
         self.zoom_percent = percent
@@ -948,25 +755,14 @@ class ReviewApp:
         self._clear_selection()
         if self._pin_drag:
             self._hint()
-        self._drag_start = self._pin_drag = self._handles = None
-        self._is_dragging = False
+        self._gesture = self._handles = None
         gap = self.px(PAGE_GAP_PX)
         self.canvas.delete("all")
         self._photos.clear()
         self._rendered_bounds.clear()
         self._page_request = None
-        self.page_layout.clear()
         sizes = [pdfview.page_size_pt(self.doc, i) for i in range(len(self.doc))]
-        scaled_width = round((width - 2) * self.zoom_percent / 100)
-        extent = max(width, scaled_width)
-        self.zoom = scaled_width / max(w for w, h in sizes)
-        top = 0
-        for w, h in sizes:
-            page_width, height = round(w * self.zoom), round(h * self.zoom)
-            self.page_layout.append({"x0": (extent - page_width) // 2, "y0": top,
-                                     "width": page_width, "height": height})
-            top += height + gap
-        total_height = top - gap
+        self.page_layout, self.zoom, extent, total_height = arrange(sizes, width, self.zoom_percent, gap)
         self.zoom_label.configure(text=f"{self.zoom_percent}%")
         if extent > width:
             self.hsb.grid(row=1, column=0, sticky="ew", pady=(self.px(6), 0))
@@ -1001,17 +797,8 @@ class ReviewApp:
             del self._photos[i], self._rendered_bounds[i]
         for i in sorted(visible):
             box = self.page_layout[i]
-            x, y = left - box["x0"], top - box["y0"]
-            if i in self._rendered_bounds:
-                x0, y0, x1, y1 = self._rendered_bounds[i]
-                if (x0 <= max(0, x) and y0 <= max(0, y)
-                        and x1 >= min(box["width"], x + width)
-                        and y1 >= min(box["height"], y + height)):
-                    continue
-            clip = (max(0, x - width // 2), max(0, y - height // 2),
-                    min(box["width"], x + width + width // 2),
-                    min(box["height"], y + height + height // 2))
-            if clip[2] <= clip[0] or clip[3] <= clip[1]:
+            clip = crop(box, (left, top, width, height), self._rendered_bounds.get(i))
+            if clip is None:
                 continue
             dx, dy, image = pdfview.render_region(self.doc, i, self.zoom, clip)
             self.canvas.delete(f"page-{i}")
@@ -1167,8 +954,17 @@ class ReviewApp:
                 self.canvas.focus_set()
         self.canvas.delete("selection")
         self._selection_photos.clear()
-        self._selection_start = self._selection_end = None
-        self._selection = None
+        self._pending_range = None
+
+    @property
+    def _selection(self) -> TextSelection | None:
+        target = self._gesture.target if self._gesture else self._pending_range
+        return target.selection if isinstance(target, TextDrag) else None
+
+    @property
+    def _pin_drag(self) -> PinDrag | None:
+        target = self._gesture.target if self._gesture else None
+        return target if isinstance(target, PinDrag) else None
 
     def _page_at_canvas_y(self, canvas_y: float) -> int | None:
         for index, layout in enumerate(self.page_layout):
@@ -1177,7 +973,7 @@ class ReviewApp:
         return None
 
     def _choose_page(self, _event=None) -> str:
-        if not self.busy and self._drag_start is None and not self._selection:
+        if not self.busy and self._gesture is None and not self._selection:
             return self.picker.begin()
         return "break"
 
@@ -1246,21 +1042,20 @@ class ReviewApp:
         if self._selection:
             # Also handle a press already queued before the popup took the grab.
             self._clear_selection()
-            self._drag_start = None
+            self._gesture = None
             return
         self._clear_selection()
         self.canvas.focus_set()
-        self._drag_start = (event.x, event.y)
-        self._pin_drag = None
+        pin_drag = None
         side = self._handle_at(event.x, event.y)
         if side is not None:
-            self._pin_drag = PinDrag.resize(self._handles, side)
+            pin_drag = PinDrag.resize(self._handles, side)
         else:
             self._hide_handles()
             pin = self._comment_at(event.x, event.y)
             if pin and pin.selection is None:
-                self._pin_drag = PinDrag(pin, self._pin_layout.centers[pin.id])
-        self._is_dragging = False
+                pin_drag = PinDrag(pin, self._pin_layout.centers[pin.id])
+        self._gesture = PointerGesture((event.x, event.y), pin_drag)
         self.canvas.scan_mark(event.x, event.y)
 
     def _page_point(self, x: int, y: int, page: int) -> tuple[float, float]:
@@ -1278,14 +1073,14 @@ class ReviewApp:
     def _on_leave(self, _event) -> None:
         self._preview.hide()
         self._pointer = None
-        if self._drag_start is None:
+        if self._gesture is None:
             self._hide_handles()
             self.canvas.configure(cursor="arrow")
 
     def _update_cursor(self) -> CommentPin | None:
         # A drag owns its starting page until selection or panning ends.
         if (self._export is not None or self._pointer is None
-                or self._drag_start is not None or self._selection):
+                or self._gesture is not None or self._selection):
             return
         pin = self._comment_at(*self._pointer)
         if self._handle_at(*self._pointer) is not None:
@@ -1355,7 +1150,7 @@ class ReviewApp:
     def _escape(self, _event) -> str | None:
         if self._export is not None:
             self._cancel_export()
-        elif self._drag_start is not None:
+        elif self._gesture is not None:
             self._cancel_gesture()
         elif self._selection:
             self._clear_selection()
@@ -1364,24 +1159,23 @@ class ReviewApp:
         return "break"
 
     def _cancel_gesture(self, _event=None) -> None:
-        if self._drag_start is None:
+        if self._gesture is None:
             return
-        self._drag_start = None
-        self._is_dragging = False
-        if self._pin_drag:
-            self._finish_pin_drag(commit=False)
+        drag = self._pin_drag
+        self._gesture = None
+        if drag:
+            self._finish_pin_drag(drag, commit=False)
         else:
             self._clear_selection()
 
-    def _preview_pin_drag(self, x: int, y: int) -> None:
-        drag = self._pin_drag
+    def _preview_pin_drag(self, drag: PinDrag, x: int, y: int) -> None:
         page = drag.pin.page
         bounds = self.doc[page].rect
         px, py = self._page_point(x, y, page)
         candidate = None
         if (0 <= px <= bounds.width and 0 <= py <= bounds.height
                 and 0 <= x < self.canvas.winfo_width() and 0 <= y < self.canvas.winfo_height()):
-            start_x, start_y = self._page_point(*self._drag_start, page)
+            start_x, start_y = self._page_point(*self._gesture.start, page)
             candidate = drag.target(px - start_x, py - start_y, bounds)
         if candidate is not None and candidate == drag.candidate:
             return
@@ -1402,11 +1196,10 @@ class ReviewApp:
                           layout["x0"] + candidate.pdf_x * self.zoom,
                           layout["y0"] + candidate.pdf_y * self.zoom, preview=True)
 
-    def _finish_pin_drag(self, *, commit: bool) -> None:
-        drag, self._pin_drag = self._pin_drag, None
+    def _finish_pin_drag(self, drag: PinDrag, *, commit: bool) -> None:
         self._clear_selection()
         if (commit and drag.candidate is not None
-                and self.history.change(self.record.comments, drag.pin, drag.candidate)):
+                and self.session.change(drag.pin, drag.candidate)):
             self._changed()
             self._checkpoint()
         else:
@@ -1414,36 +1207,37 @@ class ReviewApp:
             self._update_cursor()
             self._hint()
 
-    def _update_selection(self, event) -> None:
-        if self._page_text is None or self._text_page is None or self._selection_start is None:
+    def _update_selection(self, event, drag: TextDrag) -> None:
+        if self._page_text is None or self._text_page is None:
             return
         point = self._page_point(event.x, event.y, self._text_page)
         end = self._page_text.locate(*point, nearest=True)
-        if end is None or end == self._selection_end:
+        if end is None or end == drag.end:
             return
         # Match the visible edge when the pointer lands on trailing space.
         # The first arrow press can then move the highlight immediately.
         row, index = end
         if not self._page_text.lines[row].chars[index].text.strip():
-            end = self._page_text.step(end, -1 if end > self._selection_start else 1)
-        self._select_to(end)
+            end = self._page_text.step(end, -1 if end > drag.start else 1)
+        self._select_to(drag, end)
 
-    def _select_to(self, end: Position) -> None:
-        self._selection_end = end
-        self._selection = self._page_text.select(self._selection_start, end)
+    def _select_to(self, drag: TextDrag, end: Position) -> None:
+        drag.end = end
+        drag.selection = self._page_text.select(drag.start, end)
         self.canvas.delete("selection")
         self._selection_photos.clear()
-        self._draw_range(self._text_page, self._selection)
+        self._draw_range(self._text_page, drag.selection)
 
     def _step_selection(self, direction: int) -> str:
         # Only the focused action button owns Shift+arrows. Selection in
         # search fields and comment editors keeps the native Tk bindings.
-        if self._selection is None or self._selection_end is None:
+        drag = self._pending_range
+        if drag is None or drag.selection is None or drag.end is None:
             return "break"
-        end = self._page_text.step(self._selection_end, direction)
-        if end == self._selection_end:
+        end = self._page_text.step(drag.end, direction)
+        if end == drag.end:
             return "break"
-        self._select_to(end)
+        self._select_to(drag, end)
         row, column = end
         glyph = self._page_text.lines[row].chars[column].box
         layout = self.page_layout[self._text_page]
@@ -1456,7 +1250,7 @@ class ReviewApp:
                 and margin <= dy < canvas.winfo_height() - margin):
             self._scroll_to_point(x, y)
         # Show which edge is moving even for a backwards drag or a line wrap.
-        left = end < self._selection_start or (end == self._selection_start and direction < 0)
+        left = end < drag.start or (end == drag.start and direction < 0)
         edge = layout["x0"] + (glyph.x0 if left else glyph.x1) * self.zoom
         self.canvas.create_line(edge, layout["y0"] + glyph.y0 * self.zoom,
                                 edge, layout["y0"] + glyph.y1 * self.zoom,
@@ -1477,53 +1271,50 @@ class ReviewApp:
         self._open_comment_dialog(page, x, y, selection=selection)
 
     def _on_canvas_b1_motion(self, event) -> None:
-        if self._drag_start is None:
+        gesture = self._gesture
+        if gesture is None:
             return
-        start_x, start_y = self._drag_start
-        if not self._is_dragging:
-            if abs(event.x - start_x) + abs(event.y - start_y) <= DRAG_THRESHOLD_PX * self.UI_SCALE:
-                return
-            self._is_dragging = True
-            if self._pin_drag:
+        starting = not gesture.moved
+        if not gesture.advance(event.x, event.y, DRAG_THRESHOLD_PX * self.UI_SCALE, self._text_at):
+            return
+        drag = gesture.target
+        if isinstance(drag, PinDrag):
+            if starting:
                 # Keep the record and the PDF rendering untouched until drop.
-                drag = self._pin_drag
                 drag.number = record_mod.sorted_pins(self.record.comments).index(drag.pin) + 1
                 for item, owner in self._comment_items.items():
                     if owner is drag.pin:
                         self.canvas.itemconfigure(item, state="hidden")
                 self.canvas.delete("search")
                 self.canvas.configure(cursor="sb_h_double_arrow" if drag.handles else "fleur")
-            else:
-                self._selection_start = self._text_at(start_x, start_y)
-        if self._pin_drag:
-            self._preview_pin_drag(event.x, event.y)
-        elif self._selection_start is not None:
-            self._update_selection(event)
+            self._preview_pin_drag(drag, event.x, event.y)
+        elif isinstance(drag, TextDrag):
+            self._update_selection(event, drag)
         else:
             self.canvas.scan_dragto(event.x, event.y, gain=1)
 
     def _on_canvas_button_release(self, event) -> None:
-        if self._drag_start is None:
+        gesture = self._gesture
+        if gesture is None:
             return
         # A quick drag may only deliver a press and a release.
-        start = self._drag_start
+        start = gesture.start
         self._on_canvas_b1_motion(event)
-        was_dragging = self._is_dragging
-        self._drag_start = None
-        self._is_dragging = False
-        if self._pin_drag:
-            if was_dragging:
+        self._gesture = None
+        drag = gesture.target
+        if isinstance(drag, PinDrag):
+            if gesture.moved:
                 self._pointer = (event.x, event.y)
-                self._finish_pin_drag(commit=True)
+                self._finish_pin_drag(drag, commit=True)
                 return
             # A click on a grip must never create or open a comment.
-            drag, self._pin_drag = self._pin_drag, None
             if drag.handles:
                 return
-        if self._selection:
+        if isinstance(drag, TextDrag) and drag.selection:
+            self._pending_range = drag
             self._show_selection_menu(event.x, event.y)
             return
-        if was_dragging:
+        if gesture.moved:
             self._on_hover(event)
             return
         if self.doc is None or self.record is None:
@@ -1545,7 +1336,7 @@ class ReviewApp:
 
     def _on_mousewheel(self, event) -> str:
         self._preview.hide()
-        if self._drag_start is not None:
+        if self._gesture is not None:
             return "break"
         if event.num in (4, 5):
             steps = 1 if event.num == 4 else -1
@@ -1569,27 +1360,23 @@ class ReviewApp:
 
         # A pending hover timer must not supersede the editor preview.
         self._preview.hide()
-        # The editor is modal. Keep its uncommitted input out of the record,
-        # even when the periodic backup includes it.
-        base = existing or record_mod.new_comment_pin(page, pdf_x, pdf_y, "", selection, self.color)
-        self._editing_pin = base
-        self._editing_existing = existing is not None
+        edit = self.session.begin(page, pdf_x, pdf_y, existing, selection)
 
         def commit(text: str, color: str) -> None:
-            updated = replace(base, text=text, color=color)
-            if self.history.change(self.record.comments, existing, updated):
-                if existing is None:
-                    self.color = color
+            if self.session.commit(edit, text, color):
                 self._changed()
 
         def remove() -> None:
-            if existing and self.history.change(self.record.comments, existing, None):
+            if existing and self.session.change(existing, None):
                 self._changed()
 
-        # Checkpoint after the editor has gone away, including on Cancel.
-        # Otherwise the last periodic draft could reappear after a crash.
-        self.editor.open(page, existing, selection, self.color, commit, remove,
-                         draft=draft, on_close=self._checkpoint)
+        def closed() -> None:
+            # Cancel must also clear a previously checkpointed draft.
+            self.session.pending = None
+            self._checkpoint()
+
+        self.editor.open(page, existing, selection, self.session.color, commit, remove,
+                         draft=draft, on_close=closed)
 
     def _changed(self) -> None:
         if self.export_status:
@@ -1602,65 +1389,13 @@ class ReviewApp:
         self._hint()
 
     def _show_comment_window(self) -> None:
-        if self.comment_window is None:
-            self._build_comment_window()
-            self._refresh_comment_tree()
-        self.comment_window.deiconify()
-        self.comment_window.lift()
-        self.comment_tree.focus_set()
-
-    def _build_comment_window(self) -> None:
-        window = tk.Toplevel(self.root)
-        window.transient(self.root)
-        window.configure(bg=style.PAPER)
-        window.title("コメント一覧")
-        window.geometry(f"{int(650 * self.UI_SCALE)}x{int(480 * self.UI_SCALE)}")
-        window.protocol("WM_DELETE_WINDOW", window.withdraw)
-        ttk.Label(window, text="コメント一覧（ダブルクリックで編集）",
-                  style="Heading.TLabel").pack(anchor="w", padx=8, pady=(8, 0))
-        frame = ttk.Frame(window, padding=8)
-        frame.pack(fill="both", expand=True)
-        columns = ("no", "page", "color", "text")
-        self.comment_tree = ttk.Treeview(frame, columns=columns, show="headings", height=15)
-        self.comment_tree.heading("no", text="番号")
-        self.comment_tree.heading("page", text="頁")
-        self.comment_tree.heading("color", text="色")
-        self.comment_tree.column("color", width=self.px(95), anchor="center", stretch=False)
-        self.comment_tree.heading("text", text="コメント")
-        self.comment_tree.column("no", width=self.px(60), anchor="center", stretch=False)
-        self.comment_tree.column("page", width=self.px(60), anchor="center", stretch=False)
-        self.comment_tree.column("text", width=self.px(320))
-        scrollbar = ttk.Scrollbar(frame, orient="vertical", command=self.comment_tree.yview)
-        self.comment_tree.configure(yscrollcommand=scrollbar.set)
-        self.comment_tree.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
-        self.comment_tree.bind("<Double-1>", self._on_comment_double_click)
-        self.comment_tree.bind("<Return>", self._on_comment_double_click)
-        window.bind("<Escape>", lambda _: window.withdraw())
-        window.bind("<Control-f>", lambda _: (window.withdraw(), self._open_search())[1])
-        self._bind_history(window)
-        self.comment_window = window
-
-    def _refresh_comment_tree(self) -> None:
-        if self.comment_window is None:
-            return
-        self.comment_tree.delete(*self.comment_tree.get_children())
-        if self.record is None:
-            return
-        for number, pin in enumerate(record_mod.sorted_pins(self.record.comments), start=1):
-            snippet = pin.text if len(pin.text) <= 60 else pin.text[:60] + "…"
-            self.comment_tree.insert("", "end", iid=pin.id,
-                                     values=(number, pin.page + 1, COLORS[pin.color][0],
-                                             snippet.replace("\n", " ")))
-
-    def _on_comment_double_click(self, _event) -> None:
-        if self.busy:
-            return
-        selection = self.comment_tree.selection()
-        if not selection or self.record is None:
-            return
-        self.comment_window.withdraw()
-        self._edit_pin(selection[0])
+        if self.comment_list is None:
+            self.comment_list = CommentList(
+                self.root, self.UI_SCALE, can_edit=lambda: not self.busy,
+                edit=self._edit_pin, search=self._open_search)
+            self._bind_history(self.comment_list.window)
+            self.comment_list.refresh(self.record.comments)
+        self.comment_list.show()
 
     def _edit_pin(self, pin_id: str) -> None:
         pin = next((pin for pin in self.record.comments if pin.id == pin_id), None)

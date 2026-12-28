@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import tkinter as tk
 from tkinter import ttk
 
 
