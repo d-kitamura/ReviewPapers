@@ -177,10 +177,10 @@ class ReturnTests(unittest.TestCase):
         choose.return_value = str(copy)
         save = self.project.save
 
-        def full(path):
+        def full(path, **kwargs):
             if path != copy:
                 raise OSError(errno.ENOSPC, "disk full")
-            save(path)
+            save(path, **kwargs)
 
         with patch.object(self.project, "save", side_effect=full):
             app._save()

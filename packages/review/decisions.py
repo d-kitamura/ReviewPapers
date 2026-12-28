@@ -26,8 +26,16 @@ def _show(dialog: tk.Toplevel, focus: tk.Widget) -> None:
 
 
 def save_copy(root: tk.Tk, reason: str) -> bool:
+    return _offer_copy(root, "作業ファイルの保存", reason)
+
+
+def publish_copy(root: tk.Tk, reason: str) -> bool:
+    return _offer_copy(root, "PDFの発行", reason)
+
+
+def _offer_copy(root: tk.Tk, title: str, reason: str) -> bool:
     dialog = tk.Toplevel(root)
-    dialog.title("作業ファイルの保存")
+    dialog.title(title)
     frame = ttk.Frame(dialog, padding=20)
     frame.pack(fill="both", expand=True)
     ttk.Label(frame, text="上書きを中止しました", style="Heading.TLabel").pack(anchor="w")

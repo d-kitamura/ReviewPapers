@@ -19,7 +19,7 @@ from packages.review import decisions, messages, recovery
 from packages.review.cancellation import ExportControl
 from packages.review.filedrop import WelcomeDrop
 from packages.review.pdfchecks import UnreadableOutput
-from packages.review.revisions import SaveConflict
+from packages.review.revisions import SaveConflict, SaveTargets
 from packages.review.reportpdf import ExportProgress, PreparedComments
 from packages.review.delivery import ExportStatus
 from packages.review.pager import PagePicker
@@ -360,7 +360,14 @@ class ReviewApp:
                 self._initial_view = view
                 self.zoom_percent = view.zoom
                 break
-        self.history = CommentHistory(imported=imported)
+        if project.repaired:
+            self.work_path = None
+            self._view_cache = None
+            messagebox.showinfo("選択範囲を補正しました",
+                                "ページの端で切れた文字の選択範囲を、原稿と照合して補正しました。"
+                                "内容を確認し、別名で途中保存してください。元のファイルは変更していません。",
+                                parent=self.root)
+        self.history = CommentHistory(imported=imported or project.repaired)
         self.dirty = self.history.dirty
         if self.recovery_folder:
             self.backup = recovery.BackupWriter(self.recovery_folder, recovered)
@@ -589,12 +596,15 @@ class ReviewApp:
         self.save_status.configure(text=status, foreground="#A04A0A"
                                    if self.dirty or self.backup_failed else style.MUTED)
 
-    def _save(self, *, choose=False, close_after=False, copy_of: Path | None = None) -> None:
+    def _save(self, *, choose=False, close_after=False, copy_of: Path | None = None,
+              targets: SaveTargets | None = None) -> None:
         if self.busy or self.editor.resume_if_open():
             return
         path = self.work_path
         if not path or choose:
             stem = copy_of.stem + "_別名" if copy_of else Path(self.record.pdf_relpath).stem
+            if not copy_of and self.project.repaired:
+                stem += "_補正"
             name = filedialog.asksaveasfilename(
                 parent=self.root, title="原稿とコメントを途中保存", initialfile=stem + EXTENSION,
                 defaultextension=EXTENSION, filetypes=[("ReviewPapers 作業ファイル", "*" + EXTENSION)])
@@ -605,23 +615,35 @@ class ReviewApp:
         # Snapshot the actual Tk viewport here, before the worker starts.
         self.project.view = self._current_view()
 
+        targets = targets or SaveTargets()
+
         def write():
             try:
-                self.project.save(path)
-            except (OSError, SaveConflict) as exc:
+                expected = self.project.save_baseline(path) or targets.baseline(path)
+            except SaveConflict as exc:
+                return exc
+            except OSError:
+                return SaveConflict("保存先の状態を確認できませんでした。")
+            try:
+                self.project.save(path, expected=expected)
+            except (OSError, SaveConflict, ValueError) as exc:
                 return exc
 
         def saved(conflict):
+            if isinstance(conflict, ValueError):
+                messagebox.showerror("作業ファイルを保存できませんでした",
+                                     messages.read_notice(conflict).message, parent=self.root)
+                return
             if isinstance(conflict, OSError):
                 choice = self._decision(decisions.save_problem, messages.save_notice(conflict, pdf=False))
                 if choice == "retry":
                     self._run("作業ファイルを保存中…", write, saved)
                 elif choice == "copy":
-                    self._save(choose=True, close_after=close_after, copy_of=path)
+                    self._save(choose=True, close_after=close_after, copy_of=path, targets=targets)
                 return
             if isinstance(conflict, SaveConflict):
                 if self._decision(decisions.save_copy, str(conflict)):
-                    self._save(choose=True, close_after=close_after, copy_of=path)
+                    self._save(choose=True, close_after=close_after, copy_of=path, targets=targets)
                 return
             self.work_path = path
             self._view_cache = cache_path(path)
@@ -648,7 +670,7 @@ class ReviewApp:
             self.export_status.cancelling()
 
     def _publish(self, *, two_up: bool = True, copy_of: Path | None = None,
-                 prepared: PreparedComments | None = None) -> None:
+                 prepared: PreparedComments | None = None, targets: SaveTargets | None = None) -> None:
         if self.busy or self.editor.resume_if_open():
             return
         if self.export_status:
@@ -664,6 +686,7 @@ class ReviewApp:
         if not name:
             return
         path = Path(name).absolute()
+        targets = targets or SaveTargets()
 
         def start(approved=None, overwrite=None):
             # Reuse only an accepted typesetting plan. Permission to replace a
@@ -674,8 +697,12 @@ class ReviewApp:
             def publish():
                 try:
                     with control.active():
+                        try:
+                            expected = targets.baseline(path)
+                        except OSError:
+                            return SaveConflict("保存先の状態を確認できませんでした。")
                         return self.project.publish(path, two_up=two_up, approved=approved,
-                                                    overwrite=overwrite, progress=events.put)
+                                                    expected=expected, overwrite=overwrite, progress=events.put)
                 except (OSError, SaveConflict, UnreadableOutput) as exc:
                     return exc
                 except Exception as exc:
@@ -691,14 +718,18 @@ class ReviewApp:
             if isinstance(result, CheckedOutput):
                 choice = self._decision(decisions.checked_pdf, result.count)
                 if choice == "copy":
-                    self._publish(two_up=two_up, copy_of=path, prepared=result.prepared)
+                    self._publish(two_up=two_up, copy_of=path, prepared=result.prepared, targets=targets)
                 elif choice == "overwrite":
                     start(result.prepared, result.revision)
+                return
+            if isinstance(result, SaveConflict):
+                if self._decision(decisions.publish_copy, str(result)):
+                    self._publish(two_up=two_up, copy_of=path, prepared=approved, targets=targets)
                 return
             if isinstance(result, Exception):
                 choice = self._decision(decisions.save_problem, messages.save_notice(result, pdf=True))
                 if choice == "copy":
-                    self._publish(two_up=two_up, copy_of=path, prepared=approved)
+                    self._publish(two_up=two_up, copy_of=path, prepared=approved, targets=targets)
                 elif choice == "retry":
                     start(approved)
                 return

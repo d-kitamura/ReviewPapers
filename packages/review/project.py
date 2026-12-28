@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import json
 import math
 import os
@@ -15,7 +15,8 @@ from packages.review import pdfchecks, pdfview, reportpdf
 from packages.review.cancellation import ExportControl, checkpoint, current_export
 from packages.review.record import ReviewRecord, decode_record
 from packages.review.viewstate import ViewState
-from packages.review.revisions import WorkRevision, save_guard
+from packages.review.revisions import SaveConflict, WorkRevision, same_destination, save_guard
+from packages.review.selection import PageText
 
 EXTENSION = ".rps"
 FORMAT_VERSION = 1
@@ -41,27 +42,49 @@ def _atomic_output(path: Path, *, expected: WorkRevision | None = None,
         temporary.unlink(missing_ok=True)
 
 
-def _check_annotations(doc, record: ReviewRecord) -> None:
-    """Reject invalid coordinates before creating Canvas images or PDF links."""
+def check_source_name(name: str) -> None:
+    if not isinstance(name, str) or Path(name).name != name or Path(name).suffix.lower() != ".pdf":
+        raise ValueError("原稿名が不正です。拡張子が .pdf の原稿を選択してください。")
+
+
+def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None) -> bool:
+    """Use the same bounds when opening and saving. Only repair proven glyphs."""
+    repaired = False
     seen = set()
     for pin in record.comments:
         if (not isinstance(pin.id, str) or not pin.id or pin.id in seen
                 or not isinstance(pin.text, str) or not isinstance(pin.page, int)
-                or not 0 <= pin.page < len(doc)):
+                or not 0 <= pin.page < len(sizes)):
             raise ValueError("コメントの番号、本文またはページが不正です。")
         seen.add(pin.id)
-        bounds = doc[pin.page].rect
-        if not (0 <= pin.pdf_x <= bounds.width and 0 <= pin.pdf_y <= bounds.height):
+        width, height = sizes[pin.page]
+        if not (0 <= pin.pdf_x <= width and 0 <= pin.pdf_y <= height):
             raise ValueError("原稿の外にコメントがあります。原稿の版をご確認ください。")
-        if pin.selection:
-            if not isinstance(pin.selection.text, str):
-                raise ValueError("選択した文字列が不正です。")
-            for x0, y0, x1, y1 in pin.selection.rects:
-                if not (all(math.isfinite(v) for v in (x0, y0, x1, y1))
-                        and 0 < x1 - x0 <= bounds.width + 2
-                        and 0 < y1 - y0 <= bounds.height + 2
-                        and x0 < bounds.width and y0 < bounds.height and x1 > 0 and y1 > 0):
-                    raise ValueError("選択範囲が原稿と一致しません。")
+        if not pin.selection:
+            continue
+        selection = pin.selection
+        if not isinstance(selection.text, str) or not selection.rects:
+            raise ValueError("選択した文字列が不正です。")
+        oversized = False
+        for x0, y0, x1, y1 in selection.rects:
+            if not (all(math.isfinite(v) for v in (x0, y0, x1, y1))
+                    and x0 < x1 and y0 < y1 and x0 < width and y0 < height and x1 > 0 and y1 > 0):
+                raise ValueError("選択範囲が原稿と一致しません。")
+            # Preserve v1's tolerance for previously accepted work files.
+            oversized |= x1 - x0 > width + 2 or y1 - y0 > height + 2
+        if oversized:
+            if recover_from is None:
+                raise ValueError("選択範囲が原稿と一致しません。")
+            text = PageText(recover_from[pin.page])
+            ends = text.endpoints(selection, original_boxes=True)
+            if ends is None:
+                raise ValueError("選択範囲が原稿と一致しません。")
+            clipped = text.select(*ends)
+            if clipped.text != selection.text or text.endpoints(clipped) != ends:
+                raise ValueError("選択範囲を特定できません。元の作業ファイルを保管してください。")
+            pin.selection = clipped
+            repaired = True
+    return repaired
 
 
 @dataclass(frozen=True)
@@ -83,8 +106,13 @@ class Project:
     view: ViewState | None = None
     _revision: WorkRevision | None = field(init=False, default=None, repr=False, compare=False)
 
+    # Only plain dimensions cross the GUI / save-worker boundary.
+    _sizes: tuple[tuple[float, float], ...] = field(default=(), init=False, repr=False, compare=False)
+    repaired: bool = field(default=False, init=False, compare=False)
+
     @classmethod
     def from_pdf(cls, path: Path, legacy: ReviewRecord | None = None) -> Project:
+        check_source_name(path.name)
         record = legacy or ReviewRecord(path.stem, path.stem, path.name, path.stat().st_mtime)
         record.pdf_relpath = path.name
         return cls(path.read_bytes(), record, path)
@@ -102,9 +130,7 @@ class Project:
             if data.get("version") != FORMAT_VERSION:
                 raise ValueError("このバージョンの作業ファイルには対応していません。")
             record = decode_record(data["record"])
-            name = record.pdf_relpath
-            if Path(name).name != name or Path(name).suffix.lower() != ".pdf":
-                raise ValueError("原稿名が不正です。")
+            check_source_name(record.pdf_relpath)
             project = cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
             project._revision = WorkRevision.loaded(path, stream)
             return project
@@ -116,25 +142,47 @@ class Project:
                 raise ValueError("パスワード付きのPDFは開けません。パスワードのない原稿を選んでください。")
             if not doc.is_pdf or not len(doc):
                 raise ValueError("1ページ以上のPDFを指定してください。")
-            _check_annotations(doc, self.record)
+            sizes = tuple(pdfview.page_size_pt(doc, i) for i in range(len(doc)))
+            self.repaired |= _check_annotations(sizes, self.record, recover_from=doc)
+            self._sizes = sizes
         except Exception:
             doc.close()
             raise
         return doc
 
-    def save(self, path: Path) -> None:
+    def validate_draft(self, doc, draft) -> None:
+        self.repaired |= _check_annotations(
+            self._sizes, replace(self.record, comments=[draft]), recover_from=doc)
+
+    def save_baseline(self, path: Path) -> WorkRevision | None:
+        if self._revision and self._revision.matches_path(path):
+            if self.repaired:
+                raise SaveConflict("選択範囲を補正したため元の作業ファイルを保護しました。")
+            return self._revision
+        return None
+
+    def save(self, path: Path, *, expected: WorkRevision | None = None) -> None:
         if path.suffix.lower() != EXTENSION:
             raise ValueError(f"途中保存の拡張子は {EXTENSION} を指定してください。")
+        check_source_name(self.record.pdf_relpath)
+        if self.source_path and same_destination(self.source_path, path):
+            raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
+        # Direct API callers may not have opened a viewer. Validate the same
+        # immutable PDF once; never share the viewer's fitz document.
+        if not self._sizes:
+            # Capture a new target before validation. Opening a legacy file
+            # may also require protecting its original via save_baseline.
+            expected = expected or WorkRevision.current(path)
+            with self.open_document():
+                pass
+        _check_annotations(self._sizes, self.record)
+        baseline = self.save_baseline(path) or expected or WorkRevision.current(path)
         data = {"version": FORMAT_VERSION, "record": asdict(self.record)}
+        decode_record(data["record"])
         # v0.1.0–v0.1.2 only consume version and record. Keep both unchanged.
         if self.view is not None:
             data["view"] = asdict(self.view)
-        # Save As may explicitly replace another file after the native prompt.
-        # Choosing this same file again must never bypass conflict protection.
-        expected = self._revision
-        if expected is None or not expected.matches_path(path):
-            expected = WorkRevision.current(path)
-        with _atomic_output(path, expected=expected) as temporary:
+        with _atomic_output(path, expected=baseline) as temporary:
             with ZipFile(temporary, "w", compression=ZIP_STORED) as archive:
                 archive.writestr("review.json", json.dumps(data, ensure_ascii=False))
                 archive.writestr("original.pdf", self.pdf)
@@ -142,10 +190,12 @@ class Project:
                 revision = WorkRevision.loaded(path, stream)
         # Commit the new baseline only after the atomic replacement succeeded.
         self._revision = revision
+        self.repaired = False
 
     def publish(
         self, path: Path, *, two_up: bool = True,
         approved: reportpdf.PreparedComments | None = None,
+        expected: WorkRevision | None = None,
         overwrite: WorkRevision | None = None,
         progress: reportpdf.ProgressCallback | None = None,
     ) -> reportpdf.PreparedComments | CheckedOutput | None:
@@ -155,16 +205,23 @@ class Project:
             raise ValueError("発行先には拡張子 .pdf を指定してください。")
         # After a portable file has moved, the original absolute path may
         # be unknown. Protect identical originals regardless of their name.
-        if ((self.source_path and path.resolve() == self.source_path.resolve())
+        if ((self.source_path and same_destination(self.source_path, path))
                 or (path.exists() and path.stat().st_size == len(self.pdf)
                     and path.read_bytes() == self.pdf)):
             raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
-        revision = overwrite if overwrite is not None else WorkRevision.current(path)
-        if overwrite is not None:
-            overwrite.verify(path)
+        # Reusing typesetting must not authorize replacing a newly arrived
+        # file. A new path, on the other hand, gets its own baseline.
+        if approved and approved.destination and approved.destination.matches_path(path):
+            expected = approved.destination
+        revision = expected or overwrite or WorkRevision.current(path)
+        if expected or overwrite:
+            revision.verify(path)
+        if overwrite and overwrite != revision:
+            raise SaveConflict("保存先が確認時から変更されました。")
         prepared = approved if approved is not None else reportpdf.prepare_comments(self.record, progress)
         checkpoint()
         if approved is None and prepared.issues:
+            prepared.destination = revision
             return prepared
         if overwrite is None and revision.digest is not None:
             if progress:

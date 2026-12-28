@@ -45,7 +45,7 @@ class PageText:
                 for span in line["spans"]:
                     for item in span["chars"]:
                         box = fitz.Rect(item["bbox"]) * rotation
-                        if not box.is_empty and not box.is_infinite:
+                        if not box.is_empty and not box.is_infinite and box.intersects(self.bounds):
                             chars.append(Character(item["c"], box))
                 if any(char.text.strip() for char in chars):
                     self.lines.append(Line(fitz.Rect(line["bbox"]) * rotation, chars))
@@ -95,13 +95,20 @@ class PageText:
                 index = 0 if direction > 0 else len(self.lines[row].chars) - 1
         return end
 
-    def endpoints(self, selection: TextSelection) -> tuple[Position, Position] | None:
+    def endpoints(self, selection: TextSelection, *,
+                  original_boxes: bool = False) -> tuple[Position, Position] | None:
         """Recover glyphs from v1 work files, without persisting extraction indices.
 
         A repeated phrase, a different extraction order or a second text layer
         can make a text-only match unsafe. Require the entire original geometry
         and text to round-trip before making either end draggable.
         """
+        # Earlier v1 files may have a slightly outlying, but valid, glyph
+        # box. Match those against the same raw glyphs for handle editing.
+        if not original_boxes and any(not self.bounds.contains(fitz.Rect(rect))
+                                      for rect in selection.rects):
+            original_boxes = True
+
         def matches(a, b):
             return all(abs(x - y) <= 0.1 for x, y in zip(a, b))
 
@@ -123,7 +130,7 @@ class PageText:
                             break
                         length += len(part)
                         if length == len(text):
-                            candidate = self.select((i, j), (i, k))
+                            candidate = self._select((i, j), (i, k), clip=not original_boxes)
                             if candidate.rects and matches(candidate.rects[0], rect):
                                 if found is not None:
                                     return None
@@ -138,7 +145,7 @@ class PageText:
         last = first if len(parts) == 1 else span(parts[-1], selection.rects[-1])
         if not first or not last or first[0] > last[1]:
             return None
-        rebuilt = self.select(first[0], last[1])
+        rebuilt = self._select(first[0], last[1], clip=not original_boxes)
         if (rebuilt.text == selection.text and len(rebuilt.rects) == len(parts)
                 and all(map(matches, rebuilt.rects, selection.rects))):
             return first[0], last[1]
@@ -146,6 +153,11 @@ class PageText:
 
     def select(self, start: Position, end: Position) -> TextSelection:
         """Include both end characters, even on a short or reversed drag."""
+        return self._select(start, end, clip=True)
+
+    def _select(self, start: Position, end: Position, *, clip: bool) -> TextSelection:
+        # Raw boxes are needed only to verify old edge selections before
+        # recovering them. Geometry for new annotations stays on the page.
         (first, left), (last, right) = sorted((start, end))
         # Some PDFs interleave left and right lines. If both ends are in
         # the same column, ignore lines outside their shared horizontal span.
@@ -170,6 +182,10 @@ class PageText:
             rect = fitz.Rect(chars[0].box)
             for char in chars[1:]:
                 rect |= char.box
+            if clip:
+                rect &= self.bounds
+                if rect.is_empty:
+                    continue
             texts.append("".join(char.text for char in chars))
             rects.append(tuple(rect))
         return TextSelection("\n".join(texts), rects)

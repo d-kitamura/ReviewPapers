@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from packages.review.project import Project, _atomic_output, _check_annotations
+from packages.review.project import Project, _atomic_output, check_source_name
 from packages.review.record import CommentPin, decode_record
 from packages.review.viewstate import ViewState
 
@@ -146,15 +146,13 @@ class Session:
         if data["version"] != 1:
             raise ValueError("このバージョンのバックアップには対応していません。")
         record = decode_record(data["record"])
-        name = Path(record.pdf_relpath)
-        if name.name != record.pdf_relpath or name.suffix.lower() != ".pdf":
-            raise ValueError("原稿名が不正です。")
+        check_source_name(record.pdf_relpath)
         project = Project(self.original.read_bytes(), record, view=ViewState.decode(data.get("view")))
         draft = None
         if data.get("draft") is not None:
             draft = decode_record(dict(data["record"], comments=[data["draft"]])).comments[0]
             with project.open_document() as doc:
-                _check_annotations(doc, replace(record, comments=[draft]))
+                project.validate_draft(doc, draft)
             existing = next((p for p in record.comments if p.id == draft.id), None)
             if existing and replace(draft, text=existing.text, color=existing.color) != existing:
                 raise ValueError("下書きと元のコメントの位置が一致しません。")

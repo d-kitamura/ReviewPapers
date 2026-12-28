@@ -15,6 +15,7 @@ import fitz
 
 from packages.review import pdfchecks, pdfhighlight, pdfview, texrender
 from packages.review.cancellation import ExportCancelled, checkpoint
+from packages.review.revisions import WorkRevision
 from packages.review.texlines import source_lines
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.selection import PIN_RADIUS_PT, pin_positions
@@ -251,6 +252,8 @@ class PreparedComments:
     """One export only. Share the very same typesetting between check and output."""
     blocks: dict[str, list[dict]]
     issues: list[FormulaIssue]
+    # Baseline for a resumed export. This is never consent to erase ticks.
+    destination: WorkRevision | None = None
 
 
 def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = None) -> PreparedComments:
@@ -741,6 +744,30 @@ def _copy_paper_links(source: fitz.Document, doc: fitz.Document,
                 doc[index].insert_link({"from": rect, **action})
 
 
+def _check_source(source: fitz.Document, *, two_up: bool) -> None:
+    """Reject unsafe copies before baking, copying pages or adding our own OCGs."""
+    # Copying page content does not transfer the source catalog's visibility
+    # settings. An ON layer may also have a different print configuration.
+    if source.xref_get_key(source.pdf_catalog(), "OCProperties")[0] != "null":
+        raise ValueError("レイヤー付きの原稿は非表示の内容が現れる可能性があるため、発行を中止しました。"
+                         "不要な内容を取り除き、レイヤーのないPDFを用意してください。")
+    for page in source:
+        checkpoint()
+        kind, unit = source.xref_get_key(page.xref, "UserUnit")
+        if kind == "xref":
+            unit = source.xref_object(int(unit.split()[0]))
+        if kind != "null" and float(unit) != 1:
+            raise ValueError(f"原稿のp. {page.number + 1}は特殊な座標単位のため、指摘位置がずれる可能性があります。"
+                             "発行を中止しました。標準の座標単位で書き出した原稿をお使いください。")
+        # A rotated page with a shifted PDF origin displaces legacy drawing
+        # operations. Two-up places the visible page in a fresh coordinate system.
+        if not two_up and page.rotation:
+            crop, media = page.cropbox, page.mediabox
+            if crop.x0 != 0 or media.y1 - crop.y1 != 0:
+                raise ValueError(f"原稿のp. {page.number + 1}は回転と表示領域の設定により指摘位置がずれるため、"
+                                 "従来形式での発行を中止しました。2アップ形式を選んでください。")
+
+
 def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_path: str,
                          title: str, comment_title: str = "コメント一覧", *,
                          two_up: bool = True, prepared: PreparedComments | None = None,
@@ -752,6 +779,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         progress(ExportProgress("原稿を読み込み中…"))
     checkpoint()
     with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
+        _check_source(source, two_up=two_up)
         groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
         for original, group in groupby(numbered, key=lambda entry: entry[1].page):

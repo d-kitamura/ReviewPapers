@@ -15,7 +15,25 @@ class SaveConflict(Exception):
 
 
 def _key(path: Path) -> str:
-    return os.path.normcase(os.path.abspath(path))
+    # realpath expands 8.3 components (including existing parents of a new
+    # file). Windows keeps an explicit extended prefix even after resolving.
+    name = os.path.normcase(os.path.realpath(path))
+    if os.name == "nt" and name.startswith("\\\\?\\"):
+        if name.startswith("\\\\?\\unc\\"):
+            return "\\\\" + name[8:]
+        if name[5:7] == ":\\":
+            return name[4:]
+    return name
+
+
+def same_destination(first: Path, second: Path) -> bool:
+    """Keep aliases, including hard links, inside the same approval boundary."""
+    if _key(first) == _key(second):
+        return True
+    try:
+        return first.samefile(second)
+    except FileNotFoundError:
+        return False
 
 
 def _digest(stream: BinaryIO) -> bytes:
@@ -45,11 +63,35 @@ class WorkRevision:
             return cls(_key(path), None)
 
     def matches_path(self, path: Path) -> bool:
-        return self.name == _key(path)
+        if self.name == _key(path):
+            return True
+        try:
+            return Path(self.name).samefile(path)
+        except FileNotFoundError:
+            return False
 
     def verify(self, path: Path) -> None:
-        if self != self.current(path):
+        if not self.matches_path(path) or self.digest != self.current(path).digest:
             raise SaveConflict(f"{path.name} は変更または移動されました。")
+
+
+class SaveTargets:
+    """One UI operation, including retries and repeated 'save as' choices.
+
+    The worker captures each target on first use. An absent file is a real
+    baseline. A failed read, in contrast, must lead back to the picker.
+    """
+
+    def __init__(self):
+        self._seen: list[WorkRevision] = []
+
+    def baseline(self, path: Path) -> WorkRevision:
+        for previous in self._seen:
+            if previous.matches_path(path):
+                return previous
+        revision = WorkRevision.current(path)
+        self._seen.append(revision)
+        return revision
 
 
 @contextmanager
@@ -63,7 +105,7 @@ def save_guard(path: Path):
     base = os.environ.get("LOCALAPPDATA" if os.name == "nt" else "XDG_CACHE_HOME")
     folder = (Path(base) if base else Path.home() / ".cache") / "ReviewPapers" / "locks"
     folder.mkdir(parents=True, exist_ok=True)
-    name = hashlib.sha256(os.fsencode(_key(path.resolve()))).hexdigest()
+    name = hashlib.sha256(os.fsencode(_key(path))).hexdigest()
     with (folder / (name + ".lock")).open("a+b") as handle:
         try:
             if os.name == "nt":
