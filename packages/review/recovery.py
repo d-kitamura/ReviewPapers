@@ -124,7 +124,7 @@ class Session:
         if not self.original.exists():
             with _atomic_output(self.original) as tmp:
                 tmp.write_bytes(project.pdf)
-        data = {"version": 1, "record": asdict(project.record),
+        data = {"version": 1, "record": asdict(project.record), "display_points": True,
                 "view": asdict(project.view) if project.view else None,
                 "draft": asdict(snapshot.draft) if snapshot.draft else None}
         with _atomic_output(self.state) as tmp:
@@ -147,12 +147,14 @@ class Session:
             raise ValueError("このバージョンのバックアップには対応していません。")
         record = decode_record(data["record"])
         check_source_name(record.pdf_relpath)
-        project = Project(self.original.read_bytes(), record, view=ViewState.decode(data.get("view")))
+        legacy = data.get("display_points") is not True
+        project = Project(self.original.read_bytes(), record, view=ViewState.decode(data.get("view")),
+                          legacy_units=legacy)
         draft = None
         if data.get("draft") is not None:
             draft = decode_record(dict(data["record"], comments=[data["draft"]])).comments[0]
             with project.open_document() as doc:
-                project.validate_draft(doc, draft)
+                project.validate_draft(doc, draft, legacy_units=legacy)
             existing = next((p for p in record.comments if p.id == draft.id), None)
             if existing and replace(draft, text=existing.text, color=existing.color) != existing:
                 raise ValueError("下書きと元のコメントの位置が一致しません。")

@@ -13,7 +13,8 @@ from typing import Optional
 
 import fitz
 
-from packages.review import pdfchecks, pdfhighlight, pdfview, texrender
+from packages.review import pdfchecks, pdfhighlight, pdflayers, pdfview, texrender
+from packages.review.geometry import PaperTransform, drawing_space
 from packages.review.cancellation import ExportCancelled, checkpoint
 from packages.review.revisions import WorkRevision
 from packages.review.texlines import source_lines
@@ -76,18 +77,66 @@ def _find_japanese_font() -> Optional[str]:
 _FONT_FILE = _find_japanese_font()
 
 
+@lru_cache(maxsize=1)
+def _helvetica() -> fitz.Font:
+    # TextWriter and glyph_advance both use MuPDF's embedded fallback fonts.
+    # Use a built-in base, so a missing symbol never embeds a second copy of
+    # the entire Japanese font in a run of otherwise ordinary characters.
+    return fitz.Font("helv")
+
+
+@lru_cache(maxsize=4096)
+def _needs_fallback(char: str, path: str | None) -> bool:
+    code = ord(char)
+    if code > 0xFFFF:
+        return True
+    if path:
+        return not _font_metrics(path).has_glyph(code)
+    return not char.isascii()
+
+
+def _check_glyphs(text: str) -> None:
+    for char in dict.fromkeys(text):
+        code = ord(char)
+        if (not char.isprintable() and not char.isspace()
+                or _needs_fallback(char, _FONT_FILE)
+                and not _helvetica().has_glyph(code, fallback=True)):
+            label = f"「{char}」" if char.isprintable() else ""
+            raise ValueError(f"文字{label}（U+{code:04X}）を表示できません。"
+                             "別の文字に置き換えるか、数式はTeXで入力してください。")
+
+
+def _actual_text(page: fitz.Page, text: str) -> None:
+    """Preserve the source even when a font maps several characters to one glyph."""
+    doc = page.parent
+    stream = page.get_contents()[-1]
+    actual = text.encode("utf-16-be").hex().encode("ascii")
+    doc.update_stream(stream, b"/Span << /ActualText <FEFF" + actual
+                      + b"> >> BDC\n" + doc.xref_stream(stream) + b"\nEMC\n")
+
+
 def _text(page: fitz.Page, x: float, y: float, text: str,
-          fontsize: float = FONT_SIZE, color: tuple = _C_BLACK, *, rotate: int = 0,
+          fontsize: float = FONT_SIZE, color: tuple = _C_BLACK, *,
           bold: bool = False) -> None:
-    options: dict = {"fontsize": fontsize, "color": color, "rotate": rotate}
+    _check_glyphs(text)
+    options = {"fontsize": fontsize, "color": color}
     if _FONT_FILE:
-        options.update({"fontname": _FONT_NAME, "fontfile": _FONT_FILE})
+        options.update(fontname=_FONT_NAME, fontfile=_FONT_FILE)
     else:
-        options["fontname"] = "helv" if text.isascii() else "japan"
+        options["fontname"] = "helv"
     if bold:
-        # Keep headings searchable without embedding another full Japanese font.
         options.update(render_mode=2, border_width=0.018, fill=color)
-    page.insert_text(fitz.Point(x, y), text, **options)
+    for fallback, chars in groupby(text, lambda c: _needs_fallback(c, _FONT_FILE)):
+        run = "".join(chars)
+        if fallback:
+            writer = fitz.TextWriter(page.rect)
+            writer.append((x, y), run, font=_helvetica(), language="ja", fontsize=fontsize)
+            writer.write_text(page, color=color)
+            if any(ord(c) > 0xFFFF for c in run):
+                _actual_text(page, run)
+        else:
+            page.insert_text((x, y), run, **options)
+        x += _text_width(run, fontsize)
 
 
 @lru_cache(maxsize=1)
@@ -139,13 +188,7 @@ def _literal_line(page: fitz.Page, x: float, y: float, text: str,
     for font, run in runs:
         _, point = writer.append(point, run, font=font, language="ja", fontsize=size)
     writer.write_text(page, color=_C_BLACK)
-    # One glyph can represent several Unicode characters. Store the exact
-    # line for readers that honor ActualText, independent of the font cmap.
-    doc = page.parent
-    stream = page.get_contents()[-1]
-    actual = text.encode("utf-16-be").hex().encode("ascii")
-    doc.update_stream(stream, b"/Span << /ActualText <FEFF" + actual
-                      + b"> >> BDC\n" + doc.xref_stream(stream) + b"\nEMC\n")
+    _actual_text(page, text)
 
 
 def _code_text(page: fitz.Page, x: float, y: float, text: str) -> None:
@@ -158,19 +201,13 @@ def _font_metrics(path: str) -> fitz.Font:
 
 
 def _text_width(text: str, fontsize: float) -> float:
-    if not _FONT_FILE:
-        if text.isascii():
-            return fitz.get_text_length(text, fontname="helv", fontsize=fontsize)
-        return len(text) * fontsize
-    return _font_metrics(_FONT_FILE).text_length(text, fontsize=fontsize)
+    return sum(_character_width(char, fontsize) for char in text)
 
 
 def _character_width(character: str, fontsize: float = FONT_SIZE) -> float:
-    # Use the actual embedded glyph advances, especially for wide Latin letters.
-    if not _FONT_FILE:
-        # Built-in CJK fonts use fixed-width character codes in insert_text.
-        return fontsize
-    return _font_metrics(_FONT_FILE).glyph_advance(ord(character)) * fontsize
+    font = (_font_metrics(_FONT_FILE) if _FONT_FILE and not _needs_fallback(character, _FONT_FILE)
+            else _helvetica())
+    return font.glyph_advance(ord(character)) * fontsize
 
 
 def _append_text_run(runs: list[dict], character: str, width: float) -> None:
@@ -262,7 +299,10 @@ def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = N
         if progress:
             progress(ExportProgress("コメント・数式を確認中", number, len(record.comments), "コメント"))
         checkpoint()
-        blocks, errors = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
+        try:
+            blocks, errors = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
+        except ValueError as exc:
+            raise ValueError(f"p. {pin.page + 1} コメント{number}　{exc}") from exc
         prepared.blocks[pin.id] = blocks
         if errors:
             prepared.issues.append(FormulaIssue(pin.id, pin.page, number, "\n\n".join(errors)))
@@ -296,7 +336,10 @@ def _build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[dict
     for segment in segments:
         checkpoint()
         if segment.kind == "text":
-            for character in segment.source.replace(r"\$", "$"):
+            plain = segment.source.replace(r"\$", "$").replace("\r\n", "\n").replace("\r", "\n")
+            plain = plain.expandtabs(4)
+            _check_glyphs(plain.replace("\n", ""))
+            for character in plain:
                 if character == "\n":
                     flush_line(force=True)
                     continue
@@ -530,10 +573,10 @@ def _pin_color(pin: CommentPin) -> tuple[float, ...]:
 
 
 def _draw_number(page: fitz.Page, point: tuple[float, float], number: int,
-                 pin: CommentPin, *, scale: float = 1, remote: bool = False) -> fitz.Rect:
+                 pin: CommentPin, *, scale: float = 1, rotation: int = 0,
+                 remote: bool = False) -> fitz.Rect:
     """Draw identical vector circles on paper and list, including numbers above 20."""
-    matrix = page.derotation_matrix
-    center = fitz.Point(point) * matrix
+    center = fitz.Point(point)
     radius = scale * PIN_RADIUS
     page.draw_circle(center, radius, fill=_C_REMOTE if remote else _pin_color(pin),
                      color=_C_REMOTE_OUTLINE if remote else _C_BLACK,
@@ -542,9 +585,11 @@ def _draw_number(page: fitz.Page, point: tuple[float, float], number: int,
     # Size to the inner diameter. Center the actual digit width for all lengths.
     unit_width = fitz.get_text_length(digits, fontname="helv", fontsize=1)
     size = scale * min(SMALL_FONT_SIZE + 1, (2 * PIN_RADIUS - 3) / unit_width)
-    baseline = fitz.Point(point[0] - size * unit_width / 2, point[1] + 0.35 * size)
-    page.insert_text(baseline * matrix, digits, fontname="helv", fontsize=size,
-                     color=_C_MUTED if remote else _C_BLACK, rotate=page.rotation)
+    digits_font = _helvetica()
+    baseline = size * (digits_font.ascender + digits_font.descender) / 2
+    offset = fitz.Point(-size * unit_width / 2, baseline) * fitz.Matrix(-rotation)
+    page.insert_text(center + offset, digits, fontname="helv", fontsize=size,
+                     color=_C_MUTED if remote else _C_BLACK, rotate=rotation)
     return fitz.Rect(center.x - radius, center.y - radius,
                      center.x + radius, center.y + radius)
 
@@ -667,9 +712,8 @@ def _draw_listing(page: fitz.Page, listing: list[_Entry], offset: float,
 def _mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
                    positions: dict[str, tuple[float, float]],
                    targets: dict[str, tuple[int, fitz.Point]],
-                   placement: fitz.Matrix, local: dict[int, _LocalComment]) -> None:
-    # Place in displayed coordinates, then account for a rotated legacy page.
-    matrix = placement * page.derotation_matrix
+                   transform: PaperTransform, local: dict[int, _LocalComment]) -> None:
+    matrix = transform.matrix
     # Only repeated two-up sheets have a nonempty subset of local comments.
     # Paint remote ranges first so they cannot mute an overlapping local range.
     for number, pin in sorted(entries, key=lambda entry: entry[0] in local):
@@ -680,8 +724,9 @@ def _mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
                                fill_opacity=HIGHLIGHT_FILL_OPACITY)
     pairs = []
     for number, pin in entries:
-        center = fitz.Point(positions[pin.id]) * placement
-        hitbox = _draw_number(page, center, number, pin, scale=placement.a,
+        center = fitz.Point(positions[pin.id]) * matrix
+        hitbox = _draw_number(page, center, number, pin, scale=transform.scale,
+                              rotation=transform.digit_rotation,
                               remote=bool(local) and number not in local)
         if number in local:
             pairs.append((hitbox, local[number]))
@@ -744,30 +789,6 @@ def _copy_paper_links(source: fitz.Document, doc: fitz.Document,
                 doc[index].insert_link({"from": rect, **action})
 
 
-def _check_source(source: fitz.Document, *, two_up: bool) -> None:
-    """Reject unsafe copies before baking, copying pages or adding our own OCGs."""
-    # Copying page content does not transfer the source catalog's visibility
-    # settings. An ON layer may also have a different print configuration.
-    if source.xref_get_key(source.pdf_catalog(), "OCProperties")[0] != "null":
-        raise ValueError("レイヤー付きの原稿は非表示の内容が現れる可能性があるため、発行を中止しました。"
-                         "不要な内容を取り除き、レイヤーのないPDFを用意してください。")
-    for page in source:
-        checkpoint()
-        kind, unit = source.xref_get_key(page.xref, "UserUnit")
-        if kind == "xref":
-            unit = source.xref_object(int(unit.split()[0]))
-        if kind != "null" and float(unit) != 1:
-            raise ValueError(f"原稿のp. {page.number + 1}は特殊な座標単位のため、指摘位置がずれる可能性があります。"
-                             "発行を中止しました。標準の座標単位で書き出した原稿をお使いください。")
-        # A rotated page with a shifted PDF origin displaces legacy drawing
-        # operations. Two-up places the visible page in a fresh coordinate system.
-        if not two_up and page.rotation:
-            crop, media = page.cropbox, page.mediabox
-            if crop.x0 != 0 or media.y1 - crop.y1 != 0:
-                raise ValueError(f"原稿のp. {page.number + 1}は回転と表示領域の設定により指摘位置がずれるため、"
-                                 "従来形式での発行を中止しました。2アップ形式を選んでください。")
-
-
 def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_path: str,
                          title: str, comment_title: str = "コメント一覧", *,
                          two_up: bool = True, prepared: PreparedComments | None = None,
@@ -779,7 +800,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         progress(ExportProgress("原稿を読み込み中…"))
     checkpoint()
     with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
-        _check_source(source, two_up=two_up)
+        layered = pdflayers.check_source(source, two_up=two_up)
         groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
         for original, group in groupby(numbered, key=lambda entry: entry[1].page):
@@ -794,7 +815,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                 source.bake()
         else:
             # Copy together to keep original manuscript links and annotations.
-            doc.insert_pdf(source)
+            doc.insert_pdf(source, final=0 if layered else 1)
 
         layers = pdfhighlight.create_layers(doc, len(record.comments)) if two_up else {}
         sections = []
@@ -840,8 +861,11 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                     _place_paper(page, paper, placement)
                 _draw_heading(page, offset, title, comment_title, page_label, len(entries),
                               ranges, index, two_up and len(listing) < len(entries))
-                local_by_sheet[page.number] = _draw_listing(
-                    page, listing, offset, original, paper.derotation_matrix, positions, targets, layers)
+                # Link insertion reads the destination page's current transform.
+                # Use the same drawing space for both directions of the jump.
+                with drawing_space(page if two_up else doc[original], placement, two_up=two_up) as target:
+                    local_by_sheet[page.number] = _draw_listing(
+                        page, listing, offset, original, target.matrix, positions, targets, layers)
                 # A long comment has a single completion state on its first sheet.
                 rows = [(entry.number, entry.y) for entry in listing if entry.first_part]
                 if rows:
@@ -855,8 +879,10 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             # Remote comments always navigate to their first sheet.
             for index in sheets if two_up else [original]:
                 checkpoint()
-                _mark_original(doc[index], entries, positions, targets, placement,
-                               local_by_sheet.get(index, {}))
+                target_page = doc[index]
+                with drawing_space(target_page, placement, two_up=two_up) as transform:
+                    _mark_original(target_page, entries, positions, targets, transform,
+                                   local_by_sheet.get(index, {}))
             sections.append(sheets if two_up else [original, *sheets])
             output_pages += len(sections[-1])
 
@@ -867,6 +893,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
             _copy_paper_links(source, doc, sections, placements)
         elif record.comments:
             pdfchecks.interleave(doc, [index for section in sections for index in section])
+        if layered:
+            pdflayers.transfer(source, doc)
         # Both layout modes now use final page numbers for links and form fields.
         _draw_navigation(doc, navigation, offset)
         pdfchecks.add_boxes(doc, check_rows, MARGIN)
@@ -879,4 +907,6 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         if progress:
             progress(ExportProgress("PDFを保存中…"))
         checkpoint()
-        doc.save(output_path, garbage=4, deflate=True)
+        # Equal OCG dictionaries can represent independent controls. Never
+        # merge them when importing a layered manuscript for another review.
+        doc.save(output_path, garbage=2 if layered else 4, deflate=True)

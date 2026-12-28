@@ -364,7 +364,7 @@ class ReviewApp:
             self.work_path = None
             self._view_cache = None
             messagebox.showinfo("選択範囲を補正しました",
-                                "ページの端で切れた文字の選択範囲を、原稿と照合して補正しました。"
+                                "ページ端や特殊な座標単位の影響を受けた選択範囲を、原稿と照合して補正しました。"
                                 "内容を確認し、別名で途中保存してください。元のファイルは変更していません。",
                                 parent=self.root)
         self.history = CommentHistory(imported=imported or project.repaired)

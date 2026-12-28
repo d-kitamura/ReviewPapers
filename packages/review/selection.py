@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import fitz
 
+from packages.review.geometry import display_matrix
 from packages.review.record import CommentPin, TextSelection
 
 PIN_RADIUS_PT = 7
@@ -21,6 +22,8 @@ class Character:
 class Line:
     box: fitz.Rect
     chars: list[Character]
+    # Compare columns in reading coordinates, even on a rotated display.
+    span: tuple[float, float]
 
 
 Position = tuple[int, int]
@@ -33,12 +36,12 @@ def _distance(box: fitz.Rect, x: float, y: float) -> float:
 
 
 class PageText:
-    def __init__(self, page: fitz.Page):
+    def __init__(self, page: fitz.Page, *, legacy_units: bool = False):
         self.bounds = page.rect
         self.lines: list[Line] = []
         # Don't copy image streams into the text cache on photo-heavy pages.
         raw = page.get_text("rawdict", flags=fitz.TEXTFLAGS_RAWDICT & ~fitz.TEXT_PRESERVE_IMAGES)
-        rotation = page.rotation_matrix
+        rotation = page.rotation_matrix if legacy_units else display_matrix(page)
         for block in raw["blocks"]:
             for line in block.get("lines", []):
                 chars = []
@@ -48,7 +51,10 @@ class PageText:
                         if not box.is_empty and not box.is_infinite and box.intersects(self.bounds):
                             chars.append(Character(item["c"], box))
                 if any(char.text.strip() for char in chars):
-                    self.lines.append(Line(fitz.Rect(line["bbox"]) * rotation, chars))
+                    raw_box = fitz.Rect(line["bbox"])
+                    dx, dy = line.get("dir", (1, 0))
+                    span = (raw_box.x0, raw_box.x1) if abs(dx) >= abs(dy) else (raw_box.y0, raw_box.y1)
+                    self.lines.append(Line(raw_box * rotation, chars, span))
 
     def locate(self, x: float, y: float, *, nearest: bool = False) -> Position | None:
         """Start on a glyph only. Allow the other end to reach the line margin."""
@@ -79,12 +85,12 @@ class PageText:
         if direction not in (-1, 1):
             raise ValueError("Expected one step left or right")
         row, index = end
-        origin = self.lines[row].box
+        left, right = self.lines[row].span
         index += direction
         while 0 <= row < len(self.lines):
             line = self.lines[row]
             # Like select(), avoid stepping into an interleaved second column.
-            if row == end[0] or (line.box.x0 < origin.x1 and line.box.x1 > origin.x0):
+            if row == end[0] or (line.span[0] < right and line.span[1] > left):
                 while 0 <= index < len(line.chars):
                     # select() trims spaces at its edges, so skip invisible steps.
                     if line.chars[index].text.strip():
@@ -151,6 +157,27 @@ class PageText:
             return first[0], last[1]
         return None
 
+    def corrected_units(self, page: fitz.Page, selection: TextSelection,
+                        *, oversized: bool) -> TextSelection:
+        """Map old unscaled translations only when both geometries round-trip."""
+        matched = self.endpoints(selection)
+        old = PageText(page, legacy_units=True)
+        ends = old.endpoints(selection, original_boxes=oversized)
+        if matched is not None:
+            if ends is not None and page.rotation_matrix != display_matrix(page):
+                raise ValueError("新旧の座標で同じ文字列が別の位置にあります。元のファイルを保管してください。")
+            return selection
+        if ends is not None:
+            # Clipping may remove entire glyphs. Match geometry, not indices.
+            original = old._select(*ends, clip=False)
+            matrix = ~page.rotation_matrix * display_matrix(page)
+            moved = TextSelection(original.text, [tuple(fitz.Rect(box) * matrix)
+                                                  for box in original.rects])
+            found = self.endpoints(moved, original_boxes=True)
+            if found is not None:
+                return self.select(*found)
+        raise ValueError("特殊な座標単位の原稿で選択範囲を特定できません。元のファイルを保管してください。")
+
     def select(self, start: Position, end: Position) -> TextSelection:
         """Include both end characters, even on a short or reversed drag."""
         return self._select(start, end, clip=True)
@@ -161,14 +188,14 @@ class PageText:
         (first, left), (last, right) = sorted((start, end))
         # Some PDFs interleave left and right lines. If both ends are in
         # the same column, ignore lines outside their shared horizontal span.
-        a, b = self.lines[first].box, self.lines[last].box
-        col_left, col_right = max(a.x0, b.x0), min(a.x1, b.x1)
+        a, b = self.lines[first].span, self.lines[last].span
+        col_left, col_right = max(a[0], b[0]), min(a[1], b[1])
         texts = []
         rects = []
         for i in range(first, last + 1):
             line = self.lines[i]
             if first < i < last and col_left < col_right:
-                if line.box.x1 <= col_left or line.box.x0 >= col_right:
+                if line.span[1] <= col_left or line.span[0] >= col_right:
                     continue
             lo = left if i == first else 0
             hi = right + 1 if i == last else len(line.chars)
@@ -225,7 +252,7 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page) -> dict[str, tuple[fl
     # instead of masking the line immediately above it. No image data needed.
     words = []
     if highlights:
-        rotation = page.rotation_matrix
+        rotation = display_matrix(page)
         words = [fitz.Rect(word[:4]) * rotation for word in page.get_text("words")]
 
     def clamp(x, y):

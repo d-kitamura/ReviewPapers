@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_STORED, ZipFile
 
 from packages.review import pdfchecks, pdfview, reportpdf
+from packages.review.geometry import user_unit
 from packages.review.cancellation import ExportControl, checkpoint, current_export
 from packages.review.record import ReviewRecord, decode_record
 from packages.review.viewstate import ViewState
@@ -47,7 +48,8 @@ def check_source_name(name: str) -> None:
         raise ValueError("原稿名が不正です。拡張子が .pdf の原稿を選択してください。")
 
 
-def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None) -> bool:
+def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None,
+                       legacy_pages: frozenset[int] = frozenset()) -> bool:
     """Use the same bounds when opening and saving. Only repair proven glyphs."""
     repaired = False
     seen = set()
@@ -72,6 +74,14 @@ def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None) -> boo
                 raise ValueError("選択範囲が原稿と一致しません。")
             # Preserve v1's tolerance for previously accepted work files.
             oversized |= x1 - x0 > width + 2 or y1 - y0 > height + 2
+        # A pre-1.0.2 selection may be on the page yet offset by a whole
+        # CropBox translation. Never infer a correction from the text alone.
+        if pin.page in legacy_pages:
+            page = recover_from[pin.page]
+            pin.selection = PageText(page).corrected_units(page, selection, oversized=oversized)
+            if pin.selection is not selection:
+                repaired = True
+                continue
         if oversized:
             if recover_from is None:
                 raise ValueError("選択範囲が原稿と一致しません。")
@@ -109,13 +119,15 @@ class Project:
     # Only plain dimensions cross the GUI / save-worker boundary.
     _sizes: tuple[tuple[float, float], ...] = field(default=(), init=False, repr=False, compare=False)
     repaired: bool = field(default=False, init=False, compare=False)
+    _unit_pages: frozenset[int] = field(default_factory=frozenset, init=False, repr=False, compare=False)
+    legacy_units: bool = field(default=False, repr=False, compare=False)
 
     @classmethod
     def from_pdf(cls, path: Path, legacy: ReviewRecord | None = None) -> Project:
         check_source_name(path.name)
         record = legacy or ReviewRecord(path.stem, path.stem, path.name, path.stat().st_mtime)
         record.pdf_relpath = path.name
-        return cls(path.read_bytes(), record, path)
+        return cls(path.read_bytes(), record, path, legacy_units=legacy is not None)
 
     @classmethod
     def load(cls, path: Path) -> Project:
@@ -132,6 +144,7 @@ class Project:
             record = decode_record(data["record"])
             check_source_name(record.pdf_relpath)
             project = cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
+            project.legacy_units = data.get("display_points") is not True
             project._revision = WorkRevision.loaded(path, stream)
             return project
 
@@ -142,17 +155,28 @@ class Project:
                 raise ValueError("パスワード付きのPDFは開けません。パスワードのない原稿を選んでください。")
             if not doc.is_pdf or not len(doc):
                 raise ValueError("1ページ以上のPDFを指定してください。")
-            sizes = tuple(pdfview.page_size_pt(doc, i) for i in range(len(doc)))
-            self.repaired |= _check_annotations(sizes, self.record, recover_from=doc)
+            dimensions = []
+            unit_pages = set()
+            for page in doc:
+                if user_unit(page) != 1 and page.rotation:
+                    unit_pages.add(page.number)
+                dimensions.append((page.rect.width, page.rect.height))
+            sizes = tuple(dimensions)
+            self._unit_pages = frozenset(unit_pages)
+            self.repaired |= _check_annotations(
+                sizes, self.record, recover_from=doc,
+                legacy_pages=self._unit_pages if self.legacy_units else frozenset())
+            self.legacy_units = False
             self._sizes = sizes
         except Exception:
             doc.close()
             raise
         return doc
 
-    def validate_draft(self, doc, draft) -> None:
+    def validate_draft(self, doc, draft, *, legacy_units=False) -> None:
         self.repaired |= _check_annotations(
-            self._sizes, replace(self.record, comments=[draft]), recover_from=doc)
+            self._sizes, replace(self.record, comments=[draft]), recover_from=doc,
+            legacy_pages=self._unit_pages if legacy_units else frozenset())
 
     def save_baseline(self, path: Path) -> WorkRevision | None:
         if self._revision and self._revision.matches_path(path):
@@ -179,6 +203,10 @@ class Project:
         baseline = self.save_baseline(path) or expected or WorkRevision.current(path)
         data = {"version": FORMAT_VERSION, "record": asdict(self.record)}
         decode_record(data["record"])
+        if self._unit_pages:
+            # Optional v1 hint. A new selection may legitimately be ambiguous
+            # (duplicated text layers) and should not undergo legacy repair.
+            data["display_points"] = True
         # v0.1.0–v0.1.2 only consume version and record. Keep both unchanged.
         if self.view is not None:
             data["view"] = asdict(self.view)
@@ -218,6 +246,11 @@ class Project:
             revision.verify(path)
         if overwrite and overwrite != revision:
             raise SaveConflict("保存先が確認時から変更されました。")
+        # Non-GUI callers may publish a loaded work file before opening a
+        # viewer. Perform the same legacy range verification in that case.
+        if self._revision and not self._sizes:
+            with self.open_document():
+                pass
         prepared = approved if approved is not None else reportpdf.prepare_comments(self.record, progress)
         checkpoint()
         if approved is None and prepared.issues:

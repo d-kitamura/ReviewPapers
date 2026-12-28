@@ -330,29 +330,12 @@ class ProtectionTests(unittest.TestCase):
                     with save_guard(dst):
                         self.fail("different lock names")
 
-    def test_optional_layers_and_nonstandard_units_never_replace_output(self):
+    def test_invalid_units_never_replace_output(self):
         self.out.write_bytes(self.other)
-        for options in (dict(layer=False), dict(layer=True, note=True), dict(unit=2, rotation=90)):
-            p = self.manuscript(**options)
-            p.save(self.work)
-            for mode in (True, False):
-                with self.subTest(mode=mode, options=options):
-                    with self.assertRaisesRegex(ValueError, "レイヤー|座標単位"):
-                        p.publish(self.out, two_up=mode)
-                    self.assertEqual(self.out.read_bytes(), self.other)
-
-    def test_rotated_crop_guard_and_safe_control(self):
-        for angle in (0, 90, 180, 270):
-            p = self.manuscript(crop=(50, 65, 490, 521), rotation=angle, unit=1)
-            p.publish(self.out)
-            with fitz.open(self.out) as doc:
-                self.assertEqual(len(doc), 1)
-            before = self.out.read_bytes()
-            if angle:
-                with self.assertRaisesRegex(ValueError, "2アップ"):
-                    p.publish(self.out, two_up=False)
-                self.assertEqual(before, self.out.read_bytes())
-            else:
-                p.publish(self.out, two_up=False)
-        with self.assertRaisesRegex(ValueError, "レイヤー"):
-            Project.from_pdf(self.out).publish(self.base / "again.pdf")
+        p = self.manuscript(unit=-1, rotation=90)
+        with self.assertRaisesRegex(ValueError, "座標単位"):
+            p.open_document()
+        for mode in (True, False):
+            with self.assertRaisesRegex(ValueError, "座標単位"):
+                p.publish(self.out, two_up=mode)
+            self.assertEqual(self.out.read_bytes(), self.other)

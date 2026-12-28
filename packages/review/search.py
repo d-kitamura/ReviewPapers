@@ -13,6 +13,7 @@ import unicodedata
 
 import fitz
 
+from packages.review.geometry import display_matrix
 from packages.review.record import CommentPin, sorted_pins
 
 
@@ -61,7 +62,7 @@ def page_source(page: fitz.Page) -> Source:
 
 def match_rects(page: fitz.Page, match: Match) -> list[tuple[float, float, float, float]]:
     """Return one displayed-page rectangle per line, including rotated pages."""
-    rotation = page.rotation_matrix
+    rotation = display_matrix(page)
     rects = []
     offset = 0
     for line in _lines(page):
@@ -73,7 +74,9 @@ def match_rects(page: fitz.Page, match: Match) -> list[tuple[float, float, float
             if offset > match.start and not char["c"].isspace():
                 bounds |= fitz.Rect(char["bbox"])
         if not bounds.is_empty and not bounds.is_infinite:
-            rects.append(tuple(bounds * rotation))
+            visible = (bounds * rotation) & page.rect
+            if not visible.is_empty:
+                rects.append(tuple(visible))
         if offset >= match.end:
             break
         offset += 1  # newline inserted by page_source
