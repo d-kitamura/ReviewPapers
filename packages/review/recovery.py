@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
+from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
+import errno
 import json
 import os
 from pathlib import Path
 import re
 from uuid import uuid4
 
+from packages.review.errors import UserError
 from packages.review.project import Project, _atomic_output, check_source_name
-from packages.review.record import CommentPin, decode_record
+from packages.review.record import CommentPin, decode_record, load_json
 from packages.review.viewstate import ViewState
 
 INTERVALS = (1, 3, 5, 10, 15)
@@ -35,7 +38,7 @@ def minutes(folder: Path) -> int:
 
 def set_minutes(folder: Path, value: int) -> None:
     if value not in INTERVALS:
-        raise ValueError("自動バックアップ間隔が不正です。")
+        raise UserError("自動バックアップ間隔が不正です。")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _atomic_output(folder / "interval.txt") as tmp:
         tmp.write_text(str(value), encoding="ascii")
@@ -48,26 +51,61 @@ class Snapshot:
 
     @classmethod
     def capture(cls, project: Project, view: ViewState | None, draft: CommentPin | None):
-        # Freeze only the editable fields on the Tk thread. The worker shares
-        # immutable PDF bytes and selection geometry, never widgets or a fitz document.
-        record = replace(project.record, comments=[replace(p) for p in project.record.comments])
-        return cls(Project(project.pdf, record, view=view), replace(draft) if draft else None)
+        # Share only immutable PDF bytes and the frozen view with the worker.
+        return cls(Project(project.pdf, deepcopy(project.record), view=view), deepcopy(draft))
 
 
 def _linked(path: Path) -> bool:
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
 
+# Recognize the former NamedTemporaryFile default as well as our reserved
+# prefix. Never glob arbitrary JSON/PDF files or traverse a linked directory.
+_STAGED = re.compile(r"(?:rp_pending_|tmp)[a-z0-9_]{8}\.(?:json|pdf)")
+
+
+def _temporary(path: Path) -> list[Path]:
+    return [p for p in path.iterdir()
+            if _STAGED.fullmatch(p.name) and not _linked(p) and p.is_file()]
+
+
+def _states(path: Path) -> list[Path]:
+    # Staging starts only after the original PDF is committed. Once a
+    # session is discarded, unrelated tmp*.json files must stay invisible.
+    original = path / "original.pdf"
+    states = ([p for p in _temporary(path) if p.suffix == ".json"]
+              if not _linked(original) and original.is_file() else [])
+    committed = path / "review.json"
+    if not _linked(committed) and committed.is_file():
+        states.append(committed)
+    return sorted(states, key=lambda p: (p.stat().st_mtime_ns, p != committed), reverse=True)
+
+
 def candidates(folder: Path) -> list[Path]:
-    """Return only app-created session names. Claim the lock before showing any."""
+    """Discovery is advisory. Always recheck after claiming the OS lock."""
     found = []
-    if folder.is_dir():
+    if folder.is_dir() and not _linked(folder):
         for path in folder.iterdir():
-            if re.fullmatch("[0-9a-f]{32}", path.name) and path.is_dir() and not _linked(path):
-                try:
-                    found.append(((path / "review.json").stat().st_mtime, path))
-                except FileNotFoundError:
-                    continue
+            if not re.fullmatch("[0-9a-f]{32}", path.name) or _linked(path) or not path.is_dir():
+                continue
+            try:
+                states = _states(path)
+                if states:
+                    found.append((states[0].stat().st_mtime_ns, path))
+                elif not _linked(path / "active.lock") and (path / "active.lock").is_file():
+                    # A stop during initial PDF staging or after removal of
+                    # the last JSON leaves no edits. Recheck under the lock.
+                    session = Session(path)
+                    try:
+                        session.acquire()
+                        if not _states(path):
+                            session.discard()
+                    except (OSError, UserError):
+                        pass  # In use, linked, or temporarily unavailable.
+                    finally:
+                        session.release()
+            except FileNotFoundError:
+                continue  # Another window completed its save during discovery.
     return [path for _, path in sorted(found, reverse=True)]
 
 
@@ -79,12 +117,13 @@ class Session:
         self.state = path / "review.json"
         self.original = path / "original.pdf"
         self.lock = None
+        self.fell_back = False
 
     def acquire(self) -> None:
         if self.lock is not None:
             return
-        if _linked(self.path) or _linked(self.path / "active.lock"):
-            raise ValueError("復元用フォルダーがリンクになっています。")
+        if any(_linked(p) for p in (self.path, self.path / "active.lock", self.state, self.original)):
+            raise UserError("復元用フォルダーがリンクになっています。")
         handle = (self.path / "active.lock").open("a+b")
         try:
             if os.name == "nt":
@@ -104,17 +143,37 @@ class Session:
             self.lock.close()
             self.lock = None
 
+    def _clear_staging(self) -> None:
+        for tmp in _temporary(self.path):
+            if tmp.name.startswith("tmp"):
+                # Older releases used a generic prefix. Only unlink a
+                # recognizable record, never an unidentified lookalike.
+                if tmp.suffix != ".json":
+                    continue
+                try:
+                    data = load_json(tmp.read_bytes())
+                    if data.get("version") != 1 or "draft" not in data:
+                        continue
+                    decode_record(data.get("record"))
+                except (ValueError, RecursionError):
+                    continue
+            tmp.unlink(missing_ok=True)
+
     def discard(self) -> None:
-        # Remove the commit marker first. Never recursively remove files
-        # or follow paths from recovered JSON, including the manuscript name.
         if self.lock is None:
             return
-        # On failure keep the lock until the next retry or shutdown.
+        # Remove staged records before the committed one. A stop at any
+        # boundary must not resurrect an older draft or strand the lock.
+        self._clear_staging()
         self.state.unlink(missing_ok=True)
         self.original.unlink(missing_ok=True)
         self.release()
         (self.path / "active.lock").unlink(missing_ok=True)
-        self.path.rmdir()
+        try:
+            self.path.rmdir()
+        except OSError as exc:
+            if exc.errno != errno.ENOTEMPTY and getattr(exc, "winerror", None) != 145:
+                raise  # Unrecognized files remain untouched.
 
     def write(self, snapshot: Snapshot) -> None:
         if self.lock is None:
@@ -122,42 +181,64 @@ class Session:
             self.acquire()
         project = snapshot.project
         if not self.original.exists():
-            with _atomic_output(self.original) as tmp:
+            with _atomic_output(self.original, prefix="rp_pending_") as tmp:
                 tmp.write_bytes(project.pdf)
         data = {"version": 1, "record": asdict(project.record), "display_points": True,
                 "view": asdict(project.view) if project.view else None,
                 "draft": asdict(snapshot.draft) if snapshot.draft else None}
-        with _atomic_output(self.state) as tmp:
+        with _atomic_output(self.state, prefix="rp_pending_") as tmp:
             tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self._clear_staging()
+
+    def latest(self) -> Path | None:
+        if self.lock is None:
+            return None
+        return next(iter(_states(self.path)), None)
 
     def title(self) -> str:
-        try:
-            if not _linked(self.state):
-                name = json.loads(self.state.read_bytes())["record"]["pdf_relpath"]
+        for state in _states(self.path) if self.lock else ():
+            try:
+                name = load_json(state.read_bytes())["record"]["pdf_relpath"]
                 return Path(name).name[:96]
-        except (ValueError, TypeError, KeyError, RecursionError):
-            pass
+            except (ValueError, TypeError, KeyError, RecursionError):
+                continue
         return "原稿名不明"
 
     def read(self) -> Snapshot:
-        if self.lock is None or _linked(self.state) or _linked(self.original):
-            raise ValueError("復元用ファイルを確認できません。")
-        data = json.loads(self.state.read_bytes())
-        if data["version"] != 1:
-            raise ValueError("このバージョンのバックアップには対応していません。")
-        record = decode_record(data["record"])
+        if self.lock is None or _linked(self.original) or _linked(self.state):
+            raise UserError("復元用ファイルを確認できません。")
+        # Keep the committed file unchanged until the next successful write.
+        # Validate against the actual PDF before preferring a pending draft.
+        pdf = self.original.read_bytes()
+        for index, path in enumerate(_states(self.path)):
+            try:
+                data = load_json(path.read_bytes())
+                if path != self.state and "draft" not in data:
+                    continue  # Not a checkpoint written by this application.
+                snapshot = self._decode(data, pdf)
+            except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+                continue
+            self.fell_back = index > 0
+            return snapshot
+        raise UserError("復元できる記録を確認できません。バックアップを残しました。")
+
+    @staticmethod
+    def _decode(data: dict, pdf: bytes) -> Snapshot:
+        if (type(data.get("version")) is not int or data["version"] != 1
+                or type(data.get("display_points", False)) is not bool):
+            raise UserError("このバージョンのバックアップには対応していません。")
+        record = decode_record(data.get("record"))
         check_source_name(record.pdf_relpath)
         legacy = data.get("display_points") is not True
-        project = Project(self.original.read_bytes(), record, view=ViewState.decode(data.get("view")),
-                          legacy_units=legacy)
+        project = Project(pdf, record, view=ViewState.decode(data.get("view")), legacy_units=legacy)
         draft = None
-        if data.get("draft") is not None:
-            draft = decode_record(dict(data["record"], comments=[data["draft"]])).comments[0]
-            with project.open_document() as doc:
+        with project.open_document() as doc:
+            if data.get("draft") is not None:
+                draft = decode_record(dict(data["record"], comments=[data["draft"]])).comments[0]
                 project.validate_draft(doc, draft, legacy_units=legacy)
-            existing = next((p for p in record.comments if p.id == draft.id), None)
-            if existing and replace(draft, text=existing.text, color=existing.color) != existing:
-                raise ValueError("下書きと元のコメントの位置が一致しません。")
+                existing = next((p for p in record.comments if p.id == draft.id), None)
+                if existing and replace(draft, text=existing.text, color=existing.color) != existing:
+                    raise UserError("下書きと元のコメントの位置が一致しません。")
         return Snapshot(project, draft)
 
 

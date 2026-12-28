@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from copy import deepcopy
+from dataclasses import dataclass
 
 from packages.review.record import CommentPin
 
@@ -38,10 +39,10 @@ class CommentHistory:
                new: CommentPin | None) -> bool:
         if old == new:
             return False
-        # Range edits replace TextSelection as a unit. Never mutate a saved
-        # rectangle list, since snapshots share it with the original pin.
+        # Isolate mutable rectangle lists on both entry and replay. The
+        # live pin keeps its identity for open editor and search references.
         step = _Change(len(pins) if old is None else pins.index(old),
-                       replace(old) if old else None, replace(new) if new else None)
+                       deepcopy(old), deepcopy(new))
         if self._saved is not None and self._saved > self._cursor:
             self._saved = None
         del self._changes[self._cursor:]
@@ -61,11 +62,11 @@ class CommentHistory:
         if new is None:
             del pins[step.index]
         elif old is None:
-            pins.insert(step.index, replace(new))
+            pins.insert(step.index, deepcopy(new))
         else:
             pin = pins[step.index]
             pin.text, pin.color = new.text, new.color
             pin.page, pin.pdf_x, pin.pdf_y = new.page, new.pdf_x, new.pdf_y
-            pin.selection = new.selection
+            pin.selection = deepcopy(new.selection)
         self._cursor += 1 if redo else -1
         return True

@@ -10,6 +10,7 @@ import fitz
 from packages.review.cancellation import ExportCancelled, checkpoint
 
 # Fit in the existing right margin, clear of the comment's link and TeX box.
+MARGIN = 36
 SIZE = 16
 GAP = 5
 CENTER = GAP + SIZE / 2
@@ -20,6 +21,32 @@ _TICK = b"\nq .01 .31 .32 RG 2 w 1 J 1 j 3 8 m 7 4 l 13 12 l S Q\n"
 
 class UnreadableOutput(ValueError):
     """Do not interpret a failed inspection as an unchecked PDF."""
+
+
+class AmbiguousChecks(UnreadableOutput):
+    """A checked field resembles an altered ReviewPapers progress box."""
+
+
+def _progress_box(page: fitz.Page, widget: fitz.Widget) -> bool:
+    # A manuscript can have an unrelated RP_done_1. Check the accessible
+    # name separately, then use our original vector tick or margin placement
+    # to recognize boxes rewritten by a viewer. Never trust the name alone.
+    name = re.fullmatch(r"RP_done_([1-9][0-9]*)_*", widget.field_name or "")
+    label = re.fullmatch(r"コメント([1-9][0-9]*)を修正済みにする", widget.field_label or "")
+    if name and label and name[1] == label[1]:
+        return True
+    kind, ref = page.parent.xref_get_key(widget.xref, "AP/N/Yes")
+    original = kind == "xref" and (page.parent.xref_stream(int(ref.split()[0])) or b"").endswith(_TICK)
+    rect = widget.rect
+    in_margin = (abs(rect.width - SIZE) < 0.5 and abs(rect.height - SIZE) < 0.5
+                 and abs(page.rect.width - rect.x0 - (MARGIN - GAP)) < 0.5)
+    if (name or label) and (original or in_margin) and not (name and label):
+        return True
+    # Some editors regenerate appearances and strip both names. The
+    # printed progress header over the right-hand column then remains.
+    if label or original or (in_margin and (name or page.search_for("修正済"))):
+        raise AmbiguousChecks("修正済みの可能性があるチェック欄を識別できませんでした。")
+    return False
 
 
 def checked_count(path: Path) -> int:
@@ -34,21 +61,13 @@ def checked_count(path: Path) -> int:
             for page in doc:
                 checkpoint()
                 for widget in page.widgets(types=[fitz.PDF_WIDGET_TYPE_CHECKBOX]):
-                    name = widget.field_name or ""
-                    match = re.fullmatch(r"RP_done_([1-9][0-9]*)_*", name)
-                    if not match:
-                        continue
-                    # A manuscript may itself have a similarly named form.
-                    # Prefer our accessible label; some viewers remove it.
-                    label = widget.field_label
-                    if label and label != f"コメント{match[1]}を修正済みにする":
-                        continue
                     # Some viewers update only the displayed state (/AS)
                     # or the form value (/V). Protect either sign of a tick.
                     kind, state = doc.xref_get_key(widget.xref, "AS")
                     if (widget.field_value not in (None, False, "", "Off", "/Off")
                             or (kind == "name" and state != "/Off")):
-                        checked.add(name)
+                        if _progress_box(page, widget):
+                            checked.add(widget.xref)
             return len(checked)
     except (OSError, UnreadableOutput, ExportCancelled):
         raise

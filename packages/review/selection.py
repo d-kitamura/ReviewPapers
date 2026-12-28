@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import fitz
 
+from packages.review.errors import UserError
 from packages.review.geometry import display_matrix
 from packages.review.record import CommentPin, TextSelection
 
@@ -165,7 +166,7 @@ class PageText:
         ends = old.endpoints(selection, original_boxes=oversized)
         if matched is not None:
             if ends is not None and page.rotation_matrix != display_matrix(page):
-                raise ValueError("新旧の座標で同じ文字列が別の位置にあります。元のファイルを保管してください。")
+                raise UserError("新旧の座標で同じ文字列が別の位置にあります。元のファイルを保管してください。")
             return selection
         if ends is not None:
             # Clipping may remove entire glyphs. Match geometry, not indices.
@@ -176,7 +177,7 @@ class PageText:
             found = self.endpoints(moved, original_boxes=True)
             if found is not None:
                 return self.select(*found)
-        raise ValueError("特殊な座標単位の原稿で選択範囲を特定できません。元のファイルを保管してください。")
+        raise UserError("特殊な座標単位の原稿で選択範囲を特定できません。元のファイルを保管してください。")
 
     def select(self, start: Position, end: Position) -> TextSelection:
         """Include both end characters, even on a short or reversed drag."""

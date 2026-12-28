@@ -8,6 +8,8 @@ import math
 
 import fitz
 
+from packages.review.errors import UserError
+
 
 def display_matrix(page: fitz.Page) -> fitz.Matrix:
     """Rotate MuPDF's extracted text boxes (already measured in physical pt).
@@ -37,7 +39,7 @@ def user_unit(page: fitz.Page) -> float:
             return unit
     except ValueError:
         pass
-    raise ValueError(f"原稿のp. {page.number + 1}の座標単位が不正です。原稿を確認してください。")
+    raise UserError(f"原稿のp. {page.number + 1}の座標単位が不正です。原稿を確認してください。")
 
 
 @dataclass(frozen=True)

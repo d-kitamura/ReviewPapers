@@ -60,10 +60,12 @@ class ProtectionTests(unittest.TestCase):
     def window(self):
         app = ReviewApp.__new__(ReviewApp)
         app.root, app.editor, app.history = Mock(), Mock(), Mock()
+        app.history.dirty = True
+        app.history.mark_saved.side_effect = lambda: setattr(app.history, "dirty", False)
         app.editor.resume_if_open.return_value = False
         app.project, app.record = self.project, self.project.record
         app.work_path = None
-        app.busy, app.dirty = False, True
+        app.busy = False
         app._checkpoint = app._refresh = app._current_view = Mock(return_value=None)
         app._run = lambda message, run, done, **kw: done(run())
         return app

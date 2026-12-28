@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 
 import fitz
 
+from packages.review import texrender
 from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
@@ -192,7 +193,7 @@ class SpreadTests(unittest.TestCase):
         self.pins = [new_comment_pin(0, 100, 120, "First\nsecond line"),
                      new_comment_pin(0, 140, 180, r"Inline $\bm{x}_i$", color="blue"),
                      new_comment_pin(0, 175, 190, "Last")]
-        with patch("packages.review.reportpdf.texrender.render_formula", side_effect=ValueError("test")):
+        with patch("packages.review.reportpdf.texrender.render_formula", side_effect=texrender.TeXRenderError("test")):
             for options, offset, index in [({}, A4_W, 0), ({"two_up": False}, 0, 1)]:
                 page = self.publish(allow_raw=True, **options)[index]
                 if offset:
@@ -251,7 +252,7 @@ class SpreadTests(unittest.TestCase):
     def test_private_formula_diagnostic_is_omitted_and_source_is_kept(self):
         self.pins = [new_comment_pin(0, 100, 140, "Inline $x$")]
         with patch("packages.review.reportpdf.texrender.render_formula",
-                   side_effect=ValueError("W" * 120 + " end")):
+                   side_effect=texrender.TeXRenderError("W" * 120 + " end")):
             page = self.publish(allow_raw=True)[0]
         self.assertNotIn("WW", page.get_text())
         self.assertNotIn("end", page.get_text())

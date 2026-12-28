@@ -50,8 +50,9 @@ class ReturnTests(unittest.TestCase):
         app.project = self.project
         app.record = self.project.record
         app.busy = False
-        app.dirty = True
         app.history = Mock()
+        app.history.dirty = True
+        app.history.mark_saved.side_effect = lambda: setattr(app.history, "dirty", False)
         app._checkpoint = app._refresh = Mock()
         app._current_view = Mock(return_value=None)
         app._run = lambda _, start, done, **options: done(start())
@@ -88,7 +89,7 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(self.out.read_bytes(), b"another save")
         self.assertEqual(set(self.base.iterdir()), {self.input, self.out})
 
-    def test_protect_value_or_visible_appearance_and_ignore_unrelated_fields(self):
+    def test_protect_value_or_visible_appearance_and_renamed_fields(self):
         self.project.publish(self.other)
         with fitz.open(self.other) as doc:
             page = doc[0]
@@ -97,9 +98,83 @@ class ReturnTests(unittest.TestCase):
             doc.xref_set_key(b.xref, "AS", "/Yes")
             doc.xref_set_key(b.xref, "T", "(RP_done_2_)")
             doc.xref_set_key(c.xref, "AS", "/Yes")
+            # Renaming a real ReviewPapers field must not bypass protection.
             doc.xref_set_key(c.xref, "T", "(unrelated)")
             doc.save(self.out)
-        self.assertEqual(pdfchecks.checked_count(self.out), 2)
+        self.assertEqual(pdfchecks.checked_count(self.out), 3)
+
+
+    @patch("packages.review.decisions.publish_copy", return_value=True)
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_altered_checked_fields_are_protected_or_saved_as_a_copy(self, choose, copy):
+        for mode in (True, False):
+            self.project.publish(self.other, two_up=mode)
+            with fitz.open(self.other) as doc:
+                page = doc[0 if mode else 1]
+                a, b, c = list(page.widgets())
+                doc.xref_set_key(a.xref, "V", "/Yes")
+                doc.xref_set_key(a.xref, "TU", "(changed)")
+                doc.xref_set_key(b.xref, "AS", "/Yes")
+                doc.xref_set_key(b.xref, "T", "(changed)")
+                doc.save(self.out)
+                self.assertEqual(pdfchecks.checked_count(self.out), 2)
+                c.field_value = True
+                c.update()
+                doc.xref_set_key(c.xref, "TU", "(changed)")
+                doc.xref_set_key(c.xref, "T", "(changed again)")
+                doc.save(self.out)
+            before = self.out.read_bytes()
+            with self.assertRaises(pdfchecks.AmbiguousChecks):
+                self.project.publish(self.out)
+            self.other.unlink()
+            choose.side_effect = [str(self.out), str(self.other)]
+            self.app()._publish(two_up=mode)
+            self.assertEqual(self.out.read_bytes(), before)
+            self.assertEqual(pdfchecks.checked_count(self.other), 0)
+            self.other.unlink()
+        self.assertEqual(copy.call_count, 2)
+
+    @patch("packages.review.app.messagebox.showerror")
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_wrong_extensions_identify_operation_and_do_not_leak_paths(self, choose, show):
+        choose.return_value = str(self.base / "PRIVATE.bad")
+        app = self.app()
+        app.work_path = None
+        for operation, expected in ((app._save, ".rps"), (app._publish, ".pdf")):
+            operation()
+            title, message = show.call_args.args
+            self.assertIn(expected, message)
+            self.assertNotIn("開け", title)
+            self.assertTrue(app.dirty)
+        self.assertFalse(Path(choose.return_value).exists())
+        self.assertNotIn("PRIVATE", messages.read_notice(ValueError("PRIVATE。")).message)
+
+    @patch("packages.review.decisions.check_math")
+    @patch("packages.review.decisions.save_problem", return_value="cancel")
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_math_io_is_not_a_request_to_publish_literal_source(self, choose, problem, check):
+        choose.return_value = str(self.out)
+        self.pins[0].text = "$x$"
+        for error, word in [(OSError(errno.ENOSPC, "PRIVATE"), "空き容量"),
+                            (PermissionError("PRIVATE"), "権限")]:
+            with patch.object(texrender, "render_formula", side_effect=error):
+                self.app()._publish()
+            notice = problem.call_args.args[1]
+            self.assertIn(word, notice.message)
+            self.assertNotIn("PRIVATE", notice.message)
+            self.assertFalse(self.out.exists())
+        check.assert_not_called()
+
+    def test_native_tex_io_errors_are_classified_before_shortening_logs(self):
+        for line, expected in [("No space left on device (os error 112)", OSError),
+                               ("Access is denied. (os error 5)", texrender.TeXEnvironmentError)]:
+            failure = Mock(returncode=1, stdout="", stderr=line + "\n" + "detail\n" * 15)
+            with patch.object(texrender, "_compile", return_value=failure), \
+                    patch.object(texrender, "_compiler", return_value=(["test"], None)), \
+                    self.assertRaises(expected) as caught:
+                texrender.render_formula("$x$", str(self.base))
+            if expected is OSError:
+                self.assertTrue(messages.space_error(caught.exception))
 
     def test_unreadable_destination_remains_untouched(self):
         self.out.write_bytes(b"%PDF-1.7 damaged")

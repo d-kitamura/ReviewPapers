@@ -7,6 +7,7 @@ import unittest
 
 import fitz
 
+from packages.review import pdfchecks
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
 from packages.review.reportpdf import A4_H, A4_W, MARGIN
@@ -146,6 +147,7 @@ class CompletionTests(unittest.TestCase):
             self.assertNotEqual(listing.first_widget.field_name, paper.first_widget.field_name)
             self.assertEqual(paper.first_widget.field_value, "Yes")
             self.assertEqual(listing.first_widget.field_value, "Off")
+        self.assertEqual(pdfchecks.checked_count(self.publish(False)), 0)
         self.verify_fields(self.publish(True), [[1], [], []])
 
     def test_unmarked_paper_has_no_form_or_instructions(self):

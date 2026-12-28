@@ -11,6 +11,7 @@ from tkinter import font
 from PIL import Image, ImageTk
 
 from packages.review import style, texrender
+from packages.review.errors import space_error
 from packages.review.record import COLORS, CommentPin
 
 HOVER_MS = 500
@@ -33,6 +34,9 @@ def render_parts(text: str, scale: float, cancel: threading.Event | None = None)
         if segment.kind != "text":
             try:
                 part.image = texrender.render_formula_image(segment.source, scale=scale)
+            except OSError as exc:
+                part.error = ("数式用の一時フォルダの空き容量が不足しています。" if space_error(exc)
+                              else "数式のプレビューを作成できません。一時フォルダの書き込み権限をご確認ください。")
             except Exception as exc:
                 part.error = str(exc)
         parts.append(part)

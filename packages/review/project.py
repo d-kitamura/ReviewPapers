@@ -12,9 +12,10 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_STORED, ZipFile
 
 from packages.review import pdfchecks, pdfview, reportpdf
+from packages.review.errors import UserError
 from packages.review.geometry import user_unit
 from packages.review.cancellation import ExportControl, checkpoint, current_export
-from packages.review.record import ReviewRecord, decode_record
+from packages.review.record import ReviewRecord, decode_record, load_json
 from packages.review.viewstate import ViewState
 from packages.review.revisions import SaveConflict, WorkRevision, same_destination, save_guard
 from packages.review.selection import PageText
@@ -25,9 +26,9 @@ FORMAT_VERSION = 1
 
 @contextmanager
 def _atomic_output(path: Path, *, expected: WorkRevision | None = None,
-                   export: ExportControl | None = None):
+                   export: ExportControl | None = None, prefix: str | None = None):
     """Keep a previous save intact even if generation or replacement fails."""
-    with NamedTemporaryFile(dir=path.parent, suffix=path.suffix, delete=False) as handle:
+    with NamedTemporaryFile(dir=path.parent, prefix=prefix, suffix=path.suffix, delete=False) as handle:
         temporary = Path(handle.name)
     try:
         yield temporary
@@ -45,7 +46,7 @@ def _atomic_output(path: Path, *, expected: WorkRevision | None = None,
 
 def check_source_name(name: str) -> None:
     if not isinstance(name, str) or Path(name).name != name or Path(name).suffix.lower() != ".pdf":
-        raise ValueError("原稿名が不正です。拡張子が .pdf の原稿を選択してください。")
+        raise UserError("原稿名が不正です。拡張子が .pdf の原稿を選択してください。")
 
 
 def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None,
@@ -57,21 +58,21 @@ def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None,
         if (not isinstance(pin.id, str) or not pin.id or pin.id in seen
                 or not isinstance(pin.text, str) or not isinstance(pin.page, int)
                 or not 0 <= pin.page < len(sizes)):
-            raise ValueError("コメントの番号、本文またはページが不正です。")
+            raise UserError("コメントの番号、本文またはページが不正です。")
         seen.add(pin.id)
         width, height = sizes[pin.page]
         if not (0 <= pin.pdf_x <= width and 0 <= pin.pdf_y <= height):
-            raise ValueError("原稿の外にコメントがあります。原稿の版をご確認ください。")
+            raise UserError("原稿の外にコメントがあります。原稿の版をご確認ください。")
         if not pin.selection:
             continue
         selection = pin.selection
         if not isinstance(selection.text, str) or not selection.rects:
-            raise ValueError("選択した文字列が不正です。")
+            raise UserError("選択した文字列が不正です。")
         oversized = False
         for x0, y0, x1, y1 in selection.rects:
             if not (all(math.isfinite(v) for v in (x0, y0, x1, y1))
                     and x0 < x1 and y0 < y1 and x0 < width and y0 < height and x1 > 0 and y1 > 0):
-                raise ValueError("選択範囲が原稿と一致しません。")
+                raise UserError("選択範囲が原稿と一致しません。")
             # Preserve v1's tolerance for previously accepted work files.
             oversized |= x1 - x0 > width + 2 or y1 - y0 > height + 2
         # A pre-1.0.2 selection may be on the page yet offset by a whole
@@ -84,14 +85,14 @@ def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None,
                 continue
         if oversized:
             if recover_from is None:
-                raise ValueError("選択範囲が原稿と一致しません。")
+                raise UserError("選択範囲が原稿と一致しません。")
             text = PageText(recover_from[pin.page])
             ends = text.endpoints(selection, original_boxes=True)
             if ends is None:
-                raise ValueError("選択範囲が原稿と一致しません。")
+                raise UserError("選択範囲が原稿と一致しません。")
             clipped = text.select(*ends)
             if clipped.text != selection.text or text.endpoints(clipped) != ends:
-                raise ValueError("選択範囲を特定できません。元の作業ファイルを保管してください。")
+                raise UserError("選択範囲を特定できません。元の作業ファイルを保管してください。")
             pin.selection = clipped
             repaired = True
     return repaired
@@ -135,13 +136,17 @@ class Project:
         # stores uncompressed members, so an archive cannot expand on read.
         with path.open("rb") as stream, ZipFile(stream) as archive:
             for name in ("review.json", "original.pdf"):
+                if archive.namelist().count(name) != 1:
+                    raise UserError("作業ファイルに必要なデータの欠落または重複があります。元のファイルを保管してください。")
                 info = archive.getinfo(name)
                 if info.compress_type != ZIP_STORED or info.file_size != info.compress_size:
-                    raise ValueError("作業ファイルの保存形式が異なります。")
-            data = json.loads(archive.read("review.json"))
-            if data.get("version") != FORMAT_VERSION:
-                raise ValueError("このバージョンの作業ファイルには対応していません。")
-            record = decode_record(data["record"])
+                    raise UserError("作業ファイルの保存形式が異なります。")
+            data = load_json(archive.read("review.json"))
+            if type(data.get("version")) is not int or data["version"] != FORMAT_VERSION:
+                raise UserError("このバージョンの作業ファイルには対応していません。")
+            if not isinstance(data.get("display_points", False), bool):
+                raise UserError("作業ファイルの座標単位が不正です。")
+            record = decode_record(data.get("record"))
             check_source_name(record.pdf_relpath)
             project = cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
             project.legacy_units = data.get("display_points") is not True
@@ -152,9 +157,9 @@ class Project:
         doc = pdfview.open_pdf(self.pdf)
         try:
             if doc.needs_pass:
-                raise ValueError("パスワード付きのPDFは開けません。パスワードのない原稿を選んでください。")
+                raise UserError("パスワード付きのPDFは開けません。パスワードのない原稿を選んでください。")
             if not doc.is_pdf or not len(doc):
-                raise ValueError("1ページ以上のPDFを指定してください。")
+                raise UserError("1ページ以上のPDFを指定してください。")
             dimensions = []
             unit_pages = set()
             for page in doc:
@@ -187,10 +192,10 @@ class Project:
 
     def save(self, path: Path, *, expected: WorkRevision | None = None) -> None:
         if path.suffix.lower() != EXTENSION:
-            raise ValueError(f"途中保存の拡張子は {EXTENSION} を指定してください。")
+            raise UserError(f"途中保存の拡張子は {EXTENSION} を指定してください。")
         check_source_name(self.record.pdf_relpath)
         if self.source_path and same_destination(self.source_path, path):
-            raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
+            raise UserError("原稿の上書きを防ぐため、別の保存先を指定してください。")
         # Direct API callers may not have opened a viewer. Validate the same
         # immutable PDF once; never share the viewer's fitz document.
         if not self._sizes:
@@ -199,10 +204,10 @@ class Project:
             expected = expected or WorkRevision.current(path)
             with self.open_document():
                 pass
-        _check_annotations(self._sizes, self.record)
-        baseline = self.save_baseline(path) or expected or WorkRevision.current(path)
         data = {"version": FORMAT_VERSION, "record": asdict(self.record)}
-        decode_record(data["record"])
+        validated = decode_record(data["record"])
+        _check_annotations(self._sizes, validated)
+        baseline = self.save_baseline(path) or expected or WorkRevision.current(path)
         if self._unit_pages:
             # Optional v1 hint. A new selection may legitimately be ambiguous
             # (duplicated text layers) and should not undergo legacy repair.
@@ -230,13 +235,13 @@ class Project:
         """Return problems for a decision before creating or replacing any PDF."""
         checkpoint()
         if path.suffix.lower() != ".pdf":
-            raise ValueError("発行先には拡張子 .pdf を指定してください。")
+            raise UserError("発行先には拡張子 .pdf を指定してください。")
         # After a portable file has moved, the original absolute path may
         # be unknown. Protect identical originals regardless of their name.
         if ((self.source_path and same_destination(self.source_path, path))
                 or (path.exists() and path.stat().st_size == len(self.pdf)
                     and path.read_bytes() == self.pdf)):
-            raise ValueError("原稿の上書きを防ぐため、別の保存先を指定してください。")
+            raise UserError("原稿の上書きを防ぐため、別の保存先を指定してください。")
         # Reusing typesetting must not authorize replacing a newly arrived
         # file. A new path, on the other hand, gets its own baseline.
         if approved and approved.destination and approved.destination.matches_path(path):

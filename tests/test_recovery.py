@@ -380,9 +380,49 @@ class RecoveryGuiTests(RecoveryFixture):
         with patch.object(app.backup.session, "write", side_effect=OSError("disk full")):
             app._checkpoint()
             self.wait()
-        self.assertIn("バックアップ失敗", app.save_status["text"])
+        self.assertIn("バックアップ失敗", app.backup_warning["text"])
+        self.assertIn("途中保存", app.backup_warning["text"])
+        self.assertTrue(app.backup_warning.winfo_ismapped())
         self.assertTrue(app.dirty)
         app._checkpoint()
         self.wait()
         self.assertFalse(app.backup_failed)
+        self.assertFalse(app.backup_warning.winfo_ismapped())
         self.assertEqual(app.backup.session.read().project.record, app.record)
+
+    def test_backup_warning_fits_minimum_width_even_with_scaled_fonts(self):
+        app = self.app
+        app._start(self.project, imported=True)
+        self.wait()
+        self.root.wm_state("normal")
+        self.root.minsize(720, 460)
+        self.root.geometry("720x460")
+        app.backup_failed = True
+        app._save_indicator()
+        for size in (10, 20):
+            app.backup_warning.configure(font=("Yu Gothic UI", size))
+            self.root.update()
+            label = app.backup_warning
+            self.assertTrue(label.winfo_ismapped())
+            self.assertLessEqual(label.winfo_reqwidth(), label.winfo_width())
+            self.assertLessEqual(label.winfo_reqheight(), label.winfo_height())
+            self.assertLessEqual(label.winfo_rootx() + label.winfo_width(),
+                                 self.root.winfo_rootx() + self.root.winfo_width())
+            self.assertIn("途中保存", label["text"])
+        app._cleanup_failed = True
+        app._save_indicator()
+        self.assertIn("削除", label["text"])
+
+    @patch("packages.review.app.messagebox.askyesnocancel", return_value=True)
+    @patch("packages.review.app.messagebox.showwarning")
+    def test_partial_update_falls_back_with_notice(self, warning, ask):
+        session = self.backup(None)
+        (session.path / "rp_pending_12345678.json").write_bytes(b"{")
+        session.release()
+        self.app.offer_recovery()
+        self.wait()
+        self.assertIn("中断", ask.call_args.args[1])
+        self.assertIn("前回分", warning.call_args.args[0])
+        self.assertTrue(self.app.dirty)
+        self.assertEqual(self.app.record.comments, [self.pin])
+        self.assertTrue(session.state.exists())

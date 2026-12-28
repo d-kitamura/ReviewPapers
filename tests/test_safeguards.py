@@ -45,10 +45,11 @@ class DocumentTests(unittest.TestCase):
         app.editor = Mock()
         app.editor.resume_if_open.return_value = False
         app.status = Mock()
-        app.dirty = True
         app.project = self.project
         app.record = self.project.record
         app.history = Mock()
+        app.history.dirty = True
+        app.history.mark_saved.side_effect = lambda: setattr(app.history, "dirty", False)
         app._refresh = app._checkpoint = app._current_view = Mock(return_value=None)
         app._run = lambda _, start, done, **kw: done(start())
         app.work_path = self.work
@@ -127,7 +128,7 @@ class DocumentTests(unittest.TestCase):
                 previous.new_page()
                 original = previous.tobytes()
             self.out.write_bytes(original)
-            with patch.object(texrender, "render_formula", side_effect=ValueError("PRIVATE")) as render:
+            with patch.object(texrender, "render_formula", side_effect=texrender.TeXRenderError("PRIVATE")) as render:
                 plan = self.project.publish(self.out, two_up=mode)
                 self.assertEqual([(i.number, i.page, i.pin_id) for i in plan.issues],
                                  [(2, 0, pins[2].id), (3, 1, pins[1].id)])

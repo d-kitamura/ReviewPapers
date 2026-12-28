@@ -12,6 +12,7 @@ content-addressed cache files that can always be regenerated.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -28,6 +29,7 @@ import fitz
 from PIL import Image
 
 from packages.review.cancellation import checkpoint
+from packages.review.errors import UserError, space_error
 
 SegmentKind = Literal["text", "inline_math", "display_math"]
 _RENDERER_VERSION = "1"
@@ -46,6 +48,10 @@ class TeXSyntaxError(ValueError):
 
 class TeXRenderError(RuntimeError):
     """Raised when Tectonic cannot render a valid formula fragment."""
+
+
+class TeXEnvironmentError(TeXRenderError, UserError):
+    """An installation or cache problem that editing the equation cannot fix."""
 
 
 @dataclass(frozen=True)
@@ -184,7 +190,7 @@ def _compiler(cache: Path) -> tuple[list[str], dict[str, str] | None]:
         for path in (executable, bundle, font_config):
             if not path.is_file():
                 # Never try an online bundle or another executable on this PC.
-                raise TeXRenderError(
+                raise TeXEnvironmentError(
                     f"{path.name} がありません。配布ZIPをフォルダごと展開し直してください。")
         env = os.environ.copy()
         env["TECTONIC_CACHE_DIR"] = str((cache / "tectonic").resolve())
@@ -197,7 +203,7 @@ def _compiler(cache: Path) -> tuple[list[str], dict[str, str] | None]:
 
     executable = shutil.which("tectonic")
     if not executable:
-        raise TeXRenderError(
+        raise TeXEnvironmentError(
             "Tectonicが見つかりません。ReviewPapersフォルダで pixi install を実行してください。"
         )
     return [executable, "-X", "compile", "--untrusted"], None
@@ -297,11 +303,19 @@ def render_formula(source: str, cache_dir: str | None = None,
                     creationflags=creationflags,
                 )
             except subprocess.TimeoutExpired as exc:
-                raise TeXRenderError("数式のコンパイルが時間切れになりました。") from exc
+                raise TeXEnvironmentError("数式のコンパイルが時間切れになりました。") from exc
             except OSError as exc:
-                raise TeXRenderError(f"数式処理を起動できませんでした。{exc}") from exc
+                if space_error(exc):
+                    raise
+                raise TeXEnvironmentError("数式処理を起動できませんでした。実行権限とインストール先をご確認ください。") from exc
             generated_pdf = output_dir / "formula.pdf"
             if completed.returncode != 0 or not generated_pdf.exists():
+                diagnostics = (completed.stderr or "") + "\n" + (completed.stdout or "")
+                if space_error(diagnostics):
+                    raise OSError(errno.ENOSPC, "数式用の一時フォルダの空き容量が不足しています。")
+                if re.search(r"permission denied|access is denied|os error (?:5|13)\b|アクセスが拒否",
+                             diagnostics, re.I):
+                    raise TeXEnvironmentError("数式処理に必要なファイルの読み書き権限をご確認ください。")
                 details = (completed.stderr or completed.stdout or "不明なTeXエラー").strip()
                 details = "\n".join(details.splitlines()[-8:])
                 raise TeXRenderError(details)
@@ -331,7 +345,9 @@ def render_formula(source: str, cache_dir: str | None = None,
         raise
     except Exception as exc:
         cached_pdf.unlink(missing_ok=True)
-        raise TeXRenderError(f"数式キャッシュを開けません: {exc}") from exc
+        if isinstance(exc, OSError):
+            raise
+        raise TeXEnvironmentError("数式キャッシュを開けません。もう一度お試しください。") from exc
     return FormulaArtifact(source, str(cached_pdf), width, height)
 
 

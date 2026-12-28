@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fitz
 
+from packages.review.errors import UserError
 from packages.review.cancellation import checkpoint
 from packages.review.geometry import user_unit
 
@@ -25,7 +26,7 @@ def _array(obj, key: str, *, required=False):
     if m.pdf_is_array(value):
         return value
     if required or not m.pdf_is_null(value):
-        raise ValueError(_ERROR)
+        raise UserError(_ERROR)
     return None
 
 
@@ -37,21 +38,21 @@ def check_source(source: fitz.Document, *, two_up: bool) -> bool:
         config = m.pdf_dict_gets(props, "D")
         groups = _array(props, "OCGs", required=True)
         if not m.pdf_is_dict(config) or not m.pdf_array_len(groups):
-            raise ValueError(_ERROR)
+            raise UserError(_ERROR)
         for i in range(m.pdf_array_len(groups)):
             group = m.pdf_array_get(groups, i)
             if (not m.pdf_is_indirect(group) or not m.pdf_is_dict(group)
                     or m.pdf_to_name(m.pdf_dict_gets(group, "Type")) != "OCG"):
-                raise ValueError(_ERROR)
+                raise UserError(_ERROR)
         # Custom intents can make a default /View review group always visible.
         intent = m.pdf_dict_gets(config, "Intent")
         if not m.pdf_is_null(intent) and not (m.pdf_is_name(intent) and m.pdf_to_name(intent) == "View"):
-            raise ValueError(_ERROR)
+            raise UserError(_ERROR)
         # Alternative configurations can override the visibility of newly
         # created groups. Do not expose rings or alter a viewer preset.
         configs = _array(props, "Configs")
         if configs is not None and m.pdf_array_len(configs):
-            raise ValueError(_ERROR)
+            raise UserError(_ERROR)
         for key in ("ON", "OFF", "Order", "RBGroups", "AS"):
             _array(config, key)
     for page in source:
@@ -62,7 +63,7 @@ def check_source(source: fitz.Document, *, two_up: bool) -> bool:
             # cannot keep a visibility condition attached to the annotation.
             for ref, _, _ in page.annot_xrefs():
                 if source.xref_get_key(ref, "OC")[0] != "null":
-                    raise ValueError(_ERROR)
+                    raise UserError(_ERROR)
     return layered
 
 
@@ -93,11 +94,11 @@ def transfer(source: fitz.Document, output: fitz.Document) -> None:
     if graft is None:
         # A blank two-up manuscript may have no content streams to import.
         if any(page.get_contents() for page in source):
-            raise ValueError(_ERROR)
+            raise UserError(_ERROR)
         graft = fitz.Graftmap(output)
     props = m.pdf_graft_mapped_object(graft.this, original)
     if not m.pdf_is_dict(props):
-        raise ValueError(_ERROR)
+        raise UserError(_ERROR)
     if m.pdf_is_dict(rings):
         config = m.pdf_dict_gets(props, "D")
         ring_config = m.pdf_dict_gets(rings, "D")

@@ -18,7 +18,8 @@ from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, record as
 from packages.review import decisions, messages, recovery
 from packages.review.cancellation import ExportControl
 from packages.review.filedrop import WelcomeDrop
-from packages.review.pdfchecks import UnreadableOutput
+from packages.review.errors import UserError
+from packages.review.pdfchecks import AmbiguousChecks, UnreadableOutput
 from packages.review.revisions import SaveConflict, SaveTargets
 from packages.review.reportpdf import ExportProgress, PreparedComments
 from packages.review.delivery import ExportStatus
@@ -95,7 +96,7 @@ class ReviewApp:
         self.work_path: Path | None = None
         self._view_cache: Path | None = None
         self._initial_view: ViewState | None = None
-        self.dirty = False
+        self.history = CommentHistory()
         self.busy = False
         self.recovery_folder = recovery_folder
         minutes = recovery.minutes(recovery_folder) if recovery_folder else recovery.DEFAULT_MINUTES
@@ -104,6 +105,8 @@ class ReviewApp:
         self._backup_timer: str | None = None
         self._backup_poll: str | None = None
         self.backup_failed = False
+        self._removing_backup = False
+        self._cleanup_failed = False
         self.color = DEFAULT_COLOR
         self.editor = CommentEditor(root, self.UI_SCALE)
         self.doc = None
@@ -130,6 +133,10 @@ class ReviewApp:
         self._selection_photos: list[ImageTk.PhotoImage] = []
         self.comment_window: tk.Toplevel | None = None
         self._welcome()
+
+    @property
+    def dirty(self) -> bool:
+        return self.history.dirty
 
     def px(self, value: int) -> int:
         return round(value * self.UI_SCALE)
@@ -188,12 +195,14 @@ class ReviewApp:
                 continue  # Another instance is still using this manuscript.
             keep_lock = False
             try:
-                if not session.state.exists():
+                latest = session.latest()
+                if latest is None:
                     continue
-                stamp = datetime.fromtimestamp(session.state.stat().st_mtime)
+                stamp = datetime.fromtimestamp(latest.stat().st_mtime)
+                hint = "書き込み中に中断されました。復元できる最新の記録を確認します。\n" if latest != session.state else ""
                 choice = messagebox.askyesnocancel(
                     "自動バックアップから復元",
-                    f"{session.title()}　{stamp:%Y/%m/%d %H:%M}\n前回の添削を復元しますか？\n\n"
+                    f"{session.title()}　{stamp:%Y/%m/%d %H:%M}\n{hint}前回の添削を復元しますか？\n\n"
                     "はい　原稿とコメント、入力中の下書きを開く\n"
                     "いいえ　このバックアップを破棄する\n"
                     "キャンセル　次回起動時まで保留する", parent=self.root)
@@ -215,6 +224,10 @@ class ReviewApp:
             # recovered session. A failed restore remains available for retry.
             def restore(snapshot: recovery.Snapshot) -> None:
                 self._start(snapshot.project, imported=True, recovered=session)
+                if session.fell_back:
+                    messagebox.showwarning("前回分を復元しました",
+                                           "最新の記録が不完全なため、その前の記録を復元しました。"
+                                           "コメントと下書きをご確認ください。", parent=self.root)
                 draft = snapshot.draft
                 if draft:
                     pin = next((p for p in self.record.comments if p.id == draft.id), None)
@@ -250,6 +263,7 @@ class ReviewApp:
                     if self.dirty or draft else None)
         if not self.backup.submit(snapshot):
             return
+        self._removing_backup = snapshot is None
         if not self._backup_poll:
             self._backup_poll = self.root.after(120, self._check_backup)
 
@@ -260,6 +274,7 @@ class ReviewApp:
             return
         self._backup_poll = None
         self.backup_failed = future.exception() is not None
+        self._cleanup_failed = self.backup_failed and self._removing_backup
         self._save_indicator()
 
     def _bind_history(self, window: tk.Toplevel | tk.Tk) -> None:
@@ -368,7 +383,6 @@ class ReviewApp:
                                 "内容を確認し、別名で途中保存してください。元のファイルは変更していません。",
                                 parent=self.root)
         self.history = CommentHistory(imported=imported or project.repaired)
-        self.dirty = self.history.dirty
         if self.recovery_folder:
             self.backup = recovery.BackupWriter(self.recovery_folder, recovered)
             self._schedule_backup()
@@ -409,6 +423,15 @@ class ReviewApp:
         for column, button in enumerate(self.actions, 1):
             gap = 1 if button is options else self.px(8)
             button.grid(row=0, column=column, rowspan=2, padx=(gap, 0), sticky="ns")
+
+        # A filename's remaining column can be just a few pixels wide.
+        # Give a failed backup a full row, independent of the normal status.
+        self.backup_warning = tk.Label(top, bg="#FFF0D6", fg="#853500", anchor="w",
+                                       justify="left", padx=8, pady=4, wraplength=self.px(540))
+        self.backup_warning.grid(row=2, column=0, columnspan=len(self.actions) + 1,
+                                 sticky="ew", pady=(self.px(6), 0))
+        self.backup_warning.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - 24)))
+        self.backup_warning.grid_remove()
 
         footer = ttk.Frame(self.root, padding=(self.px(16), self.px(8)))
         footer.pack(side="bottom", fill="x")
@@ -586,8 +609,13 @@ class ReviewApp:
 
     def _save_indicator(self) -> None:
         if self.backup_failed:
-            status = "自動バックアップ失敗　途中保存してください"
-        elif self.dirty:
+            warning = ("古いバックアップを削除できません。次回起動時に内容をご確認ください。"
+                       if self._cleanup_failed else "自動バックアップ失敗　コメントを確定し、［途中保存］で保存してください。")
+            self.backup_warning.configure(text=warning)
+            self.backup_warning.grid()
+        else:
+            self.backup_warning.grid_remove()
+        if self.dirty:
             status = "未保存の変更があります"
         elif self.work_path:
             status = f"保存済み　{self.work_path.name}"
@@ -632,7 +660,7 @@ class ReviewApp:
         def saved(conflict):
             if isinstance(conflict, ValueError):
                 messagebox.showerror("作業ファイルを保存できませんでした",
-                                     messages.read_notice(conflict).message, parent=self.root)
+                                     messages.save_notice(conflict, pdf=False).message, parent=self.root)
                 return
             if isinstance(conflict, OSError):
                 choice = self._decision(decisions.save_problem, messages.save_notice(conflict, pdf=False))
@@ -648,7 +676,6 @@ class ReviewApp:
             self.work_path = path
             self._view_cache = cache_path(path)
             self.history.mark_saved()
-            self.dirty = False
             self._checkpoint()
             self._refresh()
             if close_after:
@@ -703,7 +730,7 @@ class ReviewApp:
                             return SaveConflict("保存先の状態を確認できませんでした。")
                         return self.project.publish(path, two_up=two_up, approved=approved,
                                                     expected=expected, overwrite=overwrite, progress=events.put)
-                except (OSError, SaveConflict, UnreadableOutput) as exc:
+                except (OSError, SaveConflict, UnreadableOutput, UserError) as exc:
                     return exc
                 except Exception as exc:
                     # Native MuPDF errors are not necessarily Python OSErrors.
@@ -722,9 +749,13 @@ class ReviewApp:
                 elif choice == "overwrite":
                     start(result.prepared, result.revision)
                 return
-            if isinstance(result, SaveConflict):
+            if isinstance(result, (SaveConflict, AmbiguousChecks)):
                 if self._decision(decisions.publish_copy, str(result)):
                     self._publish(two_up=two_up, copy_of=path, prepared=approved, targets=targets)
+                return
+            if isinstance(result, UserError):
+                notice = messages.publish_notice(result)
+                messagebox.showerror(notice.title, notice.message, parent=self.root)
                 return
             if isinstance(result, Exception):
                 choice = self._decision(decisions.save_problem, messages.save_notice(result, pdf=True))
@@ -842,9 +873,8 @@ class ReviewApp:
             except Exception as exc:
                 if on_error:
                     on_error()
-                notice = messages.read_notice(exc, work=reading_work)
-                if progress is not None:
-                    notice = messages.Notice("PDFを発行できませんでした", notice.message)
+                notice = (messages.publish_notice(exc) if progress is not None
+                          else messages.read_notice(exc, work=reading_work))
                 messagebox.showerror(notice.title, notice.message, parent=self.root)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1505,7 +1535,6 @@ class ReviewApp:
     def _changed(self) -> None:
         if self.export_status:
             self.export_status.clear()
-        self.dirty = self.history.dirty
         if self.search:
             self.search.comments_changed()
         self._pin_centers = {}

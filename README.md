@@ -4,7 +4,7 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はPDFビューアーだけで、TeXソースのコピーや修正済みチェックの保存ができます。
 
-[**Windows x64版をダウンロード（v1.0.2・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.2/ReviewPapers-v1.0.2-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.2)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.0.3・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.3/ReviewPapers-v1.0.3-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.3)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
@@ -12,7 +12,7 @@
 
 ## Windowsで使い始める
 
-1. [v1.0.2のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.2) の **Assets** から、`ReviewPapers-v1.0.2-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.0.3のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.3) の **Assets** から、`ReviewPapers-v1.0.3-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -26,14 +26,16 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.2-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.3-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.0.2の変更点**　回転・切り出し・特殊な座標単位や標準的なレイヤー付きの原稿に対応しました。通常文の数学記号と回転時の範囲選択も改善しました。非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
+**v1.0.3の変更点**　自動バックアップの中断時に下書きの復元を試みます。保存に失敗したときは画面上部に対処方法を表示します。破損した作業ファイルや修正済みのPDFの上書きも防ぎます。[復元の手順](docs/user_guide.md#自動バックアップから復元する)
+
+**レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
 
 ## 添削する方へ
 
@@ -48,7 +50,7 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 | 作業ファイル `.rps` | 原稿とコメントを一緒に保存します。教員が後から添削を再開するときに使います。 |
 | コメント付きPDF | 学生に渡すファイルです。発行しても `.rps` は更新されません。 |
 
-**v0.1.0〜v0.1.16、v1.0.0〜v1.0.1からの移行**　これまでの `.rps` を **途中から再開** で開けます。元のファイルを残すには **Ctrl + Shift + S** で別名保存してください。
+**v0.1.0〜v0.1.16、v1.0.0〜v1.0.2からの移行**　これまでの `.rps` を **途中から再開** で開けます。元のファイルを残すには **Ctrl + Shift + S** で別名保存してください。
 
 ### 添削画面の例
 

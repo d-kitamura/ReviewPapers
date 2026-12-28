@@ -14,15 +14,16 @@ from typing import Optional
 import fitz
 
 from packages.review import pdfchecks, pdfhighlight, pdflayers, pdfview, texrender
+from packages.review.errors import UserError
 from packages.review.geometry import PaperTransform, drawing_space
-from packages.review.cancellation import ExportCancelled, checkpoint
+from packages.review.cancellation import checkpoint
 from packages.review.revisions import WorkRevision
 from packages.review.texlines import source_lines
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.selection import PIN_RADIUS_PT, pin_positions
 
 A4_W, A4_H = 595, 842
-MARGIN = 36
+MARGIN = pdfchecks.MARGIN
 FONT_SIZE = 11
 CODE_FONT_SIZE = 9
 SMALL_FONT_SIZE = 9
@@ -102,7 +103,7 @@ def _check_glyphs(text: str) -> None:
                 or _needs_fallback(char, _FONT_FILE)
                 and not _helvetica().has_glyph(code, fallback=True)):
             label = f"「{char}」" if char.isprintable() else ""
-            raise ValueError(f"文字{label}（U+{code:04X}）を表示できません。"
+            raise UserError(f"文字{label}（U+{code:04X}）を表示できません。"
                              "別の文字に置き換えるか、数式はTeXで入力してください。")
 
 
@@ -230,10 +231,11 @@ def _formula_run(source: str, maximum_width: float) -> dict:
             "width": artifact.width * scale,
             "height": artifact.height * scale,
         }
-    except ExportCancelled:
+    except texrender.TeXEnvironmentError:
         raise
-    except Exception as exc:
-        # An individual compiler failure should not discard other valid math.
+    except (texrender.TeXSyntaxError, texrender.TeXRenderError) as exc:
+        # Only input errors offer the option to print the literal source.
+        # Filesystem failures and cancellation must stop this export.
         return {"kind": "error", "detail": str(exc) or type(exc).__name__}
 
 
@@ -301,8 +303,8 @@ def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = N
         checkpoint()
         try:
             blocks, errors = _build_comment_blocks(pin.text or " ", LIST_WIDTH)
-        except ValueError as exc:
-            raise ValueError(f"p. {pin.page + 1} コメント{number}　{exc}") from exc
+        except UserError as exc:
+            raise UserError(f"p. {pin.page + 1} コメント{number}　{exc}") from exc
         prepared.blocks[pin.id] = blocks
         if errors:
             prepared.issues.append(FormulaIssue(pin.id, pin.page, number, "\n\n".join(errors)))
@@ -805,7 +807,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         numbered = enumerate(sorted_pins(record.comments), 1)
         for original, group in groupby(numbered, key=lambda entry: entry[1].page):
             if not 0 <= original < len(source):
-                raise ValueError("コメントに対応する原稿ページがありません。")
+                raise UserError("コメントに対応する原稿ページがありません。")
             groups[original] = list(group)
 
         if two_up:

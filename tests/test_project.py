@@ -116,14 +116,14 @@ class ProjectTests(unittest.TestCase):
 class SessionTests(unittest.TestCase):
     def setUp(self):
         self.app = ReviewApp.__new__(ReviewApp)
-        self.app.history = CommentHistory()
+        self.app.history = CommentHistory(imported=True)
+        self.app.backup_warning = Mock()
         self.app.backup = None
         self.app.backup_failed = False
         self.app.root = Mock()
         self.app.editor = Mock()
         self.app.editor.resume_if_open.return_value = False
         self.app.busy = False
-        self.app.dirty = True
         self.app.work_path = None
         self.app._initial_view = None
         self.app.page_layout = []
@@ -139,7 +139,8 @@ class SessionTests(unittest.TestCase):
         app.list_button = Mock()
         app.save_status = Mock()
         app.comment_window = None
-        for app.dirty, prefix in [(True, "* "), (False, "")]:
+        for dirty, prefix in [(True, "* "), (False, "")]:
+            app.history = CommentHistory(imported=dirty)
             ReviewApp._refresh(app)
             app.root.title.assert_called_with(f"{prefix}sample.pdf  —  ReviewPapers v{__version__}")
 
@@ -185,7 +186,7 @@ class SessionTests(unittest.TestCase):
         app._hint = Mock()
         app.color = "yellow"
         app.record.comments = []
-        app.dirty = False
+        app.history.mark_saved()
         app._open_comment_dialog(0, 10, 20)
         commit, _ = app.editor.open.call_args.args[-2:]
         commit("first", "blue")
@@ -222,7 +223,7 @@ class SessionTests(unittest.TestCase):
 
     def test_taskbar_close_cannot_discard_an_uncommitted_comment(self):
         self.app.editor.resume_if_open.return_value = True
-        self.app.dirty = False
+        self.app.history.mark_saved()
         self.app.doc = Mock()
         self.app._close()
         self.app.doc.close.assert_not_called()

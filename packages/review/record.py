@@ -5,10 +5,13 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
+import math
 import os
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional
+
+from packages.review.errors import UserError
 
 # Stable keys in work files. Both the editor and the PDF use these RGB values.
 COLORS = {
@@ -92,32 +95,86 @@ def sorted_pins(pins: list[CommentPin],
     return out
 
 
+def _unique_object(pairs: list[tuple]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise UserError("記録に同じ項目が重複しています。元のファイルを保管してください。")
+        result[key] = value
+    return result
+
+
+def load_json(source: bytes) -> dict:
+    data = json.loads(source, object_pairs_hook=_unique_object)
+    if not isinstance(data, dict):
+        raise UserError("記録の形式が不正です。元のファイルを保管してください。")
+    return data
+
+
+def _number(value) -> bool:
+    # bool is an int in Python. Neither booleans nor non-finite values
+    # describe positions, even when they happen to compare inside the page.
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _parse_pin(raw: dict) -> CommentPin:
+    if not isinstance(raw, dict):
+        raise UserError("コメントの形式が不正です。")
+    comment = raw.copy()
+    color = comment.get("color", DEFAULT_COLOR)
+    if not isinstance(color, str) or color not in COLORS:
+        raise UserError("未対応のコメント色です。")
+
+    # Legacy point comments omit selection. A damaged range must never
+    # silently turn into a point when the user saves the file again.
+    selection = comment.get("selection")
+    if selection is not None:
+        if (not isinstance(selection, dict) or not isinstance(selection.get("text"), str)
+                or not selection["text"] or not isinstance(selection.get("rects"), list)
+                or not selection["rects"]):
+            raise UserError("選択した文字列または範囲の記録が不正です。")
+        rects = []
+        for rect in selection["rects"]:
+            if (not isinstance(rect, (list, tuple)) or len(rect) != 4
+                    or not all(_number(x) for x in rect)
+                    or rect[0] >= rect[2] or rect[1] >= rect[3]):
+                raise UserError("選択範囲の座標が不正です。")
+            rects.append(tuple(rect))
+        comment["selection"] = TextSelection(selection["text"], rects)
+    try:
+        pin = CommentPin(**comment)
+    except TypeError as exc:
+        raise UserError("コメントの項目に不足または未対応の項目があります。") from exc
+    if (not isinstance(pin.id, str) or not pin.id.strip() or not isinstance(pin.text, str)
+            or type(pin.page) is not int or pin.page < 0
+            or not _number(pin.pdf_x) or not _number(pin.pdf_y)):
+        raise UserError("コメントの番号、本文、ページまたは座標が不正です。")
+    return pin
+
+
 def decode_record(data: dict) -> ReviewRecord:
-    comments = []
-    for comment in data.get("comments", []):
-        comment = dict(comment)
-        if comment.get("color", DEFAULT_COLOR) not in COLORS:
-            raise ValueError("未対応のコメント色です。")
-        # Old point comments have no selection field. JSON arrays need tuples
-        # again for the same in-memory representation as a fresh selection.
-        selection = comment.get("selection")
-        if selection and selection.get("rects"):
-            comment["selection"] = TextSelection(
-                selection["text"], [tuple(rect) for rect in selection["rects"]])
-        else:
-            comment.pop("selection", None)
-        comments.append(CommentPin(**comment))
+    if not isinstance(data, dict) or not isinstance(data.get("comments"), list):
+        raise UserError("コメント一覧が欠落しているか形式が不正です。元のファイルを保管してください。")
+    if (not all(isinstance(data.get(key), str) for key in ("target_id", "target_name", "pdf_relpath"))
+            or not all(isinstance(data.get(key, ""), str) for key in ("updated_at", "issued_at"))
+            or not _number(data.get("pdf_mtime", 0))):
+        raise UserError("原稿情報の記録が不正です。")
+    comments = [_parse_pin(item) for item in data["comments"]]
+    if len({pin.id for pin in comments}) != len(comments):
+        raise UserError("コメントの識別子が重複しています。元のファイルを保管してください。")
     known = {field.name for field in dataclasses.fields(ReviewRecord)}
     values = {key: value for key, value in data.items() if key in known and key != "comments"}
-    values["comments"] = comments
-    return ReviewRecord(**values)
+    return ReviewRecord(**values, comments=comments)
 
 
 def load_record(path: str) -> Optional[ReviewRecord]:
     if not os.path.exists(path):
         return None
-    with open(path, "r", encoding="utf-8") as handle:
-        return decode_record(json.load(handle))
+    with open(path, "rb") as handle:
+        return decode_record(load_json(handle.read()))
 
 
 def _write_atomic(path: str, record: ReviewRecord) -> None:
