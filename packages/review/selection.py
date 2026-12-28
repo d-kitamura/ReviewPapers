@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 
 import fitz
@@ -217,6 +218,39 @@ class PageText:
             texts.append("".join(char.text for char in chars))
             rects.append(tuple(rect))
         return TextSelection("\n".join(texts), rects)
+
+
+class PageTextCache:
+    """Reuse displayed coordinates for one immutable manuscript, at any zoom."""
+
+    MAX_PAGES = 3
+    MAX_CHARS = 15_000
+
+    def __init__(self, doc: fitz.Document):
+        self._doc = doc
+        self._pages: OrderedDict[int, tuple[PageText, int]] = OrderedDict()
+        self._chars = 0
+
+    def get(self, page: int) -> PageText:
+        if page in self._pages:
+            self._pages.move_to_end(page)
+            return self._pages[page][0]
+
+        text = PageText(self._doc[page])
+        count = sum(len(line.chars) for line in text.lines)
+        # The active page must remain usable even for a very dense PDF.
+        # In that case keep it alone and evict it on the next page change.
+        while self._pages and (len(self._pages) >= self.MAX_PAGES
+                               or self._chars + count > self.MAX_CHARS):
+            _, (_, removed) = self._pages.popitem(last=False)
+            self._chars -= removed
+        self._pages[page] = (text, count)
+        self._chars += count
+        return text
+
+    def clear(self) -> None:
+        self._pages.clear()
+        self._chars = 0
 
 
 def selection_anchor(selection: TextSelection) -> tuple[float, float]:

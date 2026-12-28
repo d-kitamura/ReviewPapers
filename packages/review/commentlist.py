@@ -13,6 +13,7 @@ from packages.review.record import COLORS, CommentPin, sorted_pins
 class CommentList:
     def __init__(self, root: tk.Tk, scale: float, *, can_edit: Callable[[], bool],
                  edit: Callable[[str], None], search: Callable[[], str]):
+        self._needs_refresh = True
         self.can_edit = can_edit
         self.edit = edit
         self.window = window = tk.Toplevel(root)
@@ -50,7 +51,17 @@ class CommentList:
 
         window.bind("<Control-f>", find)
 
-    def show(self) -> None:
+    def comments_changed(self, comments: list[CommentPin]) -> None:
+        # Both closing the window and choosing an item withdraw it. The
+        # main window still updates the count immediately in either case.
+        if self.window.state() == "withdrawn":
+            self._needs_refresh = True
+        else:
+            self.refresh(comments)
+
+    def show(self, comments: list[CommentPin]) -> None:
+        if self._needs_refresh:
+            self.refresh(comments)
         self.window.deiconify()
         self.window.lift()
         self.tree.focus_set()
@@ -62,6 +73,7 @@ class CommentList:
             self.tree.insert("", "end", iid=pin.id,
                              values=(number, pin.page + 1, COLORS[pin.color][0],
                                      snippet.replace("\n", " ")))
+        self._needs_refresh = False
 
     def _choose(self, _event) -> None:
         selected = self.tree.selection()

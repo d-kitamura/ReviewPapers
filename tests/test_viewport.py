@@ -8,6 +8,7 @@ import fitz
 
 from packages.review import pdfview
 from packages.review.app import ReviewApp
+from packages.review.selection import PageTextCache
 from review_support import canvas_session
 from packages.review.record import ReviewRecord
 
@@ -38,6 +39,7 @@ class ViewportTests(unittest.TestCase):
         app.zoom_percent = 100
         app._gesture = app._pointer = None
         app._text_page = app._page_text = None
+        app._text_cache = PageTextCache(app.doc)
         app._page_cache = pdfview.PageCache(app.doc)
         app._photos = {}
         app._sync_pin_pages = Mock()
@@ -63,17 +65,24 @@ class ViewportTests(unittest.TestCase):
         app._rebuild_page_layout()
         self.top = app.page_layout[1]["y0"] + 100
 
+    def scrollregion(self):
+        # Cursor changes use configure too and must not replace the last region.
+        return next(call.kwargs["scrollregion"] for call in reversed(
+            self.app.canvas.configure.call_args_list) if "scrollregion" in call.kwargs)
+
     def move_x(self, fraction):
-        width = self.app.canvas.configure.call_args.kwargs["scrollregion"][2]
+        width = self.scrollregion()[2]
         self.left = round(max(0, min(fraction * width, width - 602)))
 
     def move_y(self, fraction):
-        height = self.app.canvas.configure.call_args.kwargs["scrollregion"][3]
+        height = self.scrollregion()[3]
         self.top = round(max(0, min(fraction * height, height - 400)))
 
-    def wheel(self, delta, state=4, num="??"):
-        event = SimpleNamespace(x=167, y=175, delta=delta, state=state, num=num)
+    def wheel(self, delta, state=4, num="??", *, wait=True, x=167):
+        event = SimpleNamespace(x=x, y=175, delta=delta, state=state, num=num)
         self.assertEqual(self.app._on_mousewheel(event), "break")
+        if wait and self.app._zoom_after_id is not None:
+            self.app.canvas.after.call_args.args[1]()
 
     def test_ctrl_wheel_preserves_second_page_glyph_and_scroll_direction(self):
         app = self.app
@@ -89,6 +98,71 @@ class ViewportTests(unittest.TestCase):
         self.wheel(-120, state=0)
         app.canvas.yview_scroll.assert_called_once_with(60, "units")
         self.assertEqual(app.zoom_percent, 100)
+
+    def test_wheel_burst_uses_final_anchor_and_one_layout(self):
+        app = self.app
+        text = app._text_for(1)
+        app._text_for(0)
+        with patch.object(app, "_rebuild_page_layout", wraps=app._rebuild_page_layout) as draw:
+            for x in (100, 120, 167):
+                self.wheel(120, wait=False, x=x)
+            self.assertEqual(app.zoom_percent, 100)
+            draw.assert_not_called()
+            app.canvas.after.assert_called_once()
+            app.canvas.after.call_args.args[1]()
+            draw.assert_called_once_with((167, 175))
+        self.assertIsNone(app._zoom_after_id)
+        self.assertEqual(app.zoom_percent, 150)
+        self.assertEqual(app._text_at(167, 175), (0, 0))
+        self.assertIs(app._text_for(1), text)
+        self.assertAlmostEqual(app._page_point(167, 175, 1)[0], 166, delta=1)
+
+    def test_wheel_reversal_respects_limits_and_avoids_redundant_layout(self):
+        app = self.app
+        with patch.object(app, "_rebuild_page_layout", wraps=app._rebuild_page_layout) as draw:
+            self.wheel(360, wait=False)
+            self.wheel(-360)
+            draw.assert_not_called()
+            self.wheel(12000, wait=False)
+            self.wheel(-120)
+            self.assertEqual(app.zoom_percent, 350)
+            self.wheel(-12000, wait=False)
+            self.wheel(120)
+            self.assertEqual(app.zoom_percent, 60)
+            self.assertEqual(draw.call_count, 2)
+
+    def test_pending_zoom_is_committed_before_other_input_and_view_snapshot(self):
+        app = self.app
+        self.wheel(120, wait=False)
+        self.assertEqual(app._current_view().zoom, 110)
+        self.wheel(120, wait=False)
+        self.wheel(-120, state=0)
+        app.canvas.yview_scroll.assert_called_once_with(60, "units")
+        self.assertEqual(app.zoom_percent, 125)
+        self.wheel(120, wait=False)
+        app._zoom_center(app._next_zoom(1))
+        self.assertEqual(app.zoom_percent, 175)
+        self.wheel(-120, wait=False)
+        app._go_to_page(1)
+        self.assertEqual(app.zoom_percent, 150)
+        self.assertIsNone(app._zoom_after_id)
+        self.assertEqual(app.canvas.after_cancel.call_count, 4)
+
+    def test_immediate_drag_and_selection_lock_out_late_zoom(self):
+        app = self.app
+        self.wheel(360, wait=False)
+        app._on_canvas_button_press(SimpleNamespace(x=167, y=175))
+        self.assertEqual(app.zoom_percent, 150)
+        self.assertIsNone(app._zoom_after_id)
+        self.wheel(120)
+        app._on_canvas_button_release(SimpleNamespace(x=239, y=175))
+        self.assertEqual(app._selection.text, "予想される")
+        self.wheel(-120)
+        self.assertEqual(app.zoom_percent, 150)
+        app._clear_selection()
+        app.busy = True
+        self.wheel(-120)
+        app.canvas.after.assert_called_once()
 
     def test_zoom_limits_and_bounded_bitmaps(self):
         self.wheel(12000)

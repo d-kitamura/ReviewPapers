@@ -32,13 +32,16 @@ from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection
 from packages.review.search import Match, comment_sources, match_rects, page_source
 from packages.review.searchbar import SearchActions, SearchBar
-from packages.review.selection import PIN_RADIUS_PT, PageText, Position, pin_positions, selection_anchor
+from packages.review.selection import (
+    PIN_RADIUS_PT, PageText, PageTextCache, Position, pin_positions, selection_anchor,
+)
 from packages.review.viewport import PageBox, arrange, crop
 from packages.review.viewstate import ZOOM_LEVELS, ViewState, cache_path, load_local, remember_local
 
 PIN_RADIUS = 10
 PAGE_GAP_PX = 16
 RESIZE_DEBOUNCE_MS = 150
+WHEEL_ZOOM_MS = 35
 DRAG_THRESHOLD_PX = 4
 CONTROL_MASK = 0x0004
 HOME_VERSION = f"バージョン {__version__}"
@@ -81,6 +84,8 @@ class ReviewApp:
     _gesture: PointerGesture | None = None
     _pending_range: TextDrag | None = None
     _page_request: tuple[int, int] | None = None
+    _wheel_zoom: tuple[int, int, int] | None = None
+    _zoom_after_id: str | None = None
     export_status: ExportStatus | None = None
     _export: ExportControl | None = None
 
@@ -282,6 +287,7 @@ class ReviewApp:
                recovered: recovery.Session | None = None) -> None:
         self.doc = project.open_document()
         self._page_cache = pdfview.PageCache(self.doc)
+        self._text_cache = PageTextCache(self.doc)
         self.session = EditSession(project, imported=imported)
         self.work_path = path
         self._view_cache = cache_path(path) if path else None
@@ -456,6 +462,8 @@ class ReviewApp:
     def _show_search_hit(self, hit: Match, *, jump: bool) -> None:
         # The find outline is strictly a canvas overlay. It never participates
         # in hit testing, comment numbering, backup, .rps or PDF generation.
+        if jump:
+            self._flush_wheel_zoom()
         self.canvas.delete("search")
         page = hit.source.page
         if page >= len(self.page_layout):
@@ -537,7 +545,7 @@ class ReviewApp:
         self.root.title(f"{'* ' if self.dirty else ''}{self.record.pdf_relpath}  —  {APP_TITLE}")
         self._save_indicator()
         if self.comment_list is not None:
-            self.comment_list.refresh(self.record.comments)
+            self.comment_list.comments_changed(self.record.comments)
 
     def _save_indicator(self) -> None:
         if self.backups.failed:
@@ -605,6 +613,7 @@ class ReviewApp:
         # Windows may send WM_CLOSE from the taskbar while the grab is released.
         if self.busy or self.editor.resume_if_open():
             return
+        self._flush_wheel_zoom()
         if self.dirty:
             choice = messagebox.askyesnocancel(
                 "途中保存", "編集を再開できるように、作業ファイルを保存して終了しますか？\n"
@@ -618,7 +627,12 @@ class ReviewApp:
         if self.doc is not None:
             if self.work_path and self._view_cache:
                 remember_local(self._view_cache, self._current_view())
+            # A zoom can change scrollbar visibility just before closing.
+            # Do not leave a pending resize callback on a destroyed window.
+            self._cancel_resize()
             self._page_cache.clear()
+            self._text_cache.clear()
+            self._page_text = self._text_page = None
             self.doc.close()
         self.backups.close()
         self.root.destroy()
@@ -631,6 +645,7 @@ class ReviewApp:
         if self.busy:
             return
         if self.project is not None:
+            self._flush_wheel_zoom()
             self._cancel_gesture()
             self.picker.cancel()
         self.busy = True
@@ -642,8 +657,7 @@ class ReviewApp:
             # Search may have scheduled a full layout just before Publish.
             # Do not let it starve the Cancel button while the worker runs.
             if self._resize_after_id is not None:
-                self.root.after_cancel(self._resize_after_id)
-                self._resize_after_id = None
+                self._cancel_resize()
                 self._deferred_layout = True
             self.export_status.progress(ExportProgress(message))
             self.export_status.grid()
@@ -708,10 +722,13 @@ class ReviewApp:
         self.root.after(60, poll)
 
     def _next_zoom(self, steps: int) -> int:
-        index = ZOOM_LEVELS.index(self.zoom_percent) + steps
+        # Clamp each step in input order, including reversals at 50% or 400%.
+        current = self._wheel_zoom[0] if self._wheel_zoom else self.zoom_percent
+        index = ZOOM_LEVELS.index(current) + steps
         return ZOOM_LEVELS[max(0, min(index, len(ZOOM_LEVELS) - 1))]
 
     def _current_view(self) -> ViewState | None:
+        self._flush_wheel_zoom()
         if not self.page_layout:
             return self._initial_view
         # The top edge stays stable when the horizontal scrollbar appears.
@@ -722,12 +739,40 @@ class ReviewApp:
         x, y = self._page_point(self.canvas.winfo_width() // 2, 0, page)
         return ViewState(page, x, y, self.zoom_percent)
 
+    def _can_zoom(self) -> bool:
+        return bool(self.page_layout and not self.busy and self._gesture is None
+                    and not self._selection)
+
+    def _queue_wheel_zoom(self, steps: int, x: int, y: int) -> None:
+        if not self._can_zoom():
+            return
+        percent = self._next_zoom(steps)
+        if self._wheel_zoom is None and percent == self.zoom_percent:
+            return
+        self._wheel_zoom = (percent, x, y)
+        # A fixed window gives feedback even during a long wheel gesture.
+        # Only the final level and most recent pointer need to be rendered.
+        if self._zoom_after_id is None:
+            self._zoom_after_id = self.canvas.after(WHEEL_ZOOM_MS, self._apply_wheel_zoom)
+
+    def _apply_wheel_zoom(self) -> None:
+        pending = self._wheel_zoom
+        self._wheel_zoom = self._zoom_after_id = None
+        if pending:
+            self._zoom_at(*pending)
+
+    def _flush_wheel_zoom(self) -> None:
+        # Keep clicks, navigation and saved coordinates in event order.
+        if self._zoom_after_id is not None:
+            self.canvas.after_cancel(self._zoom_after_id)
+            self._apply_wheel_zoom()
+
     def _zoom_center(self, percent: int) -> None:
+        self._flush_wheel_zoom()
         self._zoom_at(percent, self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2)
 
     def _zoom_at(self, percent: int, x: int, y: int) -> None:
-        if (not self.page_layout or self._gesture is not None
-                or self._selection or self.busy or percent == self.zoom_percent):
+        if not self._can_zoom() or percent == self.zoom_percent:
             return
         self.zoom_percent = percent
         self._rebuild_page_layout((x, y))
@@ -817,12 +862,16 @@ class ReviewApp:
             self._sync_pin_pages(updated)
         self._update_cursor()
 
+    def _cancel_resize(self) -> None:
+        if self._resize_after_id is not None:
+            self.root.after_cancel(self._resize_after_id)
+            self._resize_after_id = None
+
     def _on_canvas_configure(self, _event) -> None:
         if self._export is not None:
             self._deferred_layout = True
             return
-        if self._resize_after_id is not None:
-            self.root.after_cancel(self._resize_after_id)
+        self._cancel_resize()
         self._resize_after_id = self.root.after(RESIZE_DEBOUNCE_MS, self._on_resize_debounced)
 
     def _on_resize_debounced(self) -> None:
@@ -988,6 +1037,7 @@ class ReviewApp:
     def _go_to_page(self, target: int) -> None:
         if self.busy or not 0 <= target < len(self.page_layout):
             return
+        self._flush_wheel_zoom()
         self.canvas.focus_set()
         self._preview.hide()
         total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
@@ -1047,6 +1097,7 @@ class ReviewApp:
             self._clear_selection()
             self._gesture = None
             return
+        self._flush_wheel_zoom()
         self._clear_selection()
         self.canvas.focus_set()
         pin_drag = None
@@ -1124,7 +1175,7 @@ class ReviewApp:
 
     def _text_for(self, page: int) -> PageText:
         if self._text_page != page or self._page_text is None:
-            self._page_text = PageText(self.doc[page])
+            self._page_text = self._text_cache.get(page)
             self._text_page = page
         return self._page_text
 
@@ -1349,8 +1400,9 @@ class ReviewApp:
             return "break"
         self._pointer = (event.x, event.y)
         if event.state & CONTROL_MASK:
-            self._zoom_at(self._next_zoom(steps), event.x, event.y)
+            self._queue_wheel_zoom(steps, event.x, event.y)
         else:
+            self._flush_wheel_zoom()
             self.canvas.yview_scroll(-steps * self.px(60), "units")
         return "break"
 
@@ -1397,13 +1449,13 @@ class ReviewApp:
                 self.root, self.UI_SCALE, can_edit=lambda: not self.busy,
                 edit=self._edit_pin, search=self._open_search)
             self._bind_history(self.comment_list.window)
-            self.comment_list.refresh(self.record.comments)
-        self.comment_list.show()
+        self.comment_list.show(self.record.comments)
 
     def _edit_pin(self, pin_id: str) -> None:
         pin = next((pin for pin in self.record.comments if pin.id == pin_id), None)
         if pin is None or self.busy:
             return
+        self._flush_wheel_zoom()
         if pin.page < len(self.page_layout):
             self._place_page(pin.page)
             cx, cy = self._pin_layout.centers[pin.id]

@@ -17,7 +17,7 @@ from packages.review.record import (
 from packages.review.reportpdf import (
     HIGHLIGHT_FILL_OPACITY, LINK_VIEW_PADDING, PIN_RADIUS, generate_comment_pdf,
 )
-from packages.review.selection import PageText, pin_positions, selection_anchor
+from packages.review.selection import PageText, PageTextCache, pin_positions, selection_anchor
 
 
 class SelectionTests(unittest.TestCase):
@@ -27,6 +27,37 @@ class SelectionTests(unittest.TestCase):
         self.page = self.doc.new_page()
         self.page.insert_text((60, 120), "ということが予想される．", fontname="japan", fontsize=12)
         self.text = PageText(self.page)
+
+    def test_cache_reuses_only_recent_pages_of_this_manuscript(self):
+        for _ in range(3):
+            self.doc.new_page()
+        cache = PageTextCache(self.doc)
+        first, second, third = [cache.get(i) for i in range(3)]
+        self.assertIs(cache.get(0), first)
+        cache.get(3)
+        self.assertIs(cache.get(2), third)
+        self.assertIs(cache.get(0), first)
+        self.assertIsNot(cache.get(1), second)
+        with fitz.open() as other:
+            other.new_page()
+            self.assertFalse(PageTextCache(other).get(0).lines)
+        cache.clear()
+        self.assertIsNot(cache.get(0), first)
+
+    def test_character_budget_and_oversized_active_page(self):
+        for word in ("abcd", "efgh", "ijkl"):
+            self.doc.new_page().insert_text((50, 60), word)
+        cache = PageTextCache(self.doc)
+        cache.MAX_CHARS = 8
+        first, second = cache.get(1), cache.get(2)
+        cache.get(3)
+        self.assertIs(cache.get(2), second)
+        self.assertIsNot(cache.get(1), first)
+        dense = cache.get(0)
+        self.assertIs(cache.get(0), dense)
+        self.assertEqual(dense.select((0, 6), (0, 10)).text, "予想される")
+        self.assertIsNot(cache.get(2), second)
+        self.assertIsNot(cache.get(0), dense)
 
     def test_single_character_and_reverse_drag(self):
         start = self.text.locate(134, 115)
@@ -134,6 +165,7 @@ class SelectionTests(unittest.TestCase):
         app._show_selection_menu = Mock()
         app._selection_photos = []
         app._text_page = app._page_text = None
+        app._text_cache = PageTextCache(app.doc)
         app._open_comment_dialog = Mock()
         app._draw_range = Mock()
 

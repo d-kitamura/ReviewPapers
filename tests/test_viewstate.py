@@ -135,6 +135,36 @@ class ViewStateTests(unittest.TestCase):
         with patch("packages.review.app.cache_path", return_value=None):
             self.assert_view(self.open_app(width=800), self.view)
 
+    def test_real_wheel_timer_preserves_anchor_and_save_flushes_pending_zoom(self):
+        self.project.save(self.path)
+        app = self.open_app()
+        x, y = 270, 240
+        before = app._page_point(x, y, 0)
+        with patch.object(app, "_rebuild_page_layout", wraps=app._rebuild_page_layout) as draw:
+            for _ in range(3):
+                app.canvas.event_generate("<MouseWheel>", x=x, y=y, state=4, delta=120)
+            self.assertIsNotNone(app._zoom_after_id)
+            deadline = time.monotonic() + 3
+            while app._zoom_after_id and time.monotonic() < deadline:
+                app.root.update()
+                time.sleep(.005)
+            self.assertIsNone(app._zoom_after_id)
+            draw.assert_called_once_with((x, y))
+        self.assertEqual(app.zoom_percent, 150)
+        for old, new in zip(before, app._page_point(x, y, 0)):
+            self.assertAlmostEqual(old, new, delta=1)
+        app.canvas.event_generate("<MouseWheel>", x=x, y=y, state=4, delta=-120)
+        with patch.object(app, "_run", side_effect=lambda _, fn, done: done(fn())):
+            app._save()
+        self.assertIsNone(app._zoom_after_id)
+        self.assertEqual(Project.load(self.path).view.zoom, 125)
+        app.canvas.event_generate("<MouseWheel>", x=x, y=y, state=4, delta=120)
+        app._on_canvas_configure(None)
+        app._close()
+        self.assertIsNone(app._resize_after_id)
+        self.assertIsNone(app._zoom_after_id)
+        self.assertEqual(self.open_app().zoom_percent, 150)
+
     def test_save_uses_live_view_and_bad_page_uses_default(self):
         self.project.view = ViewState(200, 40, 30, 350)
         self.project.save(self.path)

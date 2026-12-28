@@ -4,7 +4,7 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はPDFビューアーだけで、TeXソースのコピーや修正済みチェックの保存ができます。
 
-[**Windows x64版をダウンロード（v1.0.7・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.7/ReviewPapers-v1.0.7-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.7)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.0.8・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.8/ReviewPapers-v1.0.8-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.8)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
@@ -12,7 +12,7 @@
 
 ## Windowsで使い始める
 
-1. [v1.0.7のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.7) の **Assets** から、`ReviewPapers-v1.0.7-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.0.8のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.8) の **Assets** から、`ReviewPapers-v1.0.8-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -26,14 +26,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.7-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.8-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.0.7の変更点**　複雑な図を含むページのスクロールと再表示を高速化しました。設定は不要です。操作方法や発行PDFの画質は従来どおりです。[更新履歴](UPDATE_NOTES.md)
+**v1.0.8の変更点**　前後のページを行き来する際の文字位置の解析、連続ズーム時の再描画、コメント一覧を閉じた後の更新処理を減らしました。設定は不要です。操作方法や発行PDFの画質は従来どおりです。[更新履歴](UPDATE_NOTES.md)
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
 

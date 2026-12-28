@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import tkinter as tk
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 import fitz
@@ -133,6 +133,34 @@ class GestureTests(unittest.TestCase):
     def drag(self, start, end):
         self.app._on_canvas_button_press(start)
         self.app._on_canvas_button_release(end)
+
+    def test_hidden_list_defers_changes_and_reopens_with_current_rows(self):
+        app = self.app
+        app._show_comment_window()
+        listing = app.comment_list
+        tree = listing.tree
+        self.assertEqual(len(tree.get_children()), 2)
+        with patch.object(listing, "refresh", wraps=listing.refresh) as refresh:
+            tree.selection_set(self.note.id)
+            listing._choose(None)
+            commit = app.editor.open.call_args.args[-2]
+            commit("修正後", "pink")
+            app.session.change(self.pin, None)
+            app._changed()
+            self.assertIn("1", app.list_button["text"])
+            app._move_history(False)
+            app._move_history(True)
+            refresh.assert_not_called()
+            app._show_comment_window()
+            refresh.assert_called_once()
+            self.assertEqual(tree.get_children(), (self.note.id,))
+            self.assertEqual(tree.item(self.note.id, "values")[-1], "修正後")
+            listing.window.withdraw()
+            app._show_comment_window()
+            refresh.assert_called_once()
+            app._move_history(False)
+            self.assertEqual(len(tree.get_children()), 2)
+            self.assertEqual(refresh.call_count, 2)
 
     def press_key(self, key):
         self.root.update()
