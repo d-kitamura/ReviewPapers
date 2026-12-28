@@ -10,7 +10,7 @@ from tkinter import ttk
 from typing import TYPE_CHECKING
 
 from packages.review import style
-from packages.review.editor import bind_ime_punctuation
+from packages.review.editor import bind_ime_text
 from packages.review.search import Match, Source, comment_sources, find_all, page_source
 
 if TYPE_CHECKING:
@@ -40,7 +40,7 @@ class SearchBar(ttk.Frame):
         self.query = tk.StringVar(self)
         self.entry = ttk.Entry(self, textvariable=self.query, width=10)
         self.entry.grid(row=0, column=0, sticky="ew", ipady=app.px(4))
-        bind_ime_punctuation(self.entry)
+        bind_ime_text(self.entry)
         self.scope = ttk.Combobox(self, state="readonly", values=SCOPES, width=14)
         self.scope.current(0)
         self.scope.grid(row=0, column=1, padx=app.px(8))

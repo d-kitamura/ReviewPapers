@@ -2,7 +2,7 @@
 
 ## 使い方
 
-1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.3) から `ReviewPapers-v1.0.3-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
+1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.4) から `ReviewPapers-v1.0.4-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
 3. 「PDFを開く」または「途中から再開」で開始する。起動画面へのPDFまたは `.rps` 1件のドロップにも対応。発行を中止するには下部の「キャンセル」またはEscを押す。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) と[操作ガイド](user_guide.md)を参照。
 
@@ -43,7 +43,7 @@ pixi run --as-is test
 .\.pixi\envs\default\python.exe -m venv --system-site-packages build\builder
 .\build\builder\Scripts\python.exe -m pip install "pyinstaller==6.22.3" "pyinstaller-hooks-contrib==2026.11"
 .\build\builder\Scripts\python.exe -B -X utf8 tools\build_windows.py --texlive C:\texlive\2020
-Get-FileHash -LiteralPath .\dist\ReviewPapers-v1.0.3-Windows-x64.zip -Algorithm SHA256
+Get-FileHash -LiteralPath .\dist\ReviewPapers-v1.0.4-Windows-x64.zip -Algorithm SHA256
 ```
 
 `tools/build_windows.py` はビルド専用の一時フォルダを作る。Tectonicをバイナリとして指定し、PyInstallerがそのDLLを収集する。
@@ -54,11 +54,26 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v1.0.3-Windows-x64.zip -Algorithm 
 ## GitHub Releasesの準備と公開
 
 1. ビルドしたコミットのID、アプリの版番号、ZIP名を照合する。ZIPの中に原稿や作業記録、キャッシュ、開発用設定が入っていないことを確認する。
-2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v1.0.3` のように設定し、対象は検証したコミットに固定する。
+2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v1.0.4` のように設定し、対象は検証したコミットに固定する。
 3. Windows x64用ZIPと同名の `.sha256` を添付する。説明には展開方法、対応環境、署名の有無、ソースコード、同梱ライブラリの入手先、ビルド手順を記載する。両ファイルを別のフォルダへ再ダウンロードして配布元とSHA-256を照合する。
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
+
+### v1.0.4の比較試験
+
+Windows上でv1.0.3のタグとv1.0.4のソースを同じPython環境で順に起動した。架空の原稿は各ページに英語の本文30行と範囲コメント1件を配置し、Tkウィンドウを950×735pxに設定した。手動のファイル選択時間を除き、保存先は同じ内容の検証用PDFにした。
+
+| 条件 | v1.0.3 | v1.0.4 |
+| --- | --- | --- |
+| 100ページ、先頭のコメント本文だけを編集し画面更新まで計測 | 166.1ms | 2.9ms |
+| この編集での丸数字配置の計算回数、画像の新規作成枚数 | 100回、100枚 | 0回、0枚 |
+| 編集後に保持した色付き範囲の画像数 | 100枚 | 1枚 |
+| 120ページ、検索表示の安定後、中止を受け取った時刻 | 1.127秒、原本維持 | 1.174秒、原本維持 |
+| 120ページ、検索直後の2回、中止を受け取った時刻 | 3.634秒、3.624秒。両方とも置換後 | 1.201秒、1.252秒。両方とも置換前 |
+| 意図的に遅らせた旧プレビューを入力変更直後に返した場合 | 旧文を表示 | 更新待ちの間は旧文を表示せず、最新の入力を表示 |
+
+発行は2アップで、開始時に1.1秒後の中止を予約した。表の時刻は発行開始から中止処理の呼び出しまでの経過時間を示す。旧版で既に置換が終わっていた場合は中止を受理していない。単一PCでの測定例なので、速度や中止までの秒数は保証しない。自動試験では置換前に処理を止め、受理した中止で既存のファイルが変わらないことと、その後の再発行を別に検証した。
 
 ### v1.0.3 の公開記録
 

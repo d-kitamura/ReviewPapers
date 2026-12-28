@@ -24,6 +24,7 @@ from packages.review.revisions import SaveConflict, SaveTargets
 from packages.review.reportpdf import ExportProgress, PreparedComments
 from packages.review.delivery import ExportStatus
 from packages.review.pager import PagePicker
+from packages.review.pinlayout import PinLayout
 from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, RangeHandles
@@ -119,6 +120,8 @@ class ReviewApp:
         self._rendered_bounds: dict[int, tuple[int, int, int, int]] = {}
         self._pointer: tuple[int, int] | None = None
         self._resize_after_id: str | None = None
+        self._deferred_layout = False
+        self._layout_width = 0
         self._drag_start: tuple[int, int] | None = None
         self._is_dragging = False
         self._text_page: int | None = None
@@ -126,8 +129,9 @@ class ReviewApp:
         self._selection_start: Position | None = None
         self._selection_end: Position | None = None
         self._selection: TextSelection | None = None
-        self._highlight_photos: list[ImageTk.PhotoImage] = []
-        self._pin_centers: dict[str, tuple[float, float]] = {}
+        self._highlight_photos: dict[int, list[ImageTk.PhotoImage]] = {}
+        self._pin_layout = PinLayout()
+        self._pin_items: dict[int, list[int]] = {}
         # Canvas IDs are local to the current drawing, never part of the .rps.
         self._comment_items: dict[int, CommentPin] = {}
         self._selection_photos: list[ImageTk.PhotoImage] = []
@@ -472,7 +476,7 @@ class ReviewApp:
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
         self.canvas = tk.Canvas(body, bg=style.CANVAS, highlightthickness=0, cursor="arrow")
-        self._preview = HoverPreview(self.canvas, self.UI_SCALE)
+        self._preview = HoverPreview(self.canvas, self.UI_SCALE, self.editor.previews)
         self.root.bind("<FocusOut>", lambda _: self._preview.hide(), add="+")
         self.vsb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
         self.hsb = ttk.Scrollbar(body, orient="horizontal", command=self.canvas.xview)
@@ -537,7 +541,8 @@ class ReviewApp:
         color = "#006DB3"
         width = max(2, self.px(2))
         if hit.source.pin_id:
-            center = self._pin_centers.get(hit.source.pin_id)
+            self._place_page(page)
+            center = self._pin_layout.centers.get(hit.source.pin_id)
             if center is None:
                 return
             x = layout["x0"] + center[0] * self.zoom
@@ -572,6 +577,9 @@ class ReviewApp:
         self.canvas.xview_moveto((x - width / 2) / extent)
         self.canvas.yview_moveto((y - above) / total_height)
         self._update_current_page_label(self.canvas.yview()[0])
+        # A search result must be clickable immediately, before Tk posts
+        # the asynchronous scrollbar notifications for this jump.
+        self._render_visible_pages()
 
     def _on_workspace_hidden(self, event: tk.Event) -> None:
         # A temporary selection button also uses a local grab. Dismiss it
@@ -821,6 +829,13 @@ class ReviewApp:
             button.state(["disabled"])
         self._export = control
         if progress is not None:
+            self._preview.hide()
+            # Search may have scheduled a full layout just before Publish.
+            # Do not let it starve the Cancel button while the worker runs.
+            if self._resize_after_id is not None:
+                self.root.after_cancel(self._resize_after_id)
+                self._resize_after_id = None
+                self._deferred_layout = True
             self.export_status.progress(ExportProgress(message))
             self.export_status.grid()
         else:
@@ -853,6 +868,9 @@ class ReviewApp:
             self._export = None
             if progress is not None:
                 self.export_status.clear()
+                if self._deferred_layout:
+                    self._deferred_layout = False
+                    self._on_canvas_configure(None)
             self.busy = False
             self.root.configure(cursor="")
             for button in self.actions:
@@ -926,6 +944,7 @@ class ReviewApp:
         else:
             page = None
 
+        self._layout_width = width
         self._clear_selection()
         if self._pin_drag:
             self._hint()
@@ -962,11 +981,14 @@ class ReviewApp:
                 pdf_y = max(-gap / self.zoom, min(pdf_y, box["height"] / self.zoom))
             self.canvas.xview_moveto((box["x0"] + pdf_x * self.zoom - x) / extent)
             self.canvas.yview_moveto((box["y0"] + pdf_y * self.zoom - y) / total_height)
-        self._render_visible_pages()
-        self._draw_pins()
+        self._render_visible_pages(layout_changed=True)
         self._update_current_page_label(self.canvas.yview()[0])
 
-    def _render_visible_pages(self) -> None:
+    def _render_visible_pages(self, *, layout_changed: bool = False) -> None:
+        if self._export is not None:
+            self._deferred_layout = True
+            return
+        updated = set()
         # Bound the bitmap size in BOTH directions, including on a large
         # monitor at 400%. The margin lets small scrolls reuse the last crop.
         left, top = int(self.canvas.canvasx(0)), int(self.canvas.canvasy(0))
@@ -995,51 +1017,74 @@ class ReviewApp:
             self.canvas.delete(f"page-{i}")
             self._photos[i] = ImageTk.PhotoImage(image, master=self.canvas)
             self._rendered_bounds[i] = clip
+            updated.add(i)
             item = self.canvas.create_image(box["x0"] + dx, box["y0"] + dy, anchor="nw",
                                             image=self._photos[i], tags=(f"page-{i}",))
             self.canvas.tag_lower(item)
+        if layout_changed:
+            self._draw_pins()
+        else:
+            self._sync_pin_pages(updated)
         self._update_cursor()
 
     def _on_canvas_configure(self, _event) -> None:
+        if self._export is not None:
+            self._deferred_layout = True
+            return
         if self._resize_after_id is not None:
             self.root.after_cancel(self._resize_after_id)
         self._resize_after_id = self.root.after(RESIZE_DEBOUNCE_MS, self._on_resize_debounced)
 
     def _on_resize_debounced(self) -> None:
         self._resize_after_id = None
-        if self.doc is not None:
-            self._rebuild_page_layout()
+        if self._export is not None:
+            self._deferred_layout = True
+        elif self.doc is not None:
+            # Opening search only changes the available height. The zoom
+            # and page coordinates depend on width, so retain the layout.
+            if self.page_layout and self.canvas.winfo_width() == self._layout_width:
+                self._render_visible_pages()
+            else:
+                self._rebuild_page_layout()
 
-    def _draw_pins(self) -> None:
+    def _place_page(self, page: int) -> None:
+        # Search and the comment list can jump to a page before it is drawn.
+        rows = self._pin_layout.rows.get(page)
+        if rows and rows[0][1].id not in self._pin_layout.centers:
+            self._pin_layout.centers.update(pin_positions([pin for _, pin in rows], self.doc[page]))
+
+    def _draw_pins(self, *, force: bool = True) -> None:
         self._preview.hide()
         self._hide_handles()
-        self.canvas.delete("pin")
-        self.canvas.delete("highlight")
-        self._comment_items.clear()
-        self._highlight_photos.clear()
-        if self.record is None:
-            return
-        ordered = record_mod.sorted_pins(self.record.comments)
-        # Placement is in PDF points, independent of zoom and window size.
-        if not self._pin_centers:
-            by_page: dict[int, list[CommentPin]] = {}
-            for pin in ordered:
-                by_page.setdefault(pin.page, []).append(pin)
-            for page, pins in by_page.items():
-                self._pin_centers.update(pin_positions(pins, self.doc[page]))
-        for pin in ordered:
-            if pin.selection and pin.page < len(self.page_layout):
-                self._draw_range(pin.page, pin.selection, pin=pin)
-        for number, pin in enumerate(ordered, start=1):
-            if pin.page >= len(self.page_layout):
-                continue
-            x, y_in_page = pdfview.pdf_point_to_canvas(*self._pin_centers[pin.id], self.zoom)
-            x += self.page_layout[pin.page]["x0"]
-            y = self.page_layout[pin.page]["y0"] + y_in_page
-            self._draw_number(pin, number, x, y)
+        changed = self._pin_layout.update(self.record.comments)
+        self._sync_pin_pages(set(self._pin_items) if force else changed)
         if self.search and self.search.active:
             self._show_search_hit(self.search.active, jump=False)
-        self._update_cursor()
+
+    def _sync_pin_pages(self, changed: set[int]) -> None:
+        # Keep overlay lifetimes tied to the same viewport crops as the
+        # manuscript. Scrolling evicts both Tk images and hit-test entries.
+        for page in (self._pin_items.keys() - self._photos.keys()) | (changed & self._pin_items.keys()):
+            for item in self._pin_items.pop(page):
+                self.canvas.delete(item)
+                self._comment_items.pop(item)
+            self._highlight_photos.pop(page, None)
+
+        added = (self._photos.keys() & self._pin_layout.rows.keys()) - self._pin_items.keys()
+        for page in sorted(added):
+            self._place_page(page)
+            self._pin_items[page] = []
+            rows = self._pin_layout.rows[page]
+            for _, pin in rows:
+                if pin.selection:
+                    self._draw_range(page, pin.selection, pin=pin)
+            box = self.page_layout[page]
+            for number, pin in rows:
+                x, y = pdfview.pdf_point_to_canvas(*self._pin_layout.centers[pin.id], self.zoom)
+                self._draw_number(pin, number, box["x0"] + x, box["y0"] + y)
+        if added:
+            for tag in ("search", "selection", "grip"):
+                self.canvas.tag_raise(tag)
 
     def _draw_number(self, pin: CommentPin, number: int, x: float, y: float, *,
                      preview: bool = False) -> None:
@@ -1053,6 +1098,7 @@ class ReviewApp:
                                         font=(style.FAMILY, -max(1, font_px), "bold"), tags=tag)
         if not preview:
             self._comment_items[circle] = self._comment_items[label] = pin
+            self._pin_items[pin.page].extend((circle, label))
 
     def _pin_radius(self, number: int) -> int:
         # Respect the same spacing as the PDF, even when the view is zoomed out.
@@ -1064,12 +1110,20 @@ class ReviewApp:
         # Canvas rectangles have no alpha channel. Use small RGBA overlays so
         # dragging never requires rendering the PDF or copying a whole page.
         preview = pin is None
-        photos = self._selection_photos if preview else self._highlight_photos
+        photos = self._selection_photos if preview else self._highlight_photos.setdefault(page, [])
+        clip = None if preview else self._rendered_bounds.get(page)
         tag = "selection" if preview else "highlight"
         color = (60, 145, 255, 85) if pin is None else (*pin.rgb, 90)
         for rect in selection.rects:
             x0, y0, x1, y1 = (round(value * self.zoom) for value in rect)
-            size = max(1, x1 - x0), max(1, y1 - y0)
+            # Preserve subpixel-width selections at low zoom, then clip.
+            x1, y1 = max(x0 + 1, x1), max(y0 + 1, y1)
+            if clip:
+                x0, y0 = max(x0, clip[0]), max(y0, clip[1])
+                x1, y1 = min(x1, clip[2]), min(y1, clip[3])
+                if x1 <= x0 or y1 <= y0:
+                    continue
+            size = x1 - x0, y1 - y0
             photo = ImageTk.PhotoImage(Image.new("RGBA", size, color), master=self.canvas)
             photos.append(photo)
             item = self.canvas.create_image(self.page_layout[page]["x0"] + x0,
@@ -1077,6 +1131,7 @@ class ReviewApp:
                                             anchor="nw", image=photo, tags=(tag,))
             if pin is not None:
                 self._comment_items[item] = pin
+                self._pin_items[page].append(item)
 
     def _show_selection_menu(self, x: int, y: int, *, clearance: int = 0) -> None:
         menu = self._selection_menu
@@ -1176,13 +1231,13 @@ class ReviewApp:
         page = self._page_at_canvas_y(center_y)
         if page is None:
             page = next((i for i, box in enumerate(self.page_layout)
-                         if box["y0"] > center_y), len(self.doc) - 1)
+                         if box["y0"] > center_y), len(self.page_layout) - 1)
         if self._page_request and self._page_request[0] == self.canvas.canvasy(0):
             page = self._page_request[1]
         else:
             self._page_request = None
         self.page_index = page
-        self.page_label.configure(text=f"{page + 1} / {len(self.doc)}")
+        self.page_label.configure(text=f"{page + 1} / {len(self.page_layout)}")
 
     def _on_canvas_button_press(self, event) -> None:
         self._preview.hide()
@@ -1204,7 +1259,7 @@ class ReviewApp:
             self._hide_handles()
             pin = self._comment_at(event.x, event.y)
             if pin and pin.selection is None:
-                self._pin_drag = PinDrag(pin, self._pin_centers[pin.id])
+                self._pin_drag = PinDrag(pin, self._pin_layout.centers[pin.id])
         self._is_dragging = False
         self.canvas.scan_mark(event.x, event.y)
 
@@ -1217,7 +1272,7 @@ class ReviewApp:
     def _on_hover(self, event) -> None:
         self._pointer = (event.x, event.y)
         pin = self._update_cursor()
-        if not self.busy:
+        if not self.busy and self.editor.read_input is None:
             self._preview.hover(pin, event.x, event.y)
 
     def _on_leave(self, _event) -> None:
@@ -1229,7 +1284,8 @@ class ReviewApp:
 
     def _update_cursor(self) -> CommentPin | None:
         # A drag owns its starting page until selection or panning ends.
-        if self._pointer is None or self._drag_start is not None or self._selection:
+        if (self._export is not None or self._pointer is None
+                or self._drag_start is not None or self._selection):
             return
         pin = self._comment_at(*self._pointer)
         if self._handle_at(*self._pointer) is not None:
@@ -1355,6 +1411,7 @@ class ReviewApp:
             self._checkpoint()
         else:
             self._draw_pins()
+            self._update_cursor()
             self._hint()
 
     def _update_selection(self, event) -> None:
@@ -1510,6 +1567,8 @@ class ReviewApp:
         if self.busy or self.editor.resume_if_open():
             return
 
+        # A pending hover timer must not supersede the editor preview.
+        self._preview.hide()
         # The editor is modal. Keep its uncommitted input out of the record,
         # even when the periodic backup includes it.
         base = existing or record_mod.new_comment_pin(page, pdf_x, pdf_y, "", selection, self.color)
@@ -1537,8 +1596,8 @@ class ReviewApp:
             self.export_status.clear()
         if self.search:
             self.search.comments_changed()
-        self._pin_centers = {}
-        self._draw_pins()
+        self._draw_pins(force=False)
+        self._update_cursor()
         self._refresh()
         self._hint()
 
@@ -1608,7 +1667,8 @@ class ReviewApp:
         if pin is None or self.busy:
             return
         if pin.page < len(self.page_layout):
-            cx, cy = self._pin_centers[pin.id]
+            self._place_page(pin.page)
+            cx, cy = self._pin_layout.centers[pin.id]
             box = self.page_layout[pin.page]
             self._scroll_to_point(box["x0"] + cx * self.zoom, box["y0"] + cy * self.zoom,
                                   margin=self.px(16))

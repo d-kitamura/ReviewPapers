@@ -130,6 +130,7 @@ class SelectionTests(unittest.TestCase):
         app._selection = None
         app._comment_items = {}
         app._preview = Mock()
+        app.editor = Mock(read_input=None)
         app._show_selection_menu = Mock()
         app._selection_photos = []
         app._text_page = app._page_text = None

@@ -12,7 +12,7 @@ from unittest.mock import Mock
 
 import fitz
 
-from packages.review.editor import CommentEditor, bind_ime_punctuation
+from packages.review.editor import CommentEditor, bind_ime_text
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
 
@@ -70,7 +70,7 @@ class WindowsInputTests(unittest.TestCase):
     def test_search_entry_handles_periods_and_selection(self):
         entry = ttk.Entry(self.dialog)
         entry.grid(row=6, column=0)
-        bind_ime_punctuation(entry)
+        bind_ime_text(entry)
         entry.insert(0, "旧")
         entry.selection_range(0, "end")
         self.root.update()
@@ -135,3 +135,27 @@ class WindowsInputTests(unittest.TestCase):
         symbols = "".join(chr(n) for n in range(0x21, 0x30))
         self.input_chars(symbols)
         self.assertEqual(self.editor.read_input()[0], symbols)
+
+    def test_committed_xyz_never_activates_menu_but_real_f10_still_bubbles(self):
+        menu = Mock(return_value="break")
+        self.dialog.bind("<F10>", menu)
+        text = "Fig. 2.3 xyz pqrstuvwxyz"
+        for control in (self.source, ttk.Entry(self.dialog)):
+            if control is not self.source:
+                control.grid(row=6, column=0)
+                bind_ime_text(control)
+            self.root.update()
+            control.focus_force()
+            self.root.update()
+            menu.reset_mock()
+            for char in text:
+                self.send(control.winfo_id(), 0x0109, ord(char), 1)  # WM_UNICHAR
+            self.root.update()
+            actual = control.get() if control is not self.source else self.editor.read_input()[0]
+            self.assertEqual(actual, text)
+            menu.assert_not_called()
+            self.send(control.winfo_id(), 0x0100, 0x79, 1)  # WM_KEYDOWN, VK_F10
+            self.send(control.winfo_id(), 0x0101, 0x79, 1)
+            self.root.update()
+            menu.assert_called_once()
+            self.assertEqual(menu.call_args.args[0].char, "")

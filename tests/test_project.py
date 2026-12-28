@@ -122,6 +122,7 @@ class SessionTests(unittest.TestCase):
         self.app.backup_failed = False
         self.app.root = Mock()
         self.app.editor = Mock()
+        self.app._preview = Mock()
         self.app.editor.resume_if_open.return_value = False
         self.app.busy = False
         self.app.work_path = None
@@ -165,6 +166,7 @@ class SessionTests(unittest.TestCase):
         app._initial_view = None
         app.page_layout = []
         app._photos = {}
+        app._sync_pin_pages = Mock()
         app._rendered_bounds = {}
         app._clear_selection = Mock()
         app._draw_pins = Mock()
@@ -183,6 +185,7 @@ class SessionTests(unittest.TestCase):
         app.editor = Mock()
         app.editor.resume_if_open.return_value = False
         app._draw_pins = Mock()
+        app._pointer = None
         app._hint = Mock()
         app.color = "yellow"
         app.record.comments = []

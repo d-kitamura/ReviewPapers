@@ -3,29 +3,31 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-import queue
-import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
 from PIL import ImageTk
 
 from packages.review import style
-from packages.review.preview import insert_parts, render_parts
+from packages.review.preview import PreviewRunner, insert_parts
 from packages.review.record import CommentPin, TextSelection
 
 
-def bind_ime_punctuation(widget: tk.Text | ttk.Entry) -> None:
+def bind_ime_text(widget: tk.Text | ttk.Entry) -> None:
     if widget.tk.call("tk", "windowingsystem") == "win32":
-        widget.bind("<KeyPress>", _insert_ime_punctuation)
+        widget.bind("<KeyPress>", _insert_ime_text)
 
 
-def _insert_ime_punctuation(event: tk.Event) -> str | None:
+def _insert_ime_text(event: tk.Event) -> str | None:
     """Prevent a committed Windows IME symbol from invoking an editing key."""
     # Tk 8.6.13 (win/tkWinX.c, HandleIMEComposition) passes the Unicode
     # character as the keycode. U+0021..U+002F overlap VK_PRIOR..VK_HELP,
     # including '.' / VK_DELETE. Real navigation keys carry no such text.
-    if 0x21 <= event.keycode <= 0x2F and event.char == chr(event.keycode):
+    # The same path maps committed p..z to F1..F11. In particular, y
+    # otherwise reaches Tk's global F10 menu binding after insertion.
+    # A real function key has no character and keeps its normal behavior.
+    overlaps_key = 0x21 <= event.keycode <= 0x2F or 0x70 <= event.keycode <= 0x7A
+    if overlaps_key and event.char == chr(event.keycode):
         # Reuse the native insertion binding for each widget so selection
         # replacement, cursor visibility and undo separators stay intact.
         insert = "ttk::entry::Insert" if isinstance(event.widget, ttk.Entry) else "tk::TextInsert"
@@ -60,6 +62,7 @@ def _modal_while_visible(dialog: tk.Toplevel, source: tk.Widget) -> None:
 class CommentEditor:
     def __init__(self, root: tk.Tk, scale: float):
         self.root = root
+        self.previews = PreviewRunner()
         self.UI_SCALE = scale
         self._comment_dialog_geometry: str | None = None
         self._active: tk.Toplevel | None = None
@@ -119,7 +122,7 @@ class CommentEditor:
         editor.rowconfigure(1, weight=1)
         editor.columnconfigure(0, weight=1)
         text_widget = tk.Text(editor, undo=True, **text_options)
-        bind_ime_punctuation(text_widget)
+        bind_ime_text(text_widget)
 
         def insert_align_template() -> None:
             prefix = "\\begin{align*}\n"
@@ -172,15 +175,11 @@ class CommentEditor:
         buttons = ttk.Frame(dialog)
         buttons.grid(row=4, column=0, sticky="ew", padx=pad, pady=(8, pad))
 
-        preview_after_id: list[str | None] = [None]
-        preview_poll_id: list[str | None] = [None]
-        preview_revision = [0]
         preview_photos: list[ImageTk.PhotoImage] = []
-        preview_results: queue.Queue[tuple[int, list, str | None]] = queue.Queue()
-        dialog_closed = [False]
 
-        def show_preview(parts, error: str | None, revision: int) -> None:
-            if dialog_closed[0] or revision != preview_revision[0]:
+        def show_preview(parts, error: str | None) -> None:
+            # The edit notification can still be waiting in Tk's event queue.
+            if text_widget.edit_modified():
                 return
             preview_widget.configure(state="normal")
             preview_widget.delete("1.0", "end")
@@ -204,47 +203,22 @@ class CommentEditor:
                         if formula_count else "数式は $...$、align、align* に対応しています。")
             preview_widget.configure(state="disabled")
 
-        def render_preview(text: str, revision: int) -> None:
-            try:
-                preview_results.put((revision, render_parts(text, 2.5 * self.UI_SCALE), None))
-            except Exception as exc:
-                preview_results.put((revision, [], str(exc)))
-
-        def poll_preview_results() -> None:
-            if dialog_closed[0]:
-                return
-            try:
-                while True:
-                    revision, parts, error = preview_results.get_nowait()
-                    show_preview(parts, error, revision)
-            except queue.Empty:
-                pass
-            preview_poll_id[0] = dialog.after(50, poll_preview_results)
-
-        def start_preview() -> None:
-            if preview_after_id[0] is not None:
-                dialog.after_cancel(preview_after_id[0])
-            preview_after_id[0] = None
-            preview_revision[0] += 1
-            revision = preview_revision[0]
+        def schedule_preview(event=None, *, delay: int = 450) -> None:
+            if event is not None and not text_widget.edit_modified():
+                return  # Tk also emits <<Modified>> when the flag is reset.
+            text_widget.edit_modified(False)
             source = text_widget.get("1.0", "end-1c")
+            # Invalidate immediately, not at the end of the typing delay.
+            # Clear an already displayed old formula as well as late results.
+            preview_widget.configure(state="normal")
+            preview_widget.delete("1.0", "end")
+            preview_widget.configure(state="disabled")
+            preview_photos.clear()
             preview_status.configure(text="プレビューを更新中…")
-            threading.Thread(
-                target=render_preview, args=(source, revision), daemon=True).start()
-
-        def schedule_preview(_event=None) -> None:
-            if text_widget.edit_modified():
-                text_widget.edit_modified(False)
-            if preview_after_id[0] is not None:
-                dialog.after_cancel(preview_after_id[0])
-            preview_after_id[0] = dialog.after(450, start_preview)
+            self.previews.request(dialog, source, 2.5 * self.UI_SCALE, show_preview, delay=delay)
 
         def close_dialog() -> None:
-            dialog_closed[0] = True
-            if preview_after_id[0] is not None:
-                dialog.after_cancel(preview_after_id[0])
-            if preview_poll_id[0] is not None:
-                dialog.after_cancel(preview_poll_id[0])
+            self.previews.cancel(dialog)
             self._comment_dialog_geometry = dialog.geometry()
             self._active = None
             self.read_input = None
@@ -273,14 +247,13 @@ class CommentEditor:
         ttk.Button(buttons, text="キャンセル", command=close_dialog).pack(side="right", padx=8)
         ttk.Label(buttons, text="Ctrl + Enter で確定", style="Muted.TLabel").pack(
             side="right", padx=6)
-        ttk.Button(preview_frame, text="再表示", command=start_preview, style="Small.TButton").grid(
-            row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
+        ttk.Button(preview_frame, text="再表示", command=lambda: schedule_preview(delay=0),
+                   style="Small.TButton").grid(row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
         dialog.protocol("WM_DELETE_WINDOW", close_dialog)
         dialog.bind("<Escape>", lambda _event: close_dialog())
         text_widget.bind("<Control-Return>", lambda _event: (save(), "break")[1])
         text_widget.bind("<<Modified>>", schedule_preview)
-        text_widget.edit_modified(False)
-        preview_poll_id[0] = dialog.after(50, poll_preview_results)
-        preview_after_id[0] = dialog.after(100, start_preview)
+        dialog.bind("<Destroy>", lambda e: self.previews.cancel(dialog) if e.widget is dialog else None)
+        schedule_preview(delay=100)
         self._active = dialog
         _modal_while_visible(dialog, text_widget)

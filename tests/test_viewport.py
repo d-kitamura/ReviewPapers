@@ -38,10 +38,12 @@ class ViewportTests(unittest.TestCase):
         app._drag_start = app._pointer = None
         app._text_page = app._page_text = None
         app._photos = {}
+        app._sync_pin_pages = Mock()
         app._rendered_bounds = {}
         app._selection_photos = []
         app._comment_items = {}
         app._preview = Mock()
+        app.editor = Mock(read_input=None)
         app._initial_view = None
         app.status = Mock()
         app._selection_menu = Mock()

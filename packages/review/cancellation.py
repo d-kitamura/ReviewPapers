@@ -1,4 +1,4 @@
-"""Cooperative cancellation scoped to a single PDF export worker."""
+"""Cooperative cancellation scoped to one PDF export or math preview worker."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ class ExportControl:
 
     @contextmanager
     def active(self):
-        # Nested renderers share this export, never a preview or another window.
+        # Give nested renderers one token, isolated from all other tasks.
         token = current_export.set(self)
         try:
             checkpoint()

@@ -79,11 +79,15 @@ def sorted_pins(pins: list[CommentPin],
                 tolerance: float = SAME_LINE_TOLERANCE_PT) -> list[CommentPin]:
     """Sort pins in reading order: page, top-to-bottom, then left-to-right per line."""
     out: list[CommentPin] = []
-    for page in sorted({pin.page for pin in pins}):
+    # Group once. Long manuscripts used to scan every comment again for
+    # each page on every edit, even though ordering is local to each page.
+    by_page: dict[int, list[CommentPin]] = {}
+    for pin in pins:
+        by_page.setdefault(pin.page, []).append(pin)
+    for page in sorted(by_page):
         band: list[CommentPin] = []
         band_top = 0.0
-        on_page = (pin for pin in pins if pin.page == page)
-        for pin in sorted(on_page, key=lambda p: p.reading_position[1]):
+        for pin in sorted(by_page[page], key=lambda p: p.reading_position[1]):
             y = pin.reading_position[1]
             if band and y - band_top > tolerance:
                 out.extend(sorted(band, key=lambda p: p.reading_position[0]))

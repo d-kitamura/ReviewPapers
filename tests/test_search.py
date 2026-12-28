@@ -151,7 +151,7 @@ class FindBarTests(unittest.TestCase):
         self.assertEqual(app.page_index, 2)
         self.assertGreater(app.canvas.canvasx(0), 0)
         self.assertEqual(bar.snippet.get("match.first", "match.last"), "信号")
-        x, y = app._pin_centers[self.span.id]
+        x, y = app._pin_layout.centers[self.span.id]
         box = app.page_layout[2]
         self.assertIs(app._comment_at(box["x0"] + x * app.zoom - app.canvas.canvasx(0),
                                       box["y0"] + y * app.zoom - app.canvas.canvasy(0)), self.span)

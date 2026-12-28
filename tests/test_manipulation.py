@@ -294,7 +294,7 @@ class GestureTests(unittest.TestCase):
         with fitz.open(target) as doc:
             self.assertEqual(len(doc[1].get_links()), 2)
             for pin in app.record.comments:
-                self.assertTrue(any(app._pin_centers[pin.id] in link["from"]
+                self.assertTrue(any(app._pin_layout.centers[pin.id] in link["from"]
                                     and link["page"] == 1 for link in doc[0].get_links()))
             rects = [d["rect"] for d in doc[0].get_drawings()
                      if abs(d["fill_opacity"] - HIGHLIGHT_FILL_OPACITY) < 1e-5]

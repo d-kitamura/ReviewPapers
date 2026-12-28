@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import queue
 import threading
@@ -11,6 +12,7 @@ from tkinter import font
 from PIL import Image, ImageTk
 
 from packages.review import style, texrender
+from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
 from packages.review.errors import space_error
 from packages.review.record import COLORS, CommentPin
 
@@ -24,16 +26,17 @@ class Part:
     error: str | None = None
 
 
-def render_parts(text: str, scale: float, cancel: threading.Event | None = None) -> list[Part]:
+def render_parts(text: str, scale: float) -> list[Part]:
     """Worker only. Keep valid formulas visible when another one fails."""
     parts = []
     for segment in texrender.parse_comment(text):
-        if cancel is not None and cancel.is_set():
-            break
+        checkpoint()
         part = Part(segment)
         if segment.kind != "text":
             try:
                 part.image = texrender.render_formula_image(segment.source, scale=scale)
+            except ExportCancelled:
+                raise
             except OSError as exc:
                 part.error = ("数式用の一時フォルダの空き容量が不足しています。" if space_error(exc)
                               else "数式のプレビューを作成できません。一時フォルダの書き込み権限をご確認ください。")
@@ -69,24 +72,93 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
     return photos
 
 
+class PreviewRunner:
+    """One active render and at most one pending input per review window.
+
+    Only Tk schedules and delivers work. The worker owns plain data and an
+    independent cancellation scope, never a dialog or a Tk callback.
+    """
+
+    def __init__(self):
+        self._owner: tk.Widget | None = None
+        self._timer: str | None = None
+        self._control: ExportControl | None = None
+        self.thread: threading.Thread | None = None
+
+    def cancel(self, owner: tk.Widget) -> None:
+        # Hiding an old tooltip must not cancel the newly opened editor.
+        if self._owner is not owner:
+            return
+        if self._timer is not None:
+            owner.after_cancel(self._timer)
+        if self._control is not None:
+            self._control.request()
+        self._owner = self._timer = self._control = None
+
+    def request(self, owner: tk.Widget, text: str, scale: float,
+                done: Callable[[list[Part], str | None], None], *, delay: int = 0) -> None:
+        if self._owner is not None:
+            self.cancel(self._owner)
+        self._owner = owner
+        control = self._control = ExportControl()
+        result = queue.SimpleQueue()
+
+        def render() -> None:
+            try:
+                # Tectonic's communicate loop checks this scope as well as
+                # the boundaries between formulas. It reaps a stopped child.
+                with control.active():
+                    parts = render_parts(text, scale)
+                result.put((parts, None))
+            except ExportCancelled:
+                return
+            except Exception as exc:
+                result.put(([], str(exc)))
+
+        def poll() -> None:
+            if control is not self._control:
+                return
+            try:
+                parts, error = result.get_nowait()
+            except queue.Empty:
+                self._timer = owner.after(40, poll)
+                return
+            self._owner = self._timer = self._control = None
+            done(parts, error)
+
+        def start() -> None:
+            if control is not self._control:
+                return
+            if self.thread is not None and self.thread.is_alive():
+                self._timer = owner.after(40, start)
+                return
+            # Let the worker finish child cleanup even if the user immediately
+            # exits the app. Never join a running compiler on the Tk thread.
+            self.thread = threading.Thread(target=render, name="review-preview", daemon=False)
+            self.thread.start()
+            self._timer = owner.after(40, poll)
+
+        self._timer = owner.after(delay, start)
+
+
 class HoverPreview:
     """A canvas child cannot steal focus or outlive its manuscript window."""
 
-    def __init__(self, canvas: tk.Canvas, scale: float):
+    def __init__(self, canvas: tk.Canvas, scale: float, previews: PreviewRunner):
         self.canvas = canvas
         self.scale = scale
         self.pin: CommentPin | None = None
         self._timer = None
-        self._cancel = threading.Event()
-        self._worker: threading.Thread | None = None
+        self.previews = previews
         self._box: tk.Frame | None = None
         self._photos = []
+        canvas.bind("<Destroy>", lambda _: previews.cancel(canvas), add="+")
         canvas.bind("<Unmap>", lambda _: self.hide(), add="+")
         canvas.bind("<Escape>", lambda _: self.hide(), add="+")
 
     def hide(self) -> None:
         self.pin = None
-        self._cancel.set()
+        self.previews.cancel(self.canvas)
         if self._timer is not None:
             self.canvas.after_cancel(self._timer)
             self._timer = None
@@ -131,41 +203,8 @@ class HoverPreview:
         self._display(pin.text, None, pending=True)
         if self.pin is not pin:
             return
-        self._cancel = threading.Event()
-        self._start_math(pin.text, self._cancel)
-
-    def _start_math(self, text: str, cancel: threading.Event) -> None:
-        # Keep at most one tooltip typesetter running. Only the latest request
-        # can update Tk, even if a previous Tectonic invocation is still busy.
-        self._timer = None
-        if cancel.is_set():
-            return
-        if self._worker is not None and self._worker.is_alive():
-            self._timer = self.canvas.after(60, self._start_math, text, cancel)
-            return
-        result = queue.SimpleQueue()
-        scale = 2.0 * self.scale
-
-        def worker():
-            try:
-                result.put(render_parts(text, scale, cancel))
-            except Exception:
-                result.put(None)
-
-        def poll():
-            self._timer = None
-            if cancel.is_set():
-                return
-            try:
-                parts = result.get_nowait()
-            except queue.Empty:
-                self._timer = self.canvas.after(40, poll)
-                return
-            self._display(text, parts)
-
-        self._worker = threading.Thread(target=worker, daemon=True)
-        self._worker.start()
-        self._timer = self.canvas.after(40, poll)
+        self.previews.request(self.canvas, pin.text, 2.0 * self.scale,
+                              lambda parts, error: self._display(pin.text, parts))
 
     def _display(self, text: str, parts: list[Part] | None, *, pending=False) -> None:
         """Fit the tooltip inside the canvas, always clear of the pointer."""

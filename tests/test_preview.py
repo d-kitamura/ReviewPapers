@@ -1,5 +1,7 @@
 """Exercise the hover delay, rich text rendering and cancellation in Tk."""
 
+import sys
+from tempfile import TemporaryDirectory
 import threading
 import time
 import tkinter as tk
@@ -10,7 +12,8 @@ from unittest.mock import Mock, patch
 import fitz
 from PIL import Image
 
-from packages.review import preview
+from packages.review import preview, texrender
+from packages.review.editor import CommentEditor
 from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
@@ -67,7 +70,7 @@ class PreviewTests(unittest.TestCase):
 
     def test_range_and_pin_preview_do_not_consume_click_or_change_document(self):
         app = self.app
-        for event in (self.event(100, 138), self.event(*app._pin_centers[self.first.id])):
+        for event in (self.event(100, 138), self.event(*app._pin_layout.centers[self.first.id])):
             app._on_hover(event)
             self.assertIsNone(self.preview._box)
             self.wait_for(lambda: self.preview._box is not None)
@@ -146,6 +149,94 @@ class PreviewTests(unittest.TestCase):
         self.preview.hover(self.second, 30, 60)
         self.wait_for(lambda: self.preview._box is not None)
         release.set()
-        self.wait_for(lambda: not self.preview._worker.is_alive())
+        self.wait_for(lambda: not self.preview.previews.thread.is_alive())
         self.assertEqual(self.body().get("1.0", "end-1c"), self.second.text)
         self.assertEqual(render.call_count, 1)
+
+    def open_editor(self):
+        editor = CommentEditor(self.root, 1)
+        editor.open(0, None, None, "yellow", Mock(), Mock())
+        dialog = editor._active
+        dialog.attributes("-alpha", 0)
+        self.root.update()
+
+        def all_children(parent):
+            for child in parent.winfo_children():
+                yield child
+                yield from all_children(child)
+
+        contents = list(all_children(dialog))
+        source, output = [w for w in contents if isinstance(w, tk.Text)]
+        actions = {w["text"]: w for w in contents if w.winfo_class() == "TButton"}
+        self.addCleanup(lambda: actions["キャンセル"].invoke() if editor._active else None)
+        return editor, source, output, actions
+
+    def test_edits_invalidate_before_debounce_and_only_latest_can_run(self):
+        editor, source, output, buttons = self.open_editor()
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        seen = []
+        original = preview.render_parts
+
+        def delayed(text, scale):
+            seen.append(text)
+            result = original(text, scale)
+            if text == "OLD":
+                started.set()
+                release.wait(4)  # Deliberately ignore cancellation.
+            return result
+
+        def enter(text, refresh=True):
+            source.delete("1.0", "end")
+            source.insert("1.0", text)
+            self.root.update()
+            if refresh:
+                buttons["再表示"].invoke()
+                self.root.update()
+
+        with patch.object(preview, "render_parts", side_effect=delayed):
+            enter("FIRST")
+            self.wait_for(lambda: output.get("1.0", "end-1c") == "FIRST")
+            enter("OLD")
+            self.wait_for(started.is_set)
+            worker = editor.previews.thread
+            for text in ("SKIP1", "SKIP2", "SKIP3"):
+                enter(text)
+                self.assertIs(editor.previews.thread, worker)
+            enter("NEW", refresh=False)
+            self.assertEqual(output.get("1.0", "end-1c"), "")
+            release.set()
+            self.wait_for(lambda: not worker.is_alive())
+            self.assertNotIn("OLD", output.get("1.0", "end-1c"))
+            self.wait_for(lambda: output.get("1.0", "end-1c") == "NEW")
+            self.assertEqual(seen, ["FIRST", "OLD", "NEW"])
+
+    def test_closing_editor_reaps_compiler_and_cancels_pending_update(self):
+        editor, source, output, buttons = self.open_editor()
+        command = [sys.executable, "-I", "-c", "import time; time.sleep(20)"]
+        started = threading.Event()
+        processes = []
+        popen = texrender.subprocess.Popen
+
+        def launch(*args, **kwargs):
+            child = popen(*args, **kwargs)
+            processes.append(child)
+            started.set()
+            return child
+
+        with TemporaryDirectory() as tmp, patch.object(texrender, "default_cache_dir", return_value=tmp), \
+                patch.object(texrender, "_compiler", return_value=(command, None)), \
+                patch.object(texrender.subprocess, "Popen", side_effect=launch):
+            source.insert("1.0", "OLD $x$ and $y$")
+            buttons["再表示"].invoke()
+            self.wait_for(started.is_set)
+            worker = editor.previews.thread
+            source.insert("end", " NEW")
+            self.root.update()
+            buttons["キャンセル"].invoke()
+            self.wait_for(lambda: not worker.is_alive())
+            self.assertFalse(output.winfo_exists())
+            self.assertEqual(len(processes), 1)
+            self.assertIsNotNone(processes[0].poll())
+            self.assertIsNone(editor.previews._timer)
+            self.assertIsNone(editor.previews._owner)

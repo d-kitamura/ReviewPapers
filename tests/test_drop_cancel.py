@@ -1,5 +1,6 @@
 """Real Tk windows, shell drops, and the cancellation/replace boundary."""
 
+from dataclasses import replace
 import gc
 from pathlib import Path
 import struct
@@ -17,7 +18,8 @@ from packages.review import filedrop, reportpdf, texrender
 from packages.review.app import ReviewApp
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
 from packages.review.project import Project
-from packages.review.record import new_comment_pin
+from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
+from packages.review.selection import pin_positions
 from packages.review.revisions import WorkRevision
 
 
@@ -188,6 +190,125 @@ class WindowTests(ReviewCase):
             self.assertEqual(view.pdf, self.out)
             self.assertFalse(view.cancel.winfo_ismapped())
             self.assertTrue(self.out.is_file())
+
+    def test_pending_search_resize_and_scroll_wait_for_cancel_then_reissue(self):
+        app = self.app
+        app._start(self.project, imported=True)
+        self.wait(lambda: app.page_layout and app._resize_after_id is None)
+        old = self.pdf.read_bytes() + b"\n% previous issue"
+        self.out.write_bytes(old)
+        generate = reportpdf.generate_comment_pdf
+        with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(self.out)), \
+                patch("packages.review.app.messagebox.showerror") as error:
+            for settled in (False, True):
+                app._open_search()
+                app.search.query.set("Page 2")
+                app.search.step(1)
+                self.wait(lambda: app.search.active)
+                if settled:
+                    self.wait(lambda: app._resize_after_id is None)
+                else:
+                    # Control the exact pending layout even on slow CI hosts.
+                    app._on_canvas_configure(None)
+                ready, resume = threading.Event(), threading.Event()
+
+                def delayed(*args, **options):
+                    generate(*args, **options)
+                    ready.set()
+                    resume.wait(5)
+
+                with patch.object(app, "_rebuild_page_layout", wraps=app._rebuild_page_layout) as layout, \
+                        patch.object(reportpdf, "generate_comment_pdf", side_effect=delayed):
+                    app._publish()
+                    try:
+                        self.wait(ready.is_set)
+                        self.assertIsNone(app._resize_after_id)
+                        self.root.geometry("840x590" if settled else "900x630")
+                        app.canvas.yview_moveto(0)
+                        app.canvas.yview_moveto(.4)
+                        self.root.update()
+                        self.assertTrue(app._deferred_layout)
+                        self.assertIsNone(app._resize_after_id)
+                        layout.assert_not_called()
+                        app.export_status.cancel.invoke()
+                        self.assertTrue(app._export.cancelled)
+                    finally:
+                        resume.set()
+                    self.wait(lambda: not app.busy and app._resize_after_id is None)
+                    self.assertEqual(layout.call_count, 1)
+                    self.assertEqual(app._layout_width, app.canvas.winfo_width())
+                    self.assertEqual(self.out.read_bytes(), old)
+                    self.assertTrue(app.canvas.find_withtag("search"))
+                app.search.hide()
+                self.wait(lambda: app._resize_after_id is None)
+            app._publish()
+            self.wait(lambda: not app.busy)
+            error.assert_not_called()
+            self.assertNotEqual(self.out.read_bytes(), old)
+            with fitz.open(self.out) as doc:
+                self.assertEqual(len(doc), 3)
+
+    def test_long_review_reuses_placement_and_tracks_global_numbering(self):
+        app = self.app
+        with fitz.open() as doc:
+            for i in range(100):
+                doc.new_page().insert_text((40, 70), "Text")
+            pdf = doc.tobytes()
+        pins = [new_comment_pin(i, 40, 70, "Message", TextSelection("Text", [(40, 58, 64, 74)]))
+                for i in range(100)]
+        project = Project(pdf, ReviewRecord("paper", "paper", "paper.pdf", comments=pins))
+        with patch("packages.review.app.pin_positions", wraps=pin_positions) as place:
+            app._start(project)
+            self.wait(lambda: app.page_layout and app._resize_after_id is None)
+            self.assertLessEqual(len(app._highlight_photos), 3)
+            self.assertEqual(place.call_count, len(app._photos))
+            self.assertLessEqual(len(app._comment_items), 9)
+            before = app.canvas.find_withtag("highlight")
+            place.reset_mock()
+            first = pins[0]
+            app.history.change(pins, first, replace(first, text="New text"))
+            app._changed()
+            app._move_history(False)
+            app._move_history(True)
+            place.assert_not_called()
+            self.assertEqual(app.canvas.find_withtag("highlight"), before)
+            app.history.change(pins, first, replace(first, color="pink"))
+            app._changed()
+            self.assertNotEqual(app.canvas.find_withtag("highlight"), before)
+            place.assert_not_called()
+            app._go_to_page(83)
+            self.root.update()
+            self.assertIn(83, app._pin_items)
+            self.assertNotIn(0, app._pin_items)
+            self.assertFalse(set(before) & app._comment_items.keys())
+            self.assertTrue(app._highlight_photos.keys() <= app._photos.keys())
+
+            def displayed():
+                return [app.canvas.itemcget(item, "text") for item in app._pin_items[83]
+                        if app.canvas.type(item) == "text"]
+
+            place.reset_mock()
+            self.assertEqual(displayed(), ["84"])
+            app.history.change(pins, first, None)
+            app._changed()
+            self.assertEqual(displayed(), ["83"])
+            app._move_history(False)
+            self.assertEqual(displayed(), ["84"])
+            place.assert_not_called()
+            self.assertNotIn(first.id, app._pin_layout.centers)
+            app._go_to_page(0)
+            self.root.update()
+            self.assertEqual(place.call_count, 1)
+            self.assertIsNot(first, pins[0])
+            self.assertIs(app._comment_items[app._pin_items[0][0]], pins[0])
+            app._zoom_center(400)
+            self.root.update()
+            self.assertLessEqual(len(app._highlight_photos), 3)
+            self.assertEqual(place.call_count, 1)
+            app._go_to_page(83)
+            self.root.update()
+            self.assertEqual(displayed(), ["84"])
+            self.assertLessEqual(len(app._comment_items), 9)
 
     def test_invalid_drops_do_not_replace_manuscript(self):
         folder = self.folder / "folder.pdf"
