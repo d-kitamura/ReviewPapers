@@ -281,6 +281,7 @@ class ReviewApp:
     def _start(self, project: Project, path: Path | None = None, *, imported=False,
                recovered: recovery.Session | None = None) -> None:
         self.doc = project.open_document()
+        self._page_cache = pdfview.PageCache(self.doc)
         self.session = EditSession(project, imported=imported)
         self.work_path = path
         self._view_cache = cache_path(path) if path else None
@@ -617,6 +618,7 @@ class ReviewApp:
         if self.doc is not None:
             if self.work_path and self._view_cache:
                 remember_local(self._view_cache, self._current_view())
+            self._page_cache.clear()
             self.doc.close()
         self.backups.close()
         self.root.destroy()
@@ -792,6 +794,7 @@ class ReviewApp:
         visible = {i for i, box in enumerate(self.page_layout)
                    if box["y0"] + box["height"] >= top - height / 2
                    and box["y0"] <= top + height * 1.5}
+        self._page_cache.retain_visible(visible)
         for i in self._photos.keys() - visible:
             self.canvas.delete(f"page-{i}")
             del self._photos[i], self._rendered_bounds[i]
@@ -800,13 +803,13 @@ class ReviewApp:
             clip = crop(box, (left, top, width, height), self._rendered_bounds.get(i))
             if clip is None:
                 continue
-            dx, dy, image = pdfview.render_region(self.doc, i, self.zoom, clip)
+            bitmap = self._page_cache.render(i, box, clip, self.zoom, self.zoom_percent)
             self.canvas.delete(f"page-{i}")
-            self._photos[i] = ImageTk.PhotoImage(image, master=self.canvas)
-            self._rendered_bounds[i] = clip
+            self._photos[i] = ImageTk.PhotoImage(bitmap.image(), master=self.canvas)
+            self._rendered_bounds[i] = bitmap.bounds
             updated.add(i)
-            item = self.canvas.create_image(box["x0"] + dx, box["y0"] + dy, anchor="nw",
-                                            image=self._photos[i], tags=(f"page-{i}",))
+            item = self.canvas.create_image(box["x0"] + bitmap.x, box["y0"] + bitmap.y,
+                                            anchor="nw", image=self._photos[i], tags=(f"page-{i}",))
             self.canvas.tag_lower(item)
         if layout_changed:
             self._draw_pins()

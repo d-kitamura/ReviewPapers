@@ -38,6 +38,7 @@ class ViewportTests(unittest.TestCase):
         app.zoom_percent = 100
         app._gesture = app._pointer = None
         app._text_page = app._page_text = None
+        app._page_cache = pdfview.PageCache(app.doc)
         app._photos = {}
         app._sync_pin_pages = Mock()
         app._rendered_bounds = {}
@@ -134,6 +135,19 @@ class ViewportTests(unittest.TestCase):
         app._on_canvas_button_press(event)
         app._on_canvas_button_release(event)
         app._open_comment_dialog.assert_called_once_with(1, 89, 290)
+
+    def test_revisit_uses_cached_page_with_correct_overlay_bounds(self):
+        app = self.app
+        # Scroll past the extra half-screen margin so the original Tk
+        # image is destroyed and returning must use the packed RGB copy.
+        self.top = app.page_layout[1]["y0"] + 300
+        app._render_visible_pages()
+        self.assertNotIn(0, app._photos)
+        self.top = 0
+        with patch.object(pdfview, "_rasterize", side_effect=AssertionError("redraw")):
+            app._render_visible_pages()
+        self.assertEqual(app._rendered_bounds[0], (0, 0, 600, 800))
+        app._sync_pin_pages.assert_called_with({0})
 
     def test_clipped_render_uses_zoomed_page_coordinates(self):
         # The crop covers the same text as the full page, including after rotation.

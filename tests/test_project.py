@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 import fitz
 
-from packages.review import __version__
+from packages.review import __version__, pdfview
 from packages.review.app import ReviewApp
 from packages.review.session import EditSession
 from packages.review.history import CommentHistory
@@ -164,6 +164,7 @@ class SessionTests(unittest.TestCase):
         app._pointer = None
         app._initial_view = None
         app.page_layout = []
+        app._page_cache = pdfview.PageCache(app.doc)
         app._photos = {}
         app._sync_pin_pages = Mock()
         app._rendered_bounds = {}
