@@ -1,5 +1,7 @@
 # Windows x64 オフライン版
 
+[使い方](#使い方) · [ソースから作成](#開発者が作り直す手順) · [配布前の検証](#配布前の検証) · [公開手順](#github-releasesの準備と公開) · [各版の公開記録](#公開記録)
+
 ## 使い方
 
 1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.8) から `ReviewPapers-v1.0.8-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
@@ -31,19 +33,26 @@ Python、Pixi、TeX Liveのセットアップやインターネット接続は�
 
 ## 開発者が作り直す手順
 
+公開済みの版を再現する場合は、[公開記録](#公開記録)にあるタグのソースと、その版の `pixi.lock`・ビルド手順を使う。`main` には公開後の整理や次の版の変更が含まれることがある。
+
 検証した環境はWindows x64、リポジトリのPixi環境（PyMuPDF 1.28.0）、TeX Live 2020（フル構成）、PyInstaller 6.22.3。
 ビルドするPCにはパッケージのダウンロード環境と、Pixiのパッケージキャッシュ内のライセンスファイルが必要。
 TeX Liveのバージョンによりファイル名や構成が違うため、異なる版を使う場合は `tools/math_bundle.py` の対象と検証用数式を見直す。
 
-ReviewPapersのルートでPowerShellから実行する。
+ReviewPapersのルートでPowerShellから順に実行する。途中でエラーが出た場合はそこで止め、前回のビルド結果と取り違えないようにする。
 
 ```powershell
-pixi install
+pixi install --locked
 pixi run --as-is test
 .\.pixi\envs\default\python.exe -m venv --system-site-packages build\builder
 .\build\builder\Scripts\python.exe -m pip install "pyinstaller==6.22.3" "pyinstaller-hooks-contrib==2026.11"
 .\build\builder\Scripts\python.exe -B -X utf8 tools\build_windows.py --texlive C:\texlive\2020
-Get-FileHash -LiteralPath .\dist\ReviewPapers-v1.0.8-Windows-x64.zip -Algorithm SHA256
+$tag = .\.pixi\envs\default\python.exe -c "from packages.review import __version__; print('v' + __version__)"
+$zip = ".\dist\ReviewPapers-$tag-Windows-x64.zip"
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($hash -ne ((Get-Content -LiteralPath "$zip.sha256" -Raw) -split '\s+')[0]) {
+    throw '配布用ZIPと検証ファイルのSHA-256が一致しません。'
+}
 ```
 
 `tools/build_windows.py` はビルド専用の一時フォルダを作る。Tectonicをバイナリとして指定し、PyInstallerがそのDLLを収集する。
@@ -51,21 +60,46 @@ Get-FileHash -LiteralPath .\dist\ReviewPapers-v1.0.8-Windows-x64.zip -Algorithm 
 検証に成功したら `dist/ReviewPapers-v<版番号>-Windows-x64.zip` を更新し、隣に `.zip.sha256` を保存する。
 `build/` と `dist/` はGit管理外。GitHubのソースZIPには実行ファイルが入らない。
 
+## 版番号とアイコンの更新
+
+配布版の更新時には [NOTICE.md](../NOTICE.md) の改変日、タグ、依存ライブラリの版とソース入手先も確認する。
+`tools/verify_windows.py` はZIPから取り出したライセンスと原作表示をリポジトリのファイルと照合し、同梱文書のソースURLに対象の版番号が入っているか検証する。
+
+- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、README、操作ガイド、配布手順と更新履歴のリンク・ファイル名を確認する。`tests/test_portable.py` で導入用のZIP、ソース入手先、更新履歴の先頭とアプリの版を照合する。各桁は0～65535の整数で、例は `1.0.0`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
+- 画面、配布名、同梱の「はじめに.txt」、exeの「プロパティ → 詳細」は共通の `__version__` を使う。Windows内部の数値表現には末尾に0を加える。タスクバー用アプリIDは版をまたいで固定する。
+- 原画は `packages/review/ReviewPapers.svg`。図柄を変更したときだけ下記のコマンドでICOを再生成し、SVGとICOを一緒にコミットする。通常のビルドとアプリの実行にはSVG変換用のライブラリは不要。
+
+```powershell
+.\build\builder\Scripts\python.exe -m pip install "resvg-py==0.6.0"
+.\build\builder\Scripts\python.exe tools\build_icon.py
+```
+
+## 配布前の検証
+
 v1.0.5以降は `tools/verify_windows.py` で、ビルド用Pythonから展開済みの `ReviewPapers.exe` を子プロセスとして起動する。空のプロファイルで数式・下書き復元・発行を実行し、処理終了後の回収を確認する。GUIの再帰起動を防ぐため、エントリーポイントの `freeze_support()` はTk初期化より前に保つ。実際の画面での確認と、配布EXEを子として使う試験は別に行う。
+
+- ビルド時の自動検証でアイコン、製品情報、ライセンス、原作表示、「はじめに.txt」の版番号とソース入手先を照合する。
+- 実際にZIPを別の場所へ展開する。検証用の空のプロファイルで、PixiやTeX LiveがPATHにない状態から起動する。初回の数式プレビュー、未プレビュー式の発行、下書きの復元、途中保存・再開と両形式のPDFを確認する。
+- 架空原稿で旧版の作業ファイルを開き、別名保存後に原稿・座標・色・TeX原文が保たれることを確認する。発行したPDFはチェックの保存、強調表示、内部リンクとコピー欄を検査する。操作確認の観点は[引き継ぎ書の第10節](implementation_handoff.md#10-テストと確認手順)を参照。
+- 検証結果には対象版、テスト環境、実施範囲を記す。無効なプロキシでの試験と、物理的にネットワークを切ったPCでの試験は区別する。
 
 ## GitHub Releasesの準備と公開
 
 1. ビルドしたコミットのID、アプリの版番号、ZIP名を照合する。ZIPの中に原稿や作業記録、キャッシュ、開発用設定が入っていないことを確認する。
-2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v1.0.8` のように設定し、対象は検証したコミットに固定する。
+2. [Releases](https://github.com/d-kitamura/ReviewPapers/releases) で該当する版の下書きを確認する。同じ版の下書きがあればそのまま使う。下書きのタグ候補は `v<版番号>` に設定し、対象は検証したコミットに固定する。
 3. Windows x64用ZIPと同名の `.sha256` を添付する。説明には展開方法、対応環境、署名の有無、ソースコード、同梱ライブラリの入手先、ビルド手順を記載する。両ファイルを別のフォルダへ再ダウンロードして配布元とSHA-256を照合する。
 4. 一般公開の前に、原作 [ReviewPDF](https://github.com/yusaku-m/ReviewPDF/tree/b200d3d4560b76292c0bc863bc72de27771467f9) の改変・再配布の許諾範囲と、[PyMuPDF・MuPDFの配布条件](https://artifex.com/licensing) に合う本体のライセンスを確認する。必要な帰属表示と対応するソースを用意する。コードや同梱物が変わったら、再ビルドと再検証を行い、下書きの対象コミット、添付物、ハッシュを揃え直す。
 5. 公開する各版の変更点、操作方法、互換性に関する注意点を [Update notes](../UPDATE_NOTES.md) の先頭に追記する。READMEからのリンクとリリース情報へのリンクを確認する。
 6. リリースを公開したら、タグの指すコミットと公開状態を確認する。未ログインで配布ファイルを再取得し、ハッシュを照合した上で、READMEのダウンロード先と公開履歴を確認する。
 
+## 公開記録
+
+以下の件数・試験条件・制限はそれぞれの公開時点のもの。版ごとの利用者向けの変更点は[更新履歴](../UPDATE_NOTES.md)を参照。
+
 ### v1.0.8 の公開記録
 
 - 2026年12月29日（日本時間）、[v1.0.8](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.8) を最新安定版として公開した。タグは [`bbc0bd4`](https://github.com/d-kitamura/ReviewPapers/commit/bbc0bd4dbc915e996a1fc3e5c1e638c15a108fa8)。Windows x64版ZIPは94,003,664バイト、SHA-256 は `f5bbad6da623f0ca38943b8d9755085bf5b1f2fea43ea588bbe679ad4d2517b7`。下書きと公開後の双方でZIPとチェックサムを再取得し、手元のファイルと照合した。公開後は認証なしで最新版、タグのソース全111ファイル、README、更新履歴、操作ガイド、NOTICEを確認した。
-- `pixi install --locked` でビルドした。ソースの241件と、配布EXEの埋め込みモジュールをビルド用Pythonから読み込む228件が全件成功した。後者では開発用のフォルダ探索に依存する `test_core.py` と配布準備の設定を切り替える `test_portable.py` はソース側で検証し、子プロセスには展開したEXEを使った。従来の開発専用モジュールは配布物に追加していない。
+- `pixi install --locked` でビルドした。ソースの241件と、配布EXEの埋め込みモジュールをビルド用Pythonから読み込む228件が全件成功した。後者では当時の開発用フォルダ探索に依存する `test_core.py` と配布準備の設定を切り替える `test_portable.py` はソース側で検証し、子プロセスには展開したEXEを使った。従来の開発専用モジュールは配布物に追加していない。
 - ZIP全1,088項目、アイコン10サイズ、バージョン情報とEXEの単一ウィンドウ起動・正常終了を確認した。空のプロファイル、Windows標準ディレクトリだけのPATH、接続できないプロキシを使い、配布版の数式プレビュー、下書き復元、途中保存と両形式のPDF発行を検証した。`pixi run gui` では起動を2回に分けて連続ズーム、範囲と位置のコメント、色、数式プレビュー、閉じた一覧の再表示、途中保存・再開、発行を確認した。物理的にオフラインにした別PCやAdobe Acrobat Reader・Edgeの画面上での再試験は行っていない。
 - v0.1.0〜v0.1.16、v1.0.0〜v1.0.7の計25版の架空の作業ファイルで、元PDFの移動後の編集・別名保存・再読込と両形式の発行（計50本）を検証した。56件の指摘を含む比較では、開発環境（メイリオ）と配布版（原ノ味ゴシック）をそれぞれ同じ環境のv1.0.7と比較した。2アップ8ページと従来形式11ページの画素、文字、リンク、チェック欄、強調表示設定、しおりが一致した。
 - 同じPCで両版の配布EXEに含まれるコードをビルド用Pythonから読み込み、中央ページに折れ線100本（各1,500点）を描いた架空の3ページの原稿で比較した。A → B → C → B → A と文字位置を調べる処理では文字抽出が5回から3回に減り、所要時間の中央値は61.16 msから32.84 ms（各5回）。TkでCtrl＋ホイールを間隔なしで3回送る100%→150%のズームは再配置が3回から1回に減り、1,305 msから535 ms（各3回、待ち時間込み）。300件の一覧を閉じた状態で画面の更新処理を20回呼ぶと、一覧の再構築が20回から0回に減り、27.23 msから6.95 ms（各5回、再表示時間を除く）。実際の操作間隔や原稿、PCにより結果は異なる。
@@ -303,42 +337,3 @@ Windows上でv1.0.3のタグとv1.0.4のソースを同じPython環境で順に�
 - 2026-12-26 に [v0.1.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v0.1.0) を一般公開した。[対象コミット](https://github.com/d-kitamura/ReviewPapers/commit/24e03d29f38bb3bcbf77f2b883d1a2bd1be6d92b) は `24e03d2`。
 - Windows版ZIPは 93,763,626 バイト。SHA-256 は `efcc676e7fef36e65e63948e8a8bf1bd95306e595af0426e2be36d749d715457`。
 - 未ログインでZIPと検証ファイルを再取得し、両方のハッシュを照合した。タグのソースZIPでも、本体ライセンス、原作表示、ビルドスクリプト、依存関係、アイコンを確認した。
-
-## 版番号とアイコンの更新
-
-配布版の更新時には [NOTICE.md](../NOTICE.md) の改変日、タグ、依存ライブラリの版とソース入手先も確認する。
-`tools/verify_windows.py` はZIPから取り出したライセンスと原作表示をリポジトリのファイルと照合し、同梱文書のソースURLに対象の版番号が入っているか検証する。
-
-- `packages/review/__init__.py` の `__version__` と `pixi.toml` の `[workspace]` の `version` を揃え、上記のファイル名とREADMEの例を更新する。各桁は0～65535の整数で、例は `1.0.0`。アプリの版番号を変更しても、作業ファイルの `FORMAT_VERSION` と数式キャッシュの版を連動させない。
-- 画面、配布名、同梱の「はじめに.txt」、exeの「プロパティ → 詳細」は共通の `__version__` を使う。Windows内部の数値表現には末尾に0を加える。タスクバー用アプリIDは版をまたいで固定する。
-- 原画は `packages/review/ReviewPapers.svg`。図柄を変更したときだけ下記のコマンドでICOを再生成し、SVGとICOを一緒にコミットする。通常のビルドとアプリの実行にはSVG変換用のライブラリは不要。
-
-```powershell
-.\build\builder\Scripts\python.exe -m pip install "resvg-py==0.6.0"
-.\build\builder\Scripts\python.exe tools\build_icon.py
-```
-
-## 検証手順と今回の結果
-
-- v0.1.16 では `test_drop_cancel.py` でWindowsのドロップ通知、保存を中止した際の既存ファイル保護、数式処理の停止、再発行を確認する。
-- v0.1.15 では `test_returned_pdf.py` で原文のコピー、チェック保護、保存失敗時の操作を確認する。`verify_windows.py` はコピー欄の矩形から長い式を抽出し、本文に原文で残した別の式があっても混ぜずに再コンパイルする。両形式で修正済みチェックの検出と日本語・ギリシャ文字の原文も検証する。
-- v0.1.14 では `test_export_ui.py` でページ番号の入力、倍率の維持、進捗表示、発行後のボタンとエラー時の復帰を確認する。両レイアウトでコメントのない原稿や複数枚にわたるコメント一覧も検証する。
-- v0.1.13 では `test_safeguards.py`、`test_recovery.py` で保存競合、キャンセルと別名保存、数式のエラー一覧、選んだ指摘の修正と原文発行を確認する。`verify_windows.py` で配布物だけを使って両形式の長い行列式を抽出し、折り返しを含めて再コンパイルする。
-- v0.1.12 では `test_two_up.py` と `test_interleaved.py` で両形式の前後リンク、指摘のないページのスキップ、複数枚の続き、先頭と末尾の扱いを検査する。`test_recovery.py` では起動画面の操作、添削画面での間隔変更、タイマーの再設定と下書きの保存を確認する。
-- v0.1.11 では `test_pdfchecks.py` で両形式のフォーム登録、保存、再開、解除、改ページ、リンクとの分離、元のフォームとの共存を調べる。`verify_windows.py` でも両形式でチェックを入れて別名保存し、開き直して状態とTeXソースを照合する。実機ではReaderとEdgeで互いの保存結果を開き、チェックの追加・解除と再保存を確認する。
-- v0.1.10 では `test_two_up.py` と `test_interleaved.py` でしおりと前後リンクの行き先、折り返し、別の一覧の丸数字と選択範囲の色、105件と長文の改ページを検査する。`tools/verify_windows.py` でも両形式のしおり、本文とTeX欄の文字サイズを確認する。
-- v0.1.9 では `test_two_up.py` で強調の切り替え、表示前と解除後の一致、回転と切り抜き、複数ページに続く指摘、TeX欄とクリック領域の分離を検査する。配布版は `tools/verify_windows.py` で2アップの強調8か所と従来形式の往復リンク8か所を確認する。対応ビューアーで左右を交互に押し、切り替えと解除、続きのページへの移動も確認する。
-- v0.1.8 では `test_two_up.py` で左右配置、続きのページと原稿再利用、コメント間の黒線、原稿の回転と切り抜き、リンクと発行メニューを検証する。`tools/verify_windows.py` で空のキャッシュから4式を含む2アップと従来形式を発行し、合計6ページ、16件のリンクを検査する。
-- v0.1.7 では `test_manipulation.py` で選択ボタンのキー操作、ズーム・スクロール後の移動、両端の調整、取り消し、旧形式の座標照合、保存と発行PDFの位置を確認する。旧版の試験には各タグから合成PDFを使って新規作成した `.rps` を使う。
-- v0.1.6 では `test_search.py` で本文とコメントの同時検索、絞り込み、ズーム時の位置、編集・取り消し後の結果、キー入力と競合を検証する。検索欄のIME記号入力は `test_editor_ime.py` も参照。
-- v0.1.5 では `test_editor_ime.py` で半角記号の入力・確定、選択の置き換え、Delete、Undo・Redo、途中保存とPDF発行を試験する。手動では日本語IMEで `Fig. 2.3` を入力し、Enterで変換を確定したときにピリオドと後続文字が残ることを確認する。
-- v0.1.4 の検証は実際の復元データに触れないよう一時プロファイルで行う。新旧コメントの入力中に記録してから試験プロセスを終了し、別プロセスで下書き・確定済みコメントの区別と保存を確認する。起動中の他の原稿を復元しないこと、取り消し・やり直しと保存状態も検査する。
-- v0.1.1 の復元確認では、Windows上で新規・既存のコメント入力中に各2回、テスト用の原稿ウィンドウを最小化してWindowsの復元要求を送る。入力中の本文、カーソル、色、確定動作と、元の画面への操作制限を検査する。手動でも Win + D の後、タスクバーから復元して入力と途中保存を続けられるか確認できる。
-
-- `pixi run --as-is test` で直接編集、アイコンの各サイズと背景の透過、Pixiとの版番号の一致、保存前後のタイトルバーも検査する。v0.1.2 では旧版のテスト用 `.rps` を再開し、範囲と位置のコメントを編集して保存し、旧版からも再度開けることを確認する。
-- `tools/verify_windows.py` は展開済みexeのアイコン10サイズと製品名・ファイルバージョン・製品バージョン、Tk用ICO、同梱手順書を照合する。v0.1.0ではWindowsから取得した製品バージョンとファイルバージョンがともに `0.1.0` であることを確認した。
-- Pixiからテスト原稿を開き、展開したexeでは作業ファイルから再開した。両方で起動画面と添削中のタイトルを確認。exeではコメント編集画面のアイコン、数式の初回プレビュー、未保存マークの表示と途中保存後の消去、PDF発行を確認した。出力した2ページに2式のTeXソースと往復4件のリンクがあった。
-- `tools/verify_windows.py` はビルド用Pythonから展開済みTectonicを使い、空のキャッシュで4式を組版する。プレビュー、途中保存・再開、未プレビュー式の発行、4ページの結果、8件のリンクとTeX文字列を検査した。この検査とexeの手動試験は別に行う。
-- 実行ファイルの手動試験では、展開済みのexeを新規のテスト用プロファイルで起動。子プロセスのPATHをWindowsのシステムディレクトリだけに絞り、Pixi、Python、TeX Live、TectonicがPATH上に存在しないことを確認した。HTTP、HTTPS、ALLのプロキシには接続不能なローカルアドレスを指定。Windowsのネットワーク設定は変更していない。
-- 前回のオフライン対応時には、架空の原稿の `.rps` からプレビューを経由して発行した場合と、別の空のプロファイルでプレビューを一度も開かずに発行した場合の出力を全ページ描画して一致を確認した。
-- 2026-12-26の検証は同一のWindows PC上で実施。Pixi未導入で物理的にネットワークを切断した別PCでの試験は未実施。次回の配布検証でも、空のプロファイルには通常の `Desktop`、`Documents`、`AppData/Local`、`AppData/Roaming` を作ってから試す。

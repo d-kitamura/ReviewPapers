@@ -2,7 +2,7 @@
 
 **学会原稿や卒業論文のPDFに、文章・図・数式へのコメントを付けて返却するアプリです。**
 
-直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はPDFビューアーだけで、TeXソースのコピーや修正済みチェックの保存ができます。
+直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はTeXソースをコピーできます。PDFフォームの保存に対応したビューアーでは、修正済みのチェックも残せます。
 
 [**Windows x64版をダウンロード（v1.0.8・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.8/ReviewPapers-v1.0.8-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.8)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
@@ -50,7 +50,7 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 | 作業ファイル `.rps` | 原稿とコメントを一緒に保存します。教員が後から添削を再開するときに使います。 |
 | コメント付きPDF | 学生に渡すファイルです。発行しても `.rps` は更新されません。 |
 
-**v0.1.0〜v0.1.16、v1.0.0〜v1.0.6からの移行**　これまでの `.rps` を **途中から再開** で開けます。元のファイルを残すには **Ctrl + Shift + S** で別名保存してください。
+**旧版からの移行**　これまでの `.rps` を **途中から再開** で開けます。元のファイルを残すには **Ctrl + Shift + S** で別名保存してください。
 
 ### 添削画面の例
 
@@ -90,7 +90,7 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 [**GIFと同じ添削結果のサンプルPDFをダウンロード（約4.2 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.0/ReviewPapers-sample.pdf)
 
-架空の原稿に6件のコメントを付けた、未チェックのPDFです。ダウンロードしたファイルを **Adobe Acrobat Reader** で開き、下のGIFのように右側のコメント①をクリックしてみてください。
+サンプルはv1.0.0の公開時に添付したものです。架空の原稿に6件のコメントを付けた、未チェックのPDFです。ダウンロードしたファイルを **Adobe Acrobat Reader** で開き、下のGIFのように右側のコメント①をクリックしてみてください。
 
 ![Adobe Acrobat Readerで右のコメント①をクリックすると、原稿の「予想される」とコメントの①に赤い輪が付く。右端にチェックを入れ、②に移ると①のチェックは残る。](docs/images/reader-review.gif)
 
@@ -147,7 +147,7 @@ Windows配布版の添削・数式処理はPC内で行います。`.rps` と復�
 ソースから起動するには、Pixiをインストールし、リポジトリ直下で次を実行します。ソース版では、初回の数式処理でファイルをダウンロードする場合があります。
 
 ```powershell
-pixi install
+pixi install --locked
 pixi run gui
 ```
 

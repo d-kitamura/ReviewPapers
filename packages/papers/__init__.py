@@ -1,1 +1,0 @@
-"""Student-paper review domain."""

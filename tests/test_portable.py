@@ -21,6 +21,25 @@ class AppIdentityTests(unittest.TestCase):
         self.assertRegex(__version__, r"^[0-9]+\.[0-9]+\.[0-9]+$")
         self.assertEqual(APP_TITLE, f"ReviewPapers v{__version__}")
 
+    def test_public_download_and_source_links_match_version(self):
+        root = Path(__file__).resolve().parents[1]
+        tag = f"v{__version__}"
+        # Only the current distribution moves. Historical notes and sample PDFs
+        # intentionally refer to the releases in which they were published.
+        repo = "https://github.com/d-kitamura/ReviewPapers"
+        for name, link in (
+            ("README.md", f"releases/download/{tag}/ReviewPapers-{tag}-Windows-x64.zip"),
+            ("README.md", f"releases/tag/{tag}"),
+            ("docs/user_guide.md", f"releases/tag/{tag}"),
+            ("NOTICE.md", f"archive/refs/tags/{tag}.zip"),
+            ("NOTICE.md", f"blob/{tag}/docs/windows_portable.md"),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(f"({repo}/{link})", (root / name).read_text(encoding="utf-8"))
+        notes = (root / "UPDATE_NOTES.md").read_text(encoding="utf-8")
+        first_release = notes.partition("\n## ")[2]
+        self.assertTrue(first_release.startswith(f"[{tag}]({repo}/releases/tag/{tag})"))
+
     def test_icon_contains_transparent_shell_and_home_sizes(self):
         with Image.open(APP_ICON) as icon:
             for size in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256):

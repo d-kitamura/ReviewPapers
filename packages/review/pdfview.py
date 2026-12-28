@@ -1,8 +1,8 @@
 """PyMuPDF(fitz) を使ったPDFページ描画とクリック座標⇔PDF座標の変換。
 
-座標系: fitz / Tk Canvas はどちらも左上原点・y下向き。zoom はピクセル/ポイント倍率
-（fitz.Matrix(zoom, zoom) に渡す値そのもの）。呼び出し側は Canvas のスクロール
-オフセットを差し引いたキャンバス内座標を渡すこと。
+表示向きのPDF座標とTk Canvasはどちらも左上原点・y下向き。zoom は1ptあたりのピクセル数。
+クリック位置は canvasx / canvasy でスクロールを反映し、対象ページの左上を引いてから
+canvas_to_pdf_point に渡す。コメントやハイライトは原稿画像のキャッシュに含めない。
 """
 
 from __future__ import annotations

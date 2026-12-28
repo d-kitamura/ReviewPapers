@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import fitz
 
-from packages.papers.discovery import discover_papers
 from packages.review import texrender
+from packages.review.project import Project
 from packages.review.record import (
     ReviewRecord,
     issued_status,
@@ -25,14 +26,22 @@ from packages.review.reportpdf import (
 )
 
 
-class DiscoveryTests(unittest.TestCase):
-    def test_each_version_uses_the_full_filename_stem_as_its_id(self):
+class ManuscriptTests(unittest.TestCase):
+    def test_selected_pdf_keeps_full_filename_stem_across_save_and_reopen(self):
         with tempfile.TemporaryDirectory() as directory:
-            for name in ("山田太郎_卒論_v1.pdf", "山田太郎_卒論_v2.pdf"):
-                open(os.path.join(directory, name), "wb").close()
-            papers = discover_papers(directory)
-        self.assertEqual([paper.id for paper in papers], ["山田太郎_卒論_v1", "山田太郎_卒論_v2"])
-        self.assertEqual([paper.name for paper in papers], ["山田太郎_卒論_v1", "山田太郎_卒論_v2"])
+            for stem in ("原稿.卒論_v1", "原稿.卒論_v2"):
+                with self.subTest(stem=stem):
+                    path = Path(directory) / f"{stem}.pdf"
+                    with fitz.open() as doc:
+                        doc.new_page()
+                        doc.save(path)
+                    project = Project.from_pdf(path)
+                    # A different work file name must not rename the manuscript.
+                    work = Path(directory) / f"添削_{stem}.rps"
+                    project.save(work)
+                    record = Project.load(work).record
+                    self.assertEqual((record.target_id, record.target_name), (stem, stem))
+                    self.assertEqual(record.pdf_relpath, path.name)
 
 
 class RecordTests(unittest.TestCase):

@@ -1,4 +1,4 @@
-"""Comment-only review records with atomic JSON persistence."""
+"""Comment data shared by work files and the legacy JSON importer."""
 
 from __future__ import annotations
 
@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from packages.review.errors import UserError
-# Retain the original import paths for callers of the folder-based API.
+
+# Keep the standalone legacy JSON helpers available at their original import paths.
 from packages.review.legacy import (
     issued_status as issued_status,
     mark_issued as mark_issued,

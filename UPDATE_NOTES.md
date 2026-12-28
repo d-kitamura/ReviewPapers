@@ -4,6 +4,8 @@
 
 Windows版の更新時は、新しいZIPを別のフォルダにすべて展開し、展開先の `ReviewPapers.exe` を起動します。作業中の添削は **途中から再開** で `.rps` を選んでください。
 
+各項目はその版の公開時点の記録です。現在の操作方法と対応するPDFの条件は[操作ガイド](docs/user_guide.md)をご覧ください。
+
 ## [v1.0.8](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.8)　2026年12月29日
 
 ### ページの往復、連続ズーム、コメント編集を軽くしました
