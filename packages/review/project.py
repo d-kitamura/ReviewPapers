@@ -9,9 +9,10 @@ import math
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+import threading
 from zipfile import ZIP_STORED, ZipFile
 
-from packages.review import pdfchecks, pdfview, reportpdf
+from packages.review import pdfchecks, pdfview, pdfworker, reportpdf
 from packages.review.errors import UserError
 from packages.review.geometry import user_unit
 from packages.review.cancellation import ExportControl, checkpoint, current_export
@@ -25,23 +26,34 @@ FORMAT_VERSION = 1
 
 
 @contextmanager
-def _atomic_output(path: Path, *, expected: WorkRevision | None = None,
-                   export: ExportControl | None = None, prefix: str | None = None):
-    """Keep a previous save intact even if generation or replacement fails."""
+def _staging_file(path: Path, prefix: str | None = None):
+    """The parent owns cleanup, even if a child dies before reporting back."""
     with NamedTemporaryFile(dir=path.parent, prefix=prefix, suffix=path.suffix, delete=False) as handle:
         temporary = Path(handle.name)
     try:
         yield temporary
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _replace_checked(temporary: Path, path: Path, expected: WorkRevision,
+                     control: ExportControl | None = None) -> None:
+    with save_guard(path):
+        expected.verify(path)
+        if control is not None:
+            control.begin_commit()
+        os.replace(temporary, path)
+
+
+@contextmanager
+def _atomic_output(path: Path, *, expected: WorkRevision | None = None, prefix: str | None = None):
+    """Keep a previous save intact even if generation or replacement fails."""
+    with _staging_file(path, prefix) as temporary:
+        yield temporary
         if expected is None:
             os.replace(temporary, path)
         else:
-            with save_guard(path):
-                expected.verify(path)
-                if export is not None:
-                    export.begin_commit()
-                os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+            _replace_checked(temporary, path, expected)
 
 
 def check_source_name(name: str) -> None:
@@ -178,6 +190,18 @@ class Project:
             raise
         return doc
 
+    def _validate_unopened(self) -> None:
+        # GUI documents already have dimensions. A background library caller
+        # can also save/publish an unopened legacy project safely.
+        if threading.current_thread() is threading.main_thread():
+            with self.open_document():
+                return
+        verified = pdfworker.run(_validate_project, self.pdf, self.record, self.legacy_units)
+        self._sizes, self._unit_pages, self.legacy_units = verified.sizes, verified.unit_pages, False
+        if verified.repaired:
+            self.record.comments[:] = verified.record.comments
+            self.repaired = True
+
     def validate_draft(self, doc, draft, *, legacy_units=False) -> None:
         self.repaired |= _check_annotations(
             self._sizes, replace(self.record, comments=[draft]), recover_from=doc,
@@ -202,8 +226,7 @@ class Project:
             # Capture a new target before validation. Opening a legacy file
             # may also require protecting its original via save_baseline.
             expected = expected or WorkRevision.current(path)
-            with self.open_document():
-                pass
+            self._validate_unopened()
         data = {"version": FORMAT_VERSION, "record": asdict(self.record)}
         validated = decode_record(data["record"])
         _check_annotations(self._sizes, validated)
@@ -254,25 +277,53 @@ class Project:
         # Non-GUI callers may publish a loaded work file before opening a
         # viewer. Perform the same legacy range verification in that case.
         if self._revision and not self._sizes:
-            with self.open_document():
-                pass
-        prepared = approved if approved is not None else reportpdf.prepare_comments(self.record, progress)
-        checkpoint()
-        if approved is None and prepared.issues:
-            prepared.destination = revision
-            return prepared
-        if overwrite is None and revision.digest is not None:
-            if progress:
-                progress(reportpdf.ExportProgress("保存先のチェックを確認中…"))
-            count = pdfchecks.checked_count(path)
-            if count:
-                return CheckedOutput(revision, count, prepared)
-        # A second viewer may have saved a tick while we were rendering.
-        # Compare again under the same local lock used by .rps saves.
-        checkpoint()
-        with _atomic_output(path, expected=revision, export=current_export.get()) as temporary:
-            reportpdf.generate_comment_pdf(
-                self.record, self.pdf, str(temporary), title=f"添削コメント　{self.record.target_name}",
-                two_up=two_up, prepared=prepared, progress=progress)
+            self._validate_unopened()
+        # The child sees the existing output only to read check marks. It
+        # writes exclusively to our staging file and never authorizes a save.
+        with _staging_file(path) as temporary:
+            result = pdfworker.run(
+                _render_export, self.record, self.pdf, temporary, two_up, approved, revision,
+                path if overwrite is None and revision.digest is not None else None,
+                progress=progress)
+            if result is not None:
+                return result
             checkpoint()
+            _replace_checked(temporary, path, revision, current_export.get())
         return None
+
+
+@dataclass
+class ValidatedRecord:
+    """Validation results only. The caller retains the original PDF bytes."""
+    record: ReviewRecord
+    sizes: tuple[tuple[float, float], ...]
+    unit_pages: frozenset[int]
+    repaired: bool
+
+
+def _validate_project(pdf: bytes, record: ReviewRecord, legacy: bool) -> ValidatedRecord:
+    project = Project(pdf, record, legacy_units=legacy)
+    with project.open_document():
+        return ValidatedRecord(project.record, project._sizes, project._unit_pages, project.repaired)
+
+
+def _render_export(record: ReviewRecord, pdf: bytes, temporary: Path, two_up: bool,
+                   approved: reportpdf.PreparedComments | None, revision: WorkRevision,
+                   existing: Path | None, *, progress: reportpdf.ProgressCallback | None = None
+                   ) -> reportpdf.PreparedComments | CheckedOutput | None:
+    prepared = approved if approved is not None else reportpdf.prepare_comments(record, progress)
+    checkpoint()
+    if approved is None and prepared.issues:
+        prepared.destination = revision
+        return prepared
+    if existing is not None:
+        if progress:
+            progress(reportpdf.ExportProgress("保存先のチェックを確認中…"))
+        count = pdfchecks.checked_count(existing)
+        if count:
+            return CheckedOutput(revision, count, prepared)
+    checkpoint()
+    reportpdf.generate_comment_pdf(
+        record, pdf, str(temporary), title=f"添削コメント　{record.target_name}",
+        two_up=two_up, prepared=prepared, progress=progress)
+    return None

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import fitz
 
-from packages.review import filedrop, reportpdf, texrender
+from packages.review import filedrop, pdfworker, texrender
 from packages.review.app import ReviewApp
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
 from packages.review.project import Project
@@ -151,7 +151,7 @@ class WindowTests(ReviewCase):
         self.app._start(self.project, imported=True)
         self.root.update()
         view = self.app.export_status
-        generate = reportpdf.generate_comment_pdf
+        generate = pdfworker.run
 
         def delayed(*args, **options):
             generate(*args, **options)
@@ -162,7 +162,7 @@ class WindowTests(ReviewCase):
                 patch("packages.review.app.messagebox.showerror") as error:
             for layout in (True, False):
                 saved, resume = threading.Event(), threading.Event()
-                with patch.object(reportpdf, "generate_comment_pdf", side_effect=delayed):
+                with patch.object(pdfworker, "run", side_effect=delayed):
                     self.app._publish(two_up=layout)
                     try:
                         self.wait(saved.is_set)
@@ -197,7 +197,7 @@ class WindowTests(ReviewCase):
         self.wait(lambda: app.page_layout and app._resize_after_id is None)
         old = self.pdf.read_bytes() + b"\n% previous issue"
         self.out.write_bytes(old)
-        generate = reportpdf.generate_comment_pdf
+        generate = pdfworker.run
         with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(self.out)), \
                 patch("packages.review.app.messagebox.showerror") as error:
             for settled in (False, True):
@@ -218,7 +218,7 @@ class WindowTests(ReviewCase):
                     resume.wait(5)
 
                 with patch.object(app, "_rebuild_page_layout", wraps=app._rebuild_page_layout) as layout, \
-                        patch.object(reportpdf, "generate_comment_pdf", side_effect=delayed):
+                        patch.object(pdfworker, "run", side_effect=delayed):
                     app._publish()
                     try:
                         self.wait(ready.is_set)

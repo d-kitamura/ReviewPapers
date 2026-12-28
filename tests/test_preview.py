@@ -19,6 +19,12 @@ from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
 
 
+def inline_render(operation, *args):
+    # Keep the fake images and the instrumented compiler local in tests of
+    # Tk delivery. Real cross-process calls are exercised in test_pdfworker.
+    return operation(*args)
+
+
 class PreviewTests(unittest.TestCase):
     def setUp(self):
         try:
@@ -116,6 +122,7 @@ class PreviewTests(unittest.TestCase):
         self.app._on_leave(None)
         self.assertIsNone(self.preview._box)
 
+    @patch("packages.review.preview.pdfworker.run", inline_render)
     @patch("packages.review.preview.texrender.render_formula_image")
     def test_inline_display_and_unrenderable_source(self, render):
         render.side_effect = [Image.new("RGB", (45, 20)), Image.new("RGB", (600, 80)),
@@ -132,6 +139,7 @@ class PreviewTests(unittest.TestCase):
         self.wait_for(lambda: self.preview._box is not None)
         self.assertEqual(self.body().get("1.0", "end-1c"), self.first.text)
 
+    @patch("packages.review.preview.pdfworker.run", inline_render)
     @patch("packages.review.preview.texrender.render_formula_image")
     def test_late_math_cannot_replace_another_comment(self, render):
         started, release = threading.Event(), threading.Event()
@@ -211,6 +219,7 @@ class PreviewTests(unittest.TestCase):
             self.wait_for(lambda: output.get("1.0", "end-1c") == "NEW")
             self.assertEqual(seen, ["FIRST", "OLD", "NEW"])
 
+    @patch("packages.review.preview.pdfworker.run", inline_render)
     def test_closing_editor_reaps_compiler_and_cancels_pending_update(self):
         editor, source, output, buttons = self.open_editor()
         command = [sys.executable, "-I", "-c", "import time; time.sleep(20)"]

@@ -11,7 +11,7 @@ from tkinter import font
 
 from PIL import Image, ImageTk
 
-from packages.review import style, texrender
+from packages.review import pdfworker, style, texrender
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
 from packages.review.errors import space_error
 from packages.review.record import COLORS, CommentPin
@@ -108,7 +108,11 @@ class PreviewRunner:
                 # Tectonic's communicate loop checks this scope as well as
                 # the boundaries between formulas. It reaps a stopped child.
                 with control.active():
-                    parts = render_parts(text, scale)
+                    # Parsing needs no MuPDF and keeps ordinary typing fast.
+                    if texrender.math_sources(text):
+                        parts = pdfworker.run(render_parts, text, scale)
+                    else:
+                        parts = render_parts(text, scale)
                 result.put((parts, None))
             except ExportCancelled:
                 return

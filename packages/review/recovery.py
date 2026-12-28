@@ -12,9 +12,10 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
+from packages.review import pdfworker
 from packages.review.errors import UserError
 from packages.review.project import Project, _atomic_output, check_source_name
-from packages.review.record import CommentPin, decode_record, load_json
+from packages.review.record import CommentPin, ReviewRecord, decode_record, load_json
 from packages.review.viewstate import ViewState
 
 INTERVALS = (1, 3, 5, 10, 15)
@@ -215,22 +216,27 @@ class Session:
                 data = load_json(path.read_bytes())
                 if path != self.state and "draft" not in data:
                     continue  # Not a checkpoint written by this application.
-                snapshot = self._decode(data, pdf)
+                record, draft, repaired = pdfworker.run(self._decode, data, pdf)
+                project = Project(pdf, record, view=ViewState.decode(data.get("view")))
+                project.repaired = repaired
+            except pdfworker.WorkerError:
+                # Never silently roll back a draft on an infrastructure error.
+                raise
             except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
                 continue
             self.fell_back = index > 0
-            return snapshot
+            return Snapshot(project, draft)
         raise UserError("復元できる記録を確認できません。バックアップを残しました。")
 
     @staticmethod
-    def _decode(data: dict, pdf: bytes) -> Snapshot:
+    def _decode(data: dict, pdf: bytes) -> tuple[ReviewRecord, CommentPin | None, bool]:
         if (type(data.get("version")) is not int or data["version"] != 1
                 or type(data.get("display_points", False)) is not bool):
             raise UserError("このバージョンのバックアップには対応していません。")
         record = decode_record(data.get("record"))
         check_source_name(record.pdf_relpath)
         legacy = data.get("display_points") is not True
-        project = Project(pdf, record, view=ViewState.decode(data.get("view")), legacy_units=legacy)
+        project = Project(pdf, record, legacy_units=legacy)
         draft = None
         with project.open_document() as doc:
             if data.get("draft") is not None:
@@ -239,7 +245,9 @@ class Session:
                 existing = next((p for p in record.comments if p.id == draft.id), None)
                 if existing and replace(draft, text=existing.text, color=existing.color) != existing:
                     raise UserError("下書きと元のコメントの位置が一致しません。")
-        return Snapshot(project, draft)
+        # The parent already owns the original. Avoid a second transfer of
+        # a potentially large manuscript after validation.
+        return record, draft, project.repaired
 
 
 class BackupWriter:

@@ -1,5 +1,7 @@
 """Offline integration check for the extracted Windows application resources."""
 
+from concurrent.futures import ThreadPoolExecutor
+import multiprocessing as mp
 import os
 from pathlib import Path
 import sys
@@ -108,18 +110,37 @@ def verify(app: Path, work: Path) -> None:
             doc.new_page().insert_text((60, 80), "Sample 1")
             doc.new_page().insert_text((60, 80), "Sample 2")
             doc.save(pdf)
+        # Reuse the build interpreter only as the parent. A real frozen
+        # worker must divert before Tk startup and run using the ZIP alone.
+        from multiprocessing import spawn
+        from packages.review import pdfworker, preview, recovery
+
+        mp.set_executable(str(app / "ReviewPapers.exe"))
         project = Project.from_pdf(pdf)
-        for i, formula in enumerate((INLINE, ALIGN, NUMBERED)):
-            image = texrender.render_formula_image(formula)
-            assert image.width > 20 and image.height > 10
-            project.record.comments.append(
-                new_comment_pin(i // 2, 100, 120 + i * 30, "数式を確認 " + formula))
+        # Suppress importing this verifier as __main__ in the frozen EXE.
+        with patch.object(spawn, "WINEXE", True), ThreadPoolExecutor(1) as jobs:
+            assert jobs.submit(pdfworker.run, os.getpid).result(30) != os.getpid()
+            for i, formula in enumerate((INLINE, ALIGN, NUMBERED)):
+                parts = jobs.submit(pdfworker.run, preview.render_parts, formula, 2.5).result(60)
+                image = parts[0].image
+                assert image and image.width > 20 and image.height > 10, parts[0].error
+                project.record.comments.append(
+                    new_comment_pin(i // 2, 100, 120 + i * 30, "数式を確認 " + formula))
+            session = recovery.Session(home / "backup")
+            try:
+                session.write(recovery.Snapshot.capture(project, None, project.record.comments[0]))
+                assert jobs.submit(session.read).result(30).draft == project.record.comments[0]
+            finally:
+                session.release()
         project.save(home / "添削.rps")
         reopened = Project.load(home / "添削.rps")
         # A formula not yet previewed must compile during publication too.
         reopened.record.comments.append(new_comment_pin(1, 80, 230, r"別の式 $\mathbb{C}^{3\times 2}$"))
         output = home / "添削結果.pdf"
-        reopened.publish(output)
+        with patch.object(spawn, "WINEXE", True), ThreadPoolExecutor(1) as jobs:
+            assert jobs.submit(reopened.publish, output).result(60) is None
+        assert not mp.active_children()
+        print("Frozen workers: initial math preview, draft recovery, export and clean shutdown OK.")
         with fitz.open(output) as doc:
             assert len(doc) == 2
             assert doc.get_toc() == [[1, "p. 1（2件）", 1], [1, "p. 2（2件）", 2]]

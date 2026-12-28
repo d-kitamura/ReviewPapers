@@ -12,9 +12,10 @@ class ExportCancelled(Exception):
 
 
 class ExportControl:
-    def __init__(self):
+    def __init__(self, stop=None):
         self._lock = threading.Lock()
-        self._cancelled = threading.Event()
+        # A child observes the parent signal. Only the parent ever commits.
+        self._cancelled = stop if stop is not None else threading.Event()
         self._committing = False
 
     @property
