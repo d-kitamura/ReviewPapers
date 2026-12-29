@@ -96,6 +96,13 @@ v1.0.5以降は `tools/verify_windows.py` で、ビルド用Pythonから展開�
 
 以下の件数・試験条件・制限はそれぞれの公開時点のもの。版ごとの利用者向けの変更点は[更新履歴](../UPDATE_NOTES.md)を参照。
 
+### v1.0.11 の公開記録
+
+- 2026年12月29日（日本時間）、[v1.0.11](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.11) を最新安定版として一般公開した。タグは [`0384508`](https://github.com/d-kitamura/ReviewPapers/commit/038450874e77b44816a03cd4c4222c160fbc67f1)。Windows x64版ZIPは94,009,172バイト、SHA-256 は `9856531b797d0e57768625f7a644257ee6dd9c80e10a2aa9bba79aac8cb982d1`。下書きと公開後にZIPとチェックサムを取得して照合した。認証なしで最新版、タグのソース全104ファイル、README、更新履歴、操作ガイド、NOTICEを確認した。
+- `pixi install --locked` と `pixi run --as-is test` で259件が成功した。配布EXE内のモジュールをビルド用Pythonから読み込み、`test_portable.py` を除く252件も成功した。子プロセスには配布EXEを使用。空の設定とWindows標準PATH、接続できないプロキシを使った。ZIP全1,088項目、アイコン10サイズ、版番号、展開したEXEの単一ウィンドウ起動・正常終了も確認した。
+- `pixi run --as-is gui` を2回起動し、合成原稿で文字選択・位置指定、Esc後の原文と色、履歴ボタン、ズーム、一覧、数式プレビュー、保存の再試行、再開、両形式の発行を確認した。Windowsの表示倍率150%で標準幅と最小幅を目視確認した。別の操作試験では6色を2周し、毎回Escを押した後、Ctrl + Enterで確定した。丸数字と色付き範囲で各2回計測した吹き出しの表示は259～276ms。入力イベントはTkで生成し、物理キーボードでのIME変換中の操作は未検証。
+- v0.1.0〜v0.1.16、v1.0.0〜v1.0.10の28版の検証用 `.rps` を配布版のコードで再開、編集、別名保存、上書き、再読込し、原本が変わらないことを確認した。2アップと従来形式で計56本を発行し、コメント、TeXソース、リンク、強調表示、チェック欄を照合した。今回は別PC、実際のDropbox同期、Acrobat Reader・Edgeでの再試験はしていない。
+
 ### v1.0.10 の公開記録
 
 - 2026年12月29日（日本時間）、[v1.0.10](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.10) を最新安定版として一般公開した。タグは [`7643ef1`](https://github.com/d-kitamura/ReviewPapers/commit/7643ef1f818f371fb3f0f15ac39bd10dbce08146)。Windows x64版ZIPは94,008,067バイト、SHA-256 は `9bc7fcc0bbdb9df7ba6a3afed1c5063ea35c34cf6398b0cd3f610914bfaa4359`。下書きと公開後にZIPとチェックサムを再取得して手元と照合した。公開後は認証なしで最新版、タグのソース全104ファイル、README、更新履歴、操作ガイド、NOTICEを確認した。
