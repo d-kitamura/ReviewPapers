@@ -19,6 +19,20 @@ class Notice:
     message: str
 
 
+def _system_code(error: Exception) -> str:
+    code = getattr(error, "winerror", None)
+    if isinstance(code, int):
+        return f"\nWindows エラー {code}"
+    number = getattr(error, "errno", None)
+    return f"\nエラー番号 {number}" if isinstance(number, int) else ""
+
+
+def unreadable_target(error: OSError) -> str:
+    # Without a baseline we cannot grant permission to retry an overwrite.
+    return ("保存先の状態を確認できませんでした。同期中の場合は同期先の外を選んでください。"
+            + _system_code(error))
+
+
 def save_notice(error: Exception, *, pdf: bool) -> Notice:
     target = "PDF" if pdf else "作業ファイル"
     title = f"{target}を保存できませんでした"
@@ -39,10 +53,11 @@ def save_notice(error: Exception, *, pdf: bool) -> Notice:
           or getattr(error, "errno", None) in (errno.EACCES, errno.EPERM, errno.EROFS)):
         message = (f"保存先の{target}が他のアプリケーションで開かれているか、"
                    "書き込み権限がない可能性があります。\n"
-                   "ファイルを閉じて再試行するか、別の保存先を選んでください。")
+                   "同期中の一時ファイルが使用されている場合もあります。\n"
+                   "少し待って再試行するか、同期フォルダの外に別名で保存してください。")
     else:
         message = "ファイル名の長さ、保存先の空き容量や書き込み権限を確認するか、別の保存先を選んでください。"
-    return Notice(title, message)
+    return Notice(title, message + _system_code(error))
 
 
 def read_notice(error: Exception, *, work: bool = False) -> Notice:

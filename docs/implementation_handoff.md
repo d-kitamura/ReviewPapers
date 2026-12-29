@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2026-12-29 更新。対象はv1.0.9。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2026-12-29 更新。対象はv1.0.10。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -63,6 +63,7 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/backupui.py`、`saveflow.py` | 自動バックアップの予約と復元の選択、途中保存・発行時の確認と再試行 |
 | `packages/review/tkinput.py` | IMEで確定した文字の処理、最小化からのモーダル復帰 |
 | `packages/review/viewport.py`、`manipulation.py` | ページの配置と描画範囲、ドラッグと範囲端の操作 |
+| `packages/review/workoutput.py` | 途中保存の一時名・隠し属性、置き換えと後片付けの再試行 |
 | `packages/review/revisions.py` | 読み込んだ作業ファイルの内容比較と保存直前の排他制御 |
 | `packages/review/decisions.py` | 保存競合、チェック済みPDF、再試行、別名保存、数式の確認ダイアログ |
 | `packages/review/texlines.py` | コピー用ソースをTeXのコマンド境界に合わせて折り返す処理 |
@@ -429,6 +430,13 @@ LINK_VIEW_PADDING = 6ポイント
 - テスト専用になっていた `render_region` を削除し、`test_viewport.py` で回転したページの切り出しを本番の `PageCache.render` 経由で検査する。
 - `parse_comment` は数式間の本文をまとめて渡すため、`_append_text` は空の本文だけを省く。連続した数式とエスケープしたドル記号は `test_core.py` で検査する。`_draw_blocks` は描画に使った最終座標を返さない。
 - 旧フォルダ管理と単独JSONの取り込みは廃止した。`.rps` と自動バックアップ内のJSONの読み書きは維持する（第4節）。
+
+### 9.12 同期フォルダでの途中保存（v1.0.10）
+
+- `Project.save` は保存先と同一ディレクトリに一意な `.~rp-XXXXXXXX.tmp` を作り、作成時の読み書き用ハンドルでZIPを書いて保存後の照合用ハッシュを計算する。Windowsでは作成後に可能な範囲で隠し属性を付ける。隠しファイルを `wb` で再オープンすると失敗するため、同じハンドルを使う。隠し属性は置き換え直前に外す。失敗時は再び隠す。属性を外せない状態では確定しない。
+- 保存ワーカーがWindowsエラー5・32・33のときだけ50・100・200・400・800ミリ秒待って再試行する。待機中は排他ロックを解放し、毎回 `save_guard` 内で当初の `WorkRevision` を再検査する。初回の保存先を読めない場合や外部変更時は別名保存へ案内する。PDF発行と自動復元の保存形式・中止処理は従来どおり。
+- 削除時の待機は最大4回。最初のエラーを保持し、削除できない場合は同じプロジェクトの次の保存でもファイルの識別情報・サイズ・更新時刻・内容を照合してから片付ける。フォルダ検索や旧 `tmp*.rps` の削除はしない。ロックが続いたままの終了や強制終了では一時ファイルが残り得る。
+- 定期バックアップの `recovery.Session` は作業画面ごとに原稿1部と最新の `review.json` を更新する。中断時の `rp_pending_*` からの復元と旧版の復元処理は維持する。`tests/test_workoutput.py` は一時ファイル・保存先の実ロック、別名保存、競合、誤削除防止と復元を検証する。
 
 ## 10. テストと確認手順
 

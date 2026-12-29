@@ -20,6 +20,7 @@ from packages.review.record import ReviewRecord, decode_record, load_json
 from packages.review.viewstate import ViewState
 from packages.review.revisions import SaveConflict, WorkRevision, same_destination, save_guard
 from packages.review.selection import PageText
+from packages.review.workoutput import WorkOutput
 
 EXTENSION = ".rps"
 FORMAT_VERSION = 1
@@ -46,14 +47,11 @@ def _replace_checked(temporary: Path, path: Path, expected: WorkRevision,
 
 
 @contextmanager
-def _atomic_output(path: Path, *, expected: WorkRevision | None = None, prefix: str | None = None):
-    """Keep a previous save intact even if generation or replacement fails."""
+def _atomic_output(path: Path, *, prefix: str | None = None):
+    """Private recovery files retain their recognizable crash-recovery names."""
     with _staging_file(path, prefix) as temporary:
         yield temporary
-        if expected is None:
-            os.replace(temporary, path)
-        else:
-            _replace_checked(temporary, path, expected)
+        os.replace(temporary, path)
 
 
 def check_source_name(name: str) -> None:
@@ -128,6 +126,7 @@ class Project:
     source_path: Path | None = None
     view: ViewState | None = None
     _revision: WorkRevision | None = field(init=False, default=None, repr=False, compare=False)
+    _output: WorkOutput = field(init=False, default_factory=WorkOutput, repr=False, compare=False)
 
     # Only plain dimensions cross the GUI / save-worker boundary.
     _sizes: tuple[tuple[float, float], ...] = field(default=(), init=False, repr=False, compare=False)
@@ -237,14 +236,14 @@ class Project:
         # v0.1.0–v0.1.2 only consume version and record. Keep both unchanged.
         if self.view is not None:
             data["view"] = asdict(self.view)
-        with _atomic_output(path, expected=baseline) as temporary:
-            with ZipFile(temporary, "w", compression=ZIP_STORED) as archive:
+
+        def write_zip(stream):
+            with ZipFile(stream, "w", compression=ZIP_STORED) as archive:
                 archive.writestr("review.json", json.dumps(data, ensure_ascii=False))
                 archive.writestr("original.pdf", self.pdf)
-            with temporary.open("rb") as stream:
-                revision = WorkRevision.loaded(path, stream)
+
         # Commit the new baseline only after the atomic replacement succeeded.
-        self._revision = revision
+        self._revision = self._output.write(path, baseline, write_zip)
         self.repaired = False
 
     def publish(

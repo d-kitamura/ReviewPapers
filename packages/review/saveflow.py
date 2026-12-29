@@ -53,8 +53,8 @@ class SaveFlow:
                 expected = self.project.save_baseline(path) or self.targets.baseline(path)
             except SaveConflict as exc:
                 return exc
-            except OSError:
-                return SaveConflict("保存先の状態を確認できませんでした。")
+            except OSError as exc:
+                return SaveConflict(messages.unreadable_target(exc))
             try:
                 self.project.save(path, expected=expected)
             except (OSError, SaveConflict, ValueError) as exc:
@@ -104,8 +104,8 @@ class SaveFlow:
                     with control.active():
                         try:
                             expected = self.targets.baseline(path)
-                        except OSError:
-                            return SaveConflict("保存先の状態を確認できませんでした。")
+                        except OSError as exc:
+                            return SaveConflict(messages.unreadable_target(exc))
                         return self.project.publish(path, two_up=two_up, approved=approved,
                                                     expected=expected, overwrite=overwrite, progress=events.put)
                 except (OSError, SaveConflict, UnreadableOutput, UserError) as exc:
