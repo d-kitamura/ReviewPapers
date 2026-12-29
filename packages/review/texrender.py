@@ -175,10 +175,15 @@ def inline_scale(body_size: float) -> float:
     return body_size / (10 * _TEX_PT_TO_PDF)
 
 
+def inline_baseline(scale: float) -> float:
+    """Distance down from the cached math axis to TeX's text baseline."""
+    return _AXIS_HEIGHT * scale
+
+
 def _document_source(formula_source: str) -> str:
     if formula_source.startswith("$"):
-        # Both Tk and the PDF composer center the formula rectangle on the
-        # line. Center TeX's math axis (the middle of "=") in that rectangle.
+        # Keep the math axis (the middle of "=") at the center of the PDF.
+        # Each consumer can then align the baseline to its own body font.
         # Measure once and grow only the shorter side, never scale the glyphs.
         formula_source = "\n".join([
             r"\newsavebox{\rpbox}",
@@ -385,7 +390,7 @@ def render_formula_image(source: str, cache_dir: str | None = None,
         # math axis, then snap the common baseline once. Rounding the page
         # height alone can make identical letters land on adjacent pixels.
         half = artifact.height * scale / 2
-        axis = _AXIS_HEIGHT * scale
+        axis = inline_baseline(scale)
         matrix.f = (math.ceil(half) - half) + (round(axis) - axis)
     with fitz.open(artifact.pdf_path) as document:
         pixmap = document[0].get_pixmap(matrix=matrix, alpha=False)

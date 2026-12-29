@@ -446,6 +446,35 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(source.get("sel.first", "sel.last"), "$x$")
         self.assertEqual(source.index("sel.first"), "1.2")
 
+    def test_inline_baseline_matches_text_in_short_and_tall_lines(self):
+        _, _, output, _ = self.open_editor()
+        output.configure(state="normal")
+        # A single black row stands in for the TeX baseline. Read the row
+        # back from the final Tk image, including adjustments during layout.
+        for height in (10, 48):
+            with self.subTest(height=height):
+                output.delete("1.0", "end")
+                image = Image.new("RGB", (12, height), "white")
+                image.paste("black", (0, height // 2 + 3, 12, height // 2 + 4))
+                parts = [preview.Part(texrender.CommentSegment("text", "1です")),
+                         preview.Part(texrender.CommentSegment("inline_math", "$1$"),
+                                      image, baseline=3)]
+                photos = preview.insert_parts(output, parts, 100)
+                self.root.update()
+                _, top, _, _, baseline = output.dlineinfo("1.0")
+                _, y, _, _ = output.bbox("1.3")
+                row = top + baseline - y
+                self.assertEqual(output.tk.call(str(photos[0]), "get", 1, row), (0, 0, 0))
+
+    def test_shifted_formula_retains_ink_at_either_edge(self):
+        for shift in (-4, 4):
+            image = Image.new("RGB", (8, 10), "white")
+            image.putpixel((1, 0), (20, 20, 20))
+            image.putpixel((2, 9), (30, 30, 30))
+            result = preview._shift_inline(image, shift, 0)
+            top = (result.height - image.height) // 2 + shift
+            self.assertEqual(result.crop((0, top, 8, top + 10)).tobytes(), image.tobytes())
+
     def test_edits_invalidate_before_debounce_and_only_latest_can_run(self):
         editor, source, output, buttons = self.open_editor()
         started, release = threading.Event(), threading.Event()

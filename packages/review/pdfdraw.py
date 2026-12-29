@@ -10,7 +10,7 @@ from packages.review import pdfchecks, pdfhighlight, pdftext
 from packages.review.cancellation import checkpoint
 from packages.review.geometry import PaperTransform
 from packages.review.pdfcompose import (
-    A4_H, A4_W, CODE_LINE_HEIGHT, COMMENT_GAP, LIST_TOP, LIST_WIDTH, MARGIN,
+    A4_H, A4_W, BODY_BASELINE, CODE_LINE_HEIGHT, COMMENT_GAP, LIST_TOP, LIST_WIDTH, MARGIN,
     NAV_GAP, NAV_HEIGHT, PIN_RADIUS, SOURCE_PADDING, TEXT_INSET, Block, Entry, FormulaRun,
 )
 from packages.review.pdftext import (
@@ -54,16 +54,16 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
         if block["kind"] == "line":
             line_height = block["height"]
             cursor_x = x
+            baseline = y + line_height / 2 + BODY_BASELINE
             for run in block["runs"]:
                 if run["kind"] in ("text", "literal"):
-                    baseline = y + (line_height + FONT_SIZE) / 2 - 1
                     if block["literal"] or run["kind"] == "literal":
                         literal_line(page, cursor_x, baseline, run["value"], FONT_SIZE, run["width"])
                     else:
                         draw_text(page, cursor_x, baseline, run["value"],
                               color=_C_BLACK)
                 else:
-                    formula_y = y + (line_height - run["height"]) / 2
+                    formula_y = y + (line_height - run["height"]) / 2 + run["offset"]
                     _draw_formula(page, cursor_x, formula_y, run)
                 cursor_x += run["width"]
             y += line_height

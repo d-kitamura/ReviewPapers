@@ -18,6 +18,7 @@ from packages.review.record import COLORS, CommentPin
 
 HOVER_MS = 250
 COMMENT_SIZE = 11
+_IMAGE_PAD_Y = 2
 
 
 @dataclass
@@ -25,6 +26,8 @@ class Part:
     segment: texrender.CommentSegment
     image: Image.Image | None = None
     error: str | None = None
+    # Physical pixels below the image center, before fitting to the widget.
+    baseline: int | None = None
 
 
 def render_parts(text: str, scale: float, inline_scale: float | None = None) -> list[Part]:
@@ -37,6 +40,8 @@ def render_parts(text: str, scale: float, inline_scale: float | None = None) -> 
             try:
                 factor = inline_scale if segment.kind == "inline_math" and inline_scale is not None else scale
                 part.image = texrender.render_formula_image(segment.source, scale=factor)
+                if segment.kind == "inline_math":
+                    part.baseline = round(texrender.inline_baseline(factor))
             except ExportCancelled:
                 raise
             except OSError as exc:
@@ -48,11 +53,35 @@ def render_parts(text: str, scale: float, inline_scale: float | None = None) -> 
     return parts
 
 
+def _shift_inline(image: Image.Image, shift: int, min_height: int) -> Image.Image:
+    """Move the math inside Tk's centered image, preserving every inked row."""
+    # With an odd font line height, a short image would otherwise round
+    # differently from a tall one. Both the original and target are even.
+    width, height = image.size
+    extra = max(0, (min_height - height + 1) // 2)
+    if shift == extra == 0:
+        return image
+    # Only discard white border. Grow both sides if a deep subscript or
+    # a formula shrunk to the widget width would lose ink.
+    if abs(shift) > extra:
+        rows = min(height, abs(shift) - extra)
+        top = height - rows if shift > 0 else 0
+        edge = image.crop((0, top, width, top + rows))
+        if any(low < 255 for low, _ in edge.getextrema()):
+            extra = abs(shift)
+    result = Image.new("RGB", (width, height + 2 * extra), "white")
+    result.paste(image, (0, extra + shift))
+    return result
+
+
 def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
                  show_source_on_error: bool = False,
                  source_ranges: dict[str, tuple[int, int]] | None = None) -> list[ImageTk.PhotoImage]:
     """Return image references and optionally map their Tk indices to raw source spans."""
     photos = []
+    # Tk centers the font's line box and embedded images independently.
+    # Read the actual preview font once on the UI thread, including DPI.
+    metrics = None
     offset = 0
     for part in parts:
         segment = part.segment
@@ -69,12 +98,21 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
             image = part.image
             if image.width > width:
                 height = max(1, round(image.height * width / image.width))
+                if part.baseline is not None:
+                    height += height % 2
                 image = image.resize((width, height), Image.Resampling.LANCZOS)
+            if part.baseline is not None:
+                if metrics is None:
+                    metrics = font.Font(root=widget, font=widget["font"]).metrics()
+                body_baseline = (metrics["ascent"] - metrics["descent"]) // 2
+                baseline = round(part.baseline * image.height / part.image.height)
+                image = _shift_inline(image, body_baseline - baseline,
+                                      metrics["linespace"] - 2 * _IMAGE_PAD_Y)
             photo = ImageTk.PhotoImage(image, master=widget)
             photos.append(photo)
             if segment.kind == "display_math":
                 widget.insert("end", "\n")
-            name = widget.image_create("end", image=photo, padx=2, pady=2)
+            name = widget.image_create("end", image=photo, padx=2, pady=_IMAGE_PAD_Y)
             if source_ranges is not None:
                 source_ranges[widget.index(name)] = (start, offset)
             if segment.kind == "display_math":

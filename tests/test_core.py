@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import fitz
 
-from packages.review import texrender
+from packages.review import pdfcompose, texrender
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, new_comment_pin, sorted_pins
 from packages.review.reportpdf import (
@@ -145,8 +145,32 @@ class ReportPdfTests(unittest.TestCase):
                               if glyph in s["text"] and abs(s["size"] - size) < 0.05]
                         self.assertGreaterEqual(len(ys), minimum)
                         self.assertLess(max(ys) - min(ys), 0.02)
+                    body = next(s["origin"][1] for s in spans if "これは" in s["text"])
+                    for glyph in ("x", "1"):
+                        origins = [s["origin"][1] for s in spans
+                                   if s["text"].strip() == glyph and abs(s["size"] - 11) < 0.05
+                                   and s["origin"][0] > page.rect.width * (0.5 if two_up else 0.1)]
+                        self.assertTrue(origins, glyph)
+                        for origin in origins:
+                            self.assertAlmostEqual(origin, body, delta=0.02)
                     for formula in formulas:
                         self.assertIn(formula, page.get_text())
+
+    def test_inline_bounds_fit_the_line_after_width_and_height_limits(self):
+        for width, height in ((30, 22), (500, 60), (20, 900)):
+            artifact = texrender.FormulaArtifact("$x$", "example.pdf", width, height)
+            with patch.object(texrender, "render_formula", return_value=artifact):
+                blocks, errors = pdfcompose.build_comment_blocks("$x$", 100)
+            self.assertFalse(errors)
+            line = blocks[0]
+            run = line["runs"][0]
+            center = line["height"] / 2
+            top = center - run["height"] / 2 + run["offset"]
+            self.assertGreaterEqual(top, 0)
+            self.assertLessEqual(top + run["height"], line["height"])
+            self.assertLessEqual(line["height"], pdfcompose.LIST_HEIGHT)
+            self.assertAlmostEqual(run["offset"] + texrender.inline_baseline(run["height"] / height),
+                                   pdfcompose.BODY_BASELINE)
 
     def test_pdf_inline_matches_body_but_align_and_subscripts_keep_tex_proportions(self):
         with tempfile.TemporaryDirectory() as directory:

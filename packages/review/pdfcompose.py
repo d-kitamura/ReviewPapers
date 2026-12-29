@@ -18,6 +18,8 @@ from packages.review.texlines import source_lines
 A4_W, A4_H = 595, 842
 MARGIN = pdfchecks.MARGIN
 LINE_HEIGHT = 18
+# Text baseline measured down from the line center in PDF points.
+BODY_BASELINE = FONT_SIZE / 2 - 1
 CODE_LINE_HEIGHT = 13
 SOURCE_LABEL_HEIGHT = 19
 SOURCE_PADDING = 12
@@ -45,6 +47,7 @@ class TextRun(TypedDict):
 class FormulaRun(TypedDict):
     kind: Literal["formula"]
     value: texrender.FormulaArtifact
+    offset: float
     width: float
     height: float
 
@@ -148,11 +151,15 @@ def _formula_run(segment: texrender.CommentSegment, maximum_width: float) -> For
         artifact = texrender.render_formula(segment.source)
         # Match the body only for inline math. Keep the established align
         # scale and apply the page limits before wrapping and pagination.
-        preferred = texrender.inline_scale(FONT_SIZE) if segment.kind == "inline_math" else FONT_SIZE / 9
-        scale = min(preferred, maximum_width / artifact.width, (LIST_HEIGHT - 8) / artifact.height)
+        inline = segment.kind == "inline_math"
+        preferred = texrender.inline_scale(FONT_SIZE) if inline else FONT_SIZE / 9
+        # Leave room for the baseline adjustment even on a full-page formula.
+        margin = 2 * BODY_BASELINE if inline else 8
+        scale = min(preferred, maximum_width / artifact.width, (LIST_HEIGHT - margin) / artifact.height)
         return {
             "kind": "formula",
             "value": artifact,
+            "offset": BODY_BASELINE - texrender.inline_baseline(scale) if inline else 0,
             "width": artifact.width * scale,
             "height": artifact.height * scale,
         }
@@ -207,10 +214,16 @@ def build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[Block
     def flush_line(force: bool = False) -> None:
         nonlocal current_runs, current_width
         if current_runs or force:
+            # Reserve both sides before pagination. The text stays centered
+            # and neither the next line nor its link can overlap the formula.
+            height = LINE_HEIGHT
+            for run in current_runs:
+                if run["kind"] == "formula":
+                    height = max(height, run["height"] + 2 * abs(run["offset"]))
             blocks.append({
                 "kind": "line",
                 "runs": current_runs, "literal": False,
-                "height": max([LINE_HEIGHT] + [run["height"] for run in current_runs]),
+                "height": height,
             })
         current_runs = []
         current_width = 0.0
