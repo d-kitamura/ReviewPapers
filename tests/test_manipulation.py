@@ -13,7 +13,8 @@ from zipfile import ZipFile
 
 import fitz
 
-from review_support import descendants
+from review_support import descendants, marker_pixels
+from packages.review.markerimage import marker_image
 from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import COLORS, new_comment_pin
@@ -258,11 +259,22 @@ class GestureTests(unittest.TestCase):
     def markers(self):
         canvas = self.app.canvas
         items = canvas.find_withtag("pin")
-        circles = [item for item in items if canvas.type(item) == "oval"]
-        labels = [item for item in items if canvas.type(item) == "text"]
-        self.assertEqual(len(circles), len(labels))
-        return [(canvas.itemcget(label, "text"), canvas.itemcget(circle, "fill"),
-                 canvas.coords(circle)) for circle, label in zip(circles, labels)]
+        markers = []
+        for number, item in enumerate(items, 1):
+            pixels = marker_pixels(canvas, item)
+            radius = self.app._pin_radius(number)
+            colors = [key for key in COLORS
+                      if pixels.tobytes() == marker_image(number, key, radius).tobytes()]
+            self.assertEqual(len(colors), 1)
+            markers.append((str(number), COLORS[colors[0]][1], canvas.coords(item)))
+        return markers
+
+    def test_marker_hit_ignores_transparent_corners(self):
+        app = self.app
+        center = self.point(*app._pin_layout.centers[self.pin.id])
+        self.assertIs(app._comment_at(center.x, center.y), self.pin)
+        offset = app._pin_radius(app._pin_layout.number_for(self.pin)) - 1
+        self.assertIsNone(app._comment_at(center.x + offset, center.y + offset))
 
     def test_click_point_live_number_collision_cancel_then_add(self):
         app = self.app
@@ -406,7 +418,7 @@ class GestureTests(unittest.TestCase):
         app._on_canvas_b1_motion(self.point(150, 180))
         self.assertEqual(self.pin, original)
         self.assertFalse(app.dirty)
-        self.assertEqual(len(app.canvas.find_withtag("selection")), 2)
+        self.assertEqual(len(app.canvas.find_withtag("selection")), 1)
         app._on_canvas_button_release(self.point(170, 190))
         app.editor.open.assert_not_called()
         moved = replace(self.pin)
@@ -521,7 +533,7 @@ class GestureTests(unittest.TestCase):
                 self.assertTrue(any(app._pin_layout.centers[pin.id] in link["from"]
                                     and link["page"] == 1 for link in doc[0].get_links()))
             rects = [d["rect"] for d in doc[0].get_drawings()
-                     if abs(d["fill_opacity"] - HIGHLIGHT_FILL_OPACITY) < 1e-5]
+                     if abs((d["fill_opacity"] or 0) - HIGHLIGHT_FILL_OPACITY) < 1e-5]
             self.assertEqual(len(rects), 2)
             for actual, expected in zip(rects, self.note.selection.rects):
                 for a, b in zip(actual, expected):

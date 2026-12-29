@@ -89,7 +89,7 @@ class InterleavedTests(unittest.TestCase):
         positions = pin_positions(pins, self.paper[0])
         first_x, first_y = positions[pins[0].id]
         x, y, _, _ = pins[0].selection.rects[0]
-        self.assertTrue(0 < x - first_x <= 8 and 0 < y - first_y <= 8)
+        self.assertTrue(0 < x - first_x <= PIN_RADIUS + 1 and 0 < y - first_y <= PIN_RADIUS)
         second_x, second_y = positions[pins[1].id]
         self.assertLess(abs(second_x - (x + 12)), 22)
         self.assertLess(abs(second_y - y), 10)
@@ -117,6 +117,26 @@ class InterleavedTests(unittest.TestCase):
             self.assertTrue(PIN_RADIUS <= x < 80 and PIN_RADIUS <= y < 80)
         for (x, y), (xx, yy) in combinations(positions.values(), 2):
             self.assertGreaterEqual(max(abs(x - xx), abs(y - yy)), 2 * PIN_RADIUS + 1)
+
+    def test_global_numbers_size_both_links_on_the_second_original(self):
+        pins = [new_comment_pin(0, 40 + 42 * (n % 12), 100 + 35 * (n // 12), "Earlier")
+                for n in range(98)]
+        pins.extend(new_comment_pin(1, x, 160, "Next") for x in (100, 101))
+        self.record.comments = pins
+        doc = self.publish()
+        paper, listing = doc[-3], doc[-2]
+        links = paper.get_links()
+        self.assertEqual(len(links), 2)
+        self.assertFalse(links[0]["from"].intersects(links[1]["from"]))
+        for i, diameter in enumerate((18, 20.5)):
+            hit = links[i]["from"]
+            self.assertAlmostEqual(hit.width, diameter)
+            self.assertAlmostEqual(hit.height, diameter)
+            self.assertEqual(links[i]["page"], listing.number)
+            back = listing.get_links()[i]
+            self.assertEqual(back["page"], paper.number)
+            self.assertAlmostEqual(back["to"].y, hit.y0 - LINK_VIEW_PADDING, places=3)
+            self.assertAlmostEqual(back["from"].height, diameter)
 
     def test_no_annotations_only_emits_original_pages(self):
         doc = self.publish()

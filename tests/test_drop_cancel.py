@@ -14,6 +14,8 @@ from unittest.mock import patch
 
 import fitz
 
+from review_support import marker_pixels
+from packages.review.markerimage import marker_image
 from packages.review import filedrop, pdfworker, texrender
 from packages.review.app import ReviewApp
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
@@ -290,17 +292,18 @@ class WindowTests(ReviewCase):
             self.assertFalse(set(before) & app._comment_items.keys())
             self.assertTrue(app._highlight_photos.keys() <= app._photos.keys())
 
-            def displayed():
-                return [app.canvas.itemcget(item, "text") for item in app._pin_items[83]
-                        if app.canvas.type(item) == "text"]
+            def assert_displayed(number):
+                item, = [i for i in app._pin_items[83] if "pin" in app.canvas.gettags(i)]
+                self.assertEqual(marker_pixels(app.canvas, item).tobytes(),
+                                 marker_image(number, "yellow", app._pin_radius(number)).tobytes())
 
             place.reset_mock()
-            self.assertEqual(displayed(), ["84"])
+            assert_displayed(84)
             app.history.change(pins, first, None)
             app._changed()
-            self.assertEqual(displayed(), ["83"])
+            assert_displayed(83)
             app._move_history(False)
-            self.assertEqual(displayed(), ["84"])
+            assert_displayed(84)
             place.assert_not_called()
             self.assertNotIn(first.id, app._pin_layout.centers)
             app._go_to_page(0)
@@ -314,7 +317,7 @@ class WindowTests(ReviewCase):
             self.assertEqual(place.call_count, 1)
             app._go_to_page(83)
             self.root.update()
-            self.assertEqual(displayed(), ["84"])
+            assert_displayed(84)
             self.assertLessEqual(len(app._comment_items), 9)
 
     def test_resume_offers_only_work_files_and_accepts_uppercase_extension(self):

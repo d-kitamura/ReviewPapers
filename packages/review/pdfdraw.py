@@ -9,12 +9,13 @@ import fitz
 from packages.review import pdfchecks, pdfhighlight, pdftext
 from packages.review.cancellation import checkpoint
 from packages.review.geometry import PaperTransform
+from packages.review.markers import INK, digit_scale, pin_radius_pt
 from packages.review.pdfcompose import (
     A4_H, A4_W, BODY_BASELINE, CODE_LINE_HEIGHT, COMMENT_GAP, LIST_TOP, LIST_WIDTH, MARGIN,
-    NAV_GAP, NAV_HEIGHT, PIN_RADIUS, SOURCE_PADDING, TEXT_INSET, Block, Entry, FormulaRun,
+    NAV_GAP, NAV_HEIGHT, SOURCE_PADDING, TEXT_INSET, Block, Entry, FormulaRun,
 )
 from packages.review.pdftext import (
-    CODE_FONT_SIZE, FONT_SIZE, character_width, draw_text, helvetica, literal_line, text_width,
+    CODE_FONT_SIZE, FONT_SIZE, character_width, draw_text, literal_line, text_width,
 )
 from packages.review.record import CommentPin
 
@@ -25,6 +26,7 @@ HIGHLIGHT_FILL_OPACITY = 0.35
 LINK_VIEW_PADDING = 6
 
 _C_BLACK = (0, 0, 0)
+_C_DIGITS = tuple(channel / 255 for channel in INK)
 _C_INK = (0.07, 0.16, 0.215)
 _C_ACCENT = (0.01, 0.35, 0.38)
 _C_NAV = (0.91, 0.96, 0.955)
@@ -184,21 +186,39 @@ def _pin_color(pin: CommentPin) -> tuple[float, ...]:
 def _draw_number(page: fitz.Page, point: tuple[float, float], number: int,
                  pin: CommentPin, *, scale: float = 1, rotation: int = 0,
                  remote: bool = False) -> fitz.Rect:
-    """Draw identical vector circles on paper and list, including numbers above 20."""
+    """Keep the translucent face, rim, shading and bold digits vector-based."""
     center = fitz.Point(point)
-    radius = scale * PIN_RADIUS
-    page.draw_circle(center, radius, fill=_C_REMOTE if remote else _pin_color(pin),
-                     color=_C_REMOTE_OUTLINE if remote else _C_BLACK,
-                     width=0.9 * scale, fill_opacity=PIN_FILL_OPACITY)
+    radius = scale * pin_radius_pt(number)
+    upright = fitz.Matrix(-rotation)
+    shape = page.new_shape()
+    shape.draw_circle(center, radius)
+    shape.finish(fill=_C_REMOTE if remote else _pin_color(pin),
+                 color=_C_REMOTE_OUTLINE if remote else _C_DIGITS,
+                 width=0.065 * radius, stroke_opacity=0.72, fill_opacity=PIN_FILL_OPACITY)
+    # A thin white inset and two translucent caps keep the underlying paper
+    # readable. Turn the light with the page on rotated interleaved originals.
+    white = (1, 1, 1)
+    shape.draw_circle(center, 0.91 * radius)
+    shape.finish(color=white, width=0.12 * radius, stroke_opacity=0.86)
+
+    def at(x: float, y: float) -> fitz.Point:
+        return center + fitz.Point(x * radius, y * radius) * upright
+
+    for sign, tint, opacity in ((-1, white, 0.32), (1, _C_DIGITS, 0.11)):
+        left, right = at(-0.76, sign * 0.34), at(0.76, sign * 0.34)
+        shape.draw_bezier(left, at(-0.52, sign * 1.02), at(0.52, sign * 1.02), right)
+        inner = 0.04 if sign < 0 else 0.83
+        shape.draw_bezier(right, at(0.43, inner), at(-0.43, inner), left)
+        shape.finish(color=None, fill=tint, fill_opacity=opacity)
+
     digits = str(number)
-    # Size to the inner diameter. Center the actual digit width for all lengths.
-    unit_width = fitz.get_text_length(digits, fontname="helv", fontsize=1)
-    size = scale * min(SMALL_FONT_SIZE + 1, (2 * PIN_RADIUS - 3) / unit_width)
-    digits_font = helvetica()
-    baseline = size * (digits_font.ascender + digits_font.descender) / 2
-    offset = fitz.Point(-size * unit_width / 2, baseline) * fitz.Matrix(-rotation)
-    page.insert_text(center + offset, digits, fontname="helv", fontsize=size,
-                     color=_C_MUTED if remote else _C_BLACK, rotate=rotation)
+    unit_width = fitz.get_text_length(digits, fontname="hebo", fontsize=1)
+    size = 2 * radius * min(digit_scale(number), 0.70 / unit_width)
+    # Helvetica Bold capitals/digits rise about 0.70 em above the baseline.
+    offset = fitz.Point(-size * unit_width / 2, size * 0.35) * upright
+    shape.insert_text(center + offset, digits, fontname="hebo", fontsize=size,
+                      color=_C_MUTED if remote else _C_DIGITS, rotate=rotation)
+    shape.commit()
     return fitz.Rect(center.x - radius, center.y - radius,
                      center.x + radius, center.y + radius)
 
@@ -228,7 +248,8 @@ def draw_listing(page: fitz.Page, listing: list[Entry], offset: float,
             rule_y = y - COMMENT_GAP / 2
             page.draw_line((left, rule_y), (right, rule_y), color=_C_BLACK, width=0.45)
         targets.setdefault(pin.id, (page.number, fitz.Point(left, y - LINK_VIEW_PADDING)))
-        circle = _draw_number(page, (left + PIN_RADIUS, y + PIN_RADIUS), entry.number, pin)
+        radius = pin_radius_pt(entry.number)
+        circle = _draw_number(page, (left + radius, y + radius), entry.number, pin)
         _draw_blocks(page, left + TEXT_INSET, y, LIST_WIDTH, entry.blocks)
         if not entry.first_part:
             draw_text(page, right + pdfchecks.CENTER - 8, y + 11, "続き", 8, _C_MUTED)
@@ -236,14 +257,14 @@ def draw_listing(page: fitz.Page, listing: list[Entry], offset: float,
         # Only the circle remains interactive on source-only continuations.
         body = sum(block["height"] for block in entry.blocks
                    if block["kind"] not in {"source_label", "source_box"})
-        rect = fitz.Rect(left, y, right if body else left + 2 * PIN_RADIUS,
-                         y + max(2 * PIN_RADIUS, body))
+        rect = fitz.Rect(left, y, right if body else left + 2 * radius,
+                         y + max(2 * radius, body))
         if entry.number in layers:
             local[entry.number] = LocalComment(rect, circle, layers[entry.number])
             continue
 
         cx, cy = positions[pin.id]
-        top = cy - PIN_RADIUS
+        top = cy - radius
         if pin.selection:
             top = min(top, pin.selection.rects[0][1])
         page.insert_link({
@@ -288,9 +309,10 @@ def mark_original(page: fitz.Page, entries: list[tuple[int, CommentPin]],
 def place_paper(page: fitz.Page, original: fitz.Page, placement: fitz.Matrix,
                 listing: list[Entry]) -> None:
     # PyMuPDF detects font names inside imported forms too.
-    # Install our own resources first or a manuscript's /helv
-    # may leave the sheet without a font for its numbers.
-    if listing or not pdftext.FONT_FILE:
+    # Install our own resources before importing manuscript font aliases.
+    if listing:
+        page.insert_font(fontname="hebo")
+    if not pdftext.FONT_FILE:
         page.insert_font(fontname="helv")
     if any(block["kind"] == "source_box" for item in listing for block in item.blocks):
         page.insert_font(fontname="cour")

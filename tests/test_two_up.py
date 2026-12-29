@@ -181,7 +181,7 @@ class SpreadTests(unittest.TestCase):
             self.assertEqual(doc.get_toc()[i + 1], [2, f"一覧 {i + 1} / 3　①", i + 1])
             self.assertFalse(self.rules(page))
             self.assertEqual(page.get_text().splitlines().count("1"), 2)
-            self.assertTrue(any(f[4] == "helv" and f[-1] == 0 for f in page.get_fonts(full=True)))
+            self.assertTrue(any(f[4] == "hebo" and f[-1] == 0 for f in page.get_fonts(full=True)))
         self.assertEqual(doc.get_toc()[0], [1, "p. 1（1件）", 1])
         self.assertEqual(lines, text.splitlines())
 

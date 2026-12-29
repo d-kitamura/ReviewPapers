@@ -103,7 +103,7 @@ class PinDrag:
         selection = text.select(first, last)
         if selection == self.pin.selection:
             return self.pin
-        x, y = selection_anchor(selection)
+        x, y = selection_anchor(selection, self.number)
         return replace(self.pin, pdf_x=max(0, x), pdf_y=max(0, y), selection=selection)
 
 

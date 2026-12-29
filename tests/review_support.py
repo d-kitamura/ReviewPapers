@@ -1,6 +1,9 @@
 """Shared test setup for Tk widget traversal and synchronous save decisions."""
 
+from io import BytesIO
 from unittest.mock import Mock
+
+from PIL import Image
 
 from packages.review.app import ReviewApp
 from packages.review.project import Project
@@ -11,6 +14,13 @@ def descendants(widget):
     for child in widget.winfo_children():
         yield child
         yield from descendants(child)
+
+
+def marker_pixels(canvas, item):
+    """Read the actual Tk sprite without depending on internal image IDs."""
+    image = canvas.itemcget(item, "image")
+    data = canvas.tk.call(image, "data", "-format", "png")
+    return Image.open(BytesIO(data)).convert("RGBA")
 
 
 def canvas_session(record):

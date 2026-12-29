@@ -117,7 +117,7 @@ class ProjectTests(unittest.TestCase):
                 self.assertEqual(len(page.get_links()), len(COLORS))
             for opacity in [HIGHLIGHT_FILL_OPACITY, PIN_FILL_OPACITY]:
                 marks = [mark for mark in result[0].get_drawings()
-                         if abs(mark["fill_opacity"] - opacity) < 1e-5]
+                         if abs((mark["fill_opacity"] or 0) - opacity) < 1e-5]
                 self.assertEqual(len(marks), len(COLORS))
                 for mark, pin in zip(marks, project.record.comments):
                     self.assertEqual(tuple(round(c * 255) for c in mark["fill"]), pin.rgb)

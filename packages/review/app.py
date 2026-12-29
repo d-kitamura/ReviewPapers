@@ -24,22 +24,23 @@ from packages.review.reportpdf import ExportProgress
 from packages.review.saveflow import SaveFlow
 from packages.review.delivery import ExportStatus
 from packages.review.pager import PagePicker
+from packages.review.markerimage import marker_image
+from packages.review.markers import PIN_RADIUS_PT, pin_radius_pt
 from packages.review.pinlayout import PinLayout
 from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, PointerGesture, RangeHandles, TextDrag
 from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
-from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection
+from packages.review.record import CommentPin, ReviewRecord, TextSelection
 from packages.review.search import Match, comment_sources, match_rects, page_source, selection_query
 from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import (
-    PIN_RADIUS_PT, PageText, PageTextCache, Position, pin_positions, selection_anchor,
+    PageText, PageTextCache, Position, pin_positions, selection_anchor,
 )
 from packages.review.viewport import PageBox, arrange, crop
 from packages.review.viewstate import ZOOM_LEVELS, ViewState, Visit, cache_path, load_local, remember_local
 
-PIN_RADIUS = 10
 PAGE_GAP_PX = 16
 RESIZE_DEBOUNCE_MS = 150
 WHEEL_ZOOM_MS = 35
@@ -962,7 +963,8 @@ class ReviewApp:
         # Search and the comment list can jump to a page before it is drawn.
         rows = self._pin_layout.rows.get(page)
         if rows and rows[0][1].id not in self._pin_layout.centers:
-            self._pin_layout.centers.update(pin_positions([pin for _, pin in rows], self.doc[page]))
+            self._pin_layout.centers.update(pin_positions(
+                [pin for _, pin in rows], self.doc[page], first_number=rows[0][0]))
 
     def _draw_pins(self, *, force: bool = True) -> None:
         self._preview.hide()
@@ -1020,21 +1022,22 @@ class ReviewApp:
         tag = "selection" if preview else "pin"
         draft = self._edit_preview
         color = draft.color if draft and draft.id == pin.id else pin.color
-        circle = self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                         fill=COLORS[color][1], outline=BLUE if preview else style.INK,
-                                         width=2 if preview else 1, tags=tag)
-        font_px = min(self.px(12), int(radius * min(1.25, 2.4 / len(str(number)))))
-        label = self.canvas.create_text(x, y, text=str(number), fill=style.INK,
-                                        font=(style.FAMILY, -max(1, font_px), "bold"), tags=tag)
-        if not preview:
+        pixels = marker_image(number, color, radius, BLUE if preview else None)
+        photo = ImageTk.PhotoImage(pixels, master=self.canvas)
+        item = self.canvas.create_image(x, y, image=photo, tags=tag)
+        if preview:
+            self._selection_photos.append(photo)
+        else:
+            self._highlight_photos.setdefault(pin.page, []).append(photo)
             if draft is None or draft.id != pin.id:
-                self._comment_items[circle] = self._comment_items[label] = pin
-            self._pin_items[pin.page].extend((circle, label))
+                self._comment_items[item] = pin
+            self._pin_items[pin.page].append(item)
 
     def _pin_radius(self, number: int) -> int:
-        # Respect the same spacing as the PDF, even when the view is zoomed out.
-        return min(self.px(PIN_RADIUS + 2 * (len(str(number)) - 1)),
-                   max(1, round(PIN_RADIUS_PT * self.zoom)))
+        # Scale with the manuscript until the comfortable screen size (30/34
+        # px at 125% DPI). Never exceed the space reserved for the PDF circle.
+        radius = pin_radius_pt(number)
+        return max(1, round(radius * min(self.zoom, 12 * self.UI_SCALE / PIN_RADIUS_PT)))
 
     def _draw_range(self, page: int, selection: TextSelection, *,
                     pin: CommentPin | None = None) -> None:
@@ -1262,8 +1265,15 @@ class ReviewApp:
         # Tk returns items from back to front. Circles sit above highlights,
         # and each highlighted line is separate so gaps stay clickable.
         for item in reversed(self.canvas.find_overlapping(cx, cy, cx, cy)):
-            if item in self._comment_items:
-                return self._comment_items[item]
+            if item not in self._comment_items:
+                continue
+            if "pin" in self.canvas.gettags(item):
+                # The transparent corners of the square image must not steal
+                # clicks from text or a highlight immediately underneath.
+                x0, y0, x1, y1 = self.canvas.bbox(item)
+                if (cx - (x0 + x1) / 2) ** 2 + (cy - (y0 + y1) / 2) ** 2 > ((x1 - x0) / 2) ** 2:
+                    continue
+            return self._comment_items[item]
         return None
 
     def _text_at(self, x: int, y: int) -> Position | None:

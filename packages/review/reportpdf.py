@@ -19,7 +19,8 @@ from packages.review.record import ReviewRecord, sorted_pins
 from packages.review.selection import pin_positions
 
 # Keep the public imports used by existing exporters and their UI stable.
-from packages.review.pdfcompose import FormulaIssue, LIST_HEIGHT, LIST_TOP, PIN_RADIUS, number_label
+from packages.review.markers import PIN_RADIUS_PT as PIN_RADIUS
+from packages.review.pdfcompose import FormulaIssue, LIST_HEIGHT, LIST_TOP, number_label
 from packages.review.pdfdraw import HIGHLIGHT_FILL_OPACITY, LINK_VIEW_PADDING, PIN_FILL_OPACITY
 
 
@@ -114,7 +115,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                 progress(ExportProgress("原稿ページを作成中", original + 1, len(source), "原稿"))
             checkpoint()
             entries = groups.get(original, [])
-            positions = pin_positions([pin for _, pin in entries], paper)
+            positions = (pin_positions([pin for _, pin in entries], paper, first_number=entries[0][0])
+                         if entries else {})
             targets = {}
             local_by_sheet = {}
             sheets = []

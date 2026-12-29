@@ -9,10 +9,10 @@ from typing import Literal, TypedDict
 from packages.review import pdfchecks, texrender
 from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError
+from packages.review.markers import pin_radius_pt
 from packages.review.pdftext import CODE_FONT_SIZE, FONT_SIZE, character_width, check_glyphs, literal_width
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.revisions import WorkRevision
-from packages.review.selection import PIN_RADIUS_PT
 from packages.review.texlines import source_lines
 
 A4_W, A4_H = 595, 842
@@ -32,7 +32,6 @@ LIST_BOTTOM = A4_H - 26 - NAV_GAP - NAV_HEIGHT
 LIST_HEIGHT = LIST_BOTTOM - LIST_TOP
 TEXT_INSET = 26
 LIST_WIDTH = A4_W - 2 * MARGIN - TEXT_INSET
-PIN_RADIUS = PIN_RADIUS_PT
 
 
 # Only these values cross the export worker boundary. In particular, a
@@ -348,7 +347,7 @@ class Entry:
 
     @property
     def bottom(self) -> float:
-        return self.y + max(2 * PIN_RADIUS, sum(block["height"] for block in self.blocks))
+        return self.y + max(2 * pin_radius_pt(self.number), sum(block["height"] for block in self.blocks))
 
 
 def paginate(entries: list[tuple[int, CommentPin]],
@@ -358,7 +357,7 @@ def paginate(entries: list[tuple[int, CommentPin]],
     y = LIST_TOP
     for number, pin in entries:
         for part_index, part in enumerate(comment_parts(prepared.blocks[pin.id])):
-            height = max(2 * PIN_RADIUS, sum(block["height"] for block in part))
+            height = max(2 * pin_radius_pt(number), sum(block["height"] for block in part))
             if listing and (part_index or y + height > LIST_BOTTOM):
                 yield listing
                 listing = []

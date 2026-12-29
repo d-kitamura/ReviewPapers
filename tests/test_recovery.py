@@ -378,11 +378,11 @@ class RecoveryGuiTests(RecoveryFixture):
         self.assertEqual(app.editor.read_input(), ("途中", "orange"))
         self.assertEqual(app._edit_preview.color, "orange")
         self.assertEqual(app._pin_layout.number_for(app.session.pending.base), 1)
-        self.assertEqual(len(app.canvas.find_withtag("pin")), 4)
+        self.assertEqual(len(app.canvas.find_withtag("pin")), 2)
         self.assertEqual(app.record.comments, [self.pin])
         self.button("キャンセル").invoke()
         self.wait()
-        self.assertEqual(len(app.canvas.find_withtag("pin")), 2)
+        self.assertEqual(len(app.canvas.find_withtag("pin")), 1)
         self.assertEqual(app._pin_layout.number_for(app.record.comments[0]), 1)
         self.assertIsNone(app.backups.writer.session.read().draft)
 

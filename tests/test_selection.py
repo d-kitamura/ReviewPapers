@@ -133,7 +133,7 @@ class SelectionTests(unittest.TestCase):
                                        min(y - PIN_RADIUS, selection.rects[0][1])
                                        - LINK_VIEW_PADDING, places=3)
                 marks = [d for d in doc[0].get_drawings()
-                         if abs(d["fill_opacity"] - HIGHLIGHT_FILL_OPACITY) < 1e-5]
+                         if abs((d["fill_opacity"] or 0) - HIGHLIGHT_FILL_OPACITY) < 1e-5]
                 self.assertEqual(len(marks), 2)
                 for mark, rect in zip(marks, selection.rects):
                     for actual, expected in zip(mark["rect"], rect):

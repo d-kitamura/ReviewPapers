@@ -9,9 +9,8 @@ import fitz
 
 from packages.review.errors import UserError
 from packages.review.geometry import display_matrix
+from packages.review.markers import pin_radius_pt
 from packages.review.record import CommentPin, TextSelection
-
-PIN_RADIUS_PT = 7
 
 
 @dataclass
@@ -253,10 +252,11 @@ class PageTextCache:
         self._chars = 0
 
 
-def selection_anchor(selection: TextSelection) -> tuple[float, float]:
+def selection_anchor(selection: TextSelection, number: int = 1) -> tuple[float, float]:
     """Keep the circle just outside the first character's upper-left corner."""
     x, y, _, _ = selection.rects[0]
-    return x - PIN_RADIUS_PT - 0.5, y - PIN_RADIUS_PT / 2
+    radius = pin_radius_pt(number)
+    return x - radius - 0.5, y - radius / 2
 
 
 def _nearby_positions(x: float, y: float, step: float, rings: int):
@@ -271,7 +271,8 @@ def _nearby_positions(x: float, y: float, step: float, rings: int):
                         yield x + side * step, y + along * step
 
 
-def pin_positions(pins: list[CommentPin], page: fitz.Page) -> dict[str, tuple[float, float]]:
+def pin_positions(pins: list[CommentPin], page: fitz.Page, *,
+                  first_number: int = 1) -> dict[str, tuple[float, float]]:
     """Resolve one page without changing the saved points or the reading order.
 
     Recompute range markers from their highlights, including older work files
@@ -280,8 +281,11 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page) -> dict[str, tuple[fl
     """
     positions: dict[str, tuple[float, float]] = {}
     bounds = page.rect
-    radius = PIN_RADIUS_PT + 0.5  # Include half the outline.
-    spacing = 2 * radius + 1
+    # Assign global numbers before prioritising points over ranges. The same
+    # page can contain both sizes even when its first visible row is #99.
+    numbers = {pin.id: n for n, pin in enumerate(pins, first_number)}
+    radii = {key: pin_radius_pt(n) + 0.5 for key, n in numbers.items()}
+    largest = max(radii.values(), default=0)
     highlights = [fitz.Rect(rect) for pin in pins if pin.selection for rect in pin.selection.rects]
     # Word boxes let a second marker use the other side of a short table cell
     # instead of masking the line immediately above it. No image data needed.
@@ -290,18 +294,20 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page) -> dict[str, tuple[fl
         rotation = display_matrix(page)
         words = [fitz.Rect(word[:4]) * rotation for word in page.get_text("words")]
 
-    def clamp(x, y):
+    def clamp(x, y, radius):
         return (max(radius, min(x, bounds.width - radius)),
                 max(radius, min(y, bounds.height - radius)))
 
-    def free(x, y):
+    def free(x, y, radius):
         # Keep the rectangular PDF link targets disjoint too.
-        return all(abs(x - px) >= spacing or abs(y - py) >= spacing
-                   for px, py in positions.values())
+        return all(max(abs(x - px), abs(y - py)) >= radius + radii[key] + 1
+                   for key, (px, py) in positions.items())
 
     for pin in sorted(pins, key=lambda item: item.selection is not None):
+        radius = radii[pin.id]
+        spacing = radius + largest + 1
         if pin.selection:
-            x, y = selection_anchor(pin.selection)
+            x, y = selection_anchor(pin.selection, numbers[pin.id])
             x0, y0, x1, _ = pin.selection.rects[0]
             preferred = [(x, y), (x, y0), (x0, y0 - radius), (x0 + radius, y0 - radius)]
             if x1 - x0 <= spacing:
@@ -310,11 +316,11 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page) -> dict[str, tuple[fl
         else:
             x, y = pin.pdf_x, pin.pdf_y
             preferred = [(x, y)]
-        x, y = clamp(x, y)
+        x, y = clamp(x, y, radius)
         choice = None
         for cx, cy in preferred:
-            cx, cy = clamp(cx, cy)
-            if not free(cx, cy):
+            cx, cy = clamp(cx, cy, radius)
+            if not free(cx, cy, radius):
                 continue
             if pin.selection and any(_distance(box, cx, cy) < radius ** 2 for box in highlights):
                 continue
@@ -328,8 +334,8 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page) -> dict[str, tuple[fl
             # On a saturated page the original position remains the last resort.
             rings = min(len(positions) + 1, int(max(bounds.width, bounds.height) / spacing) + 1)
             for cx, cy in _nearby_positions(x, y, spacing, rings):
-                cx, cy = clamp(cx, cy)
-                if free(cx, cy):
+                cx, cy = clamp(cx, cy, radius)
+                if free(cx, cy, radius):
                     choice = cx, cy
                     break
         positions[pin.id] = choice or (x, y)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from packages.review.markers import pin_radius_pt
 from packages.review.record import CommentPin, sorted_pins
 
 
@@ -31,8 +32,9 @@ class PinLayout:
         appearance = {}
         for page, entries in rows.items():
             geometry[page] = tuple(
-                (p.id, p.pdf_x, p.pdf_y, tuple(p.selection.rects) if p.selection else None)
-                for _, p in entries)
+                (p.id, p.pdf_x, p.pdf_y, pin_radius_pt(number),
+                 tuple(p.selection.rects) if p.selection else None)
+                for number, p in entries)
             # A restored pin can have the same persistent ID but be a new
             # Python object. The canvas must point at the live object.
             appearance[page] = tuple((number, id(p), p.color) for number, p in entries)
