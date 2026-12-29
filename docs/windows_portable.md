@@ -96,6 +96,14 @@ v1.0.5以降は `tools/verify_windows.py` で、ビルド用Pythonから展開�
 
 以下の件数・試験条件・制限はそれぞれの公開時点のもの。版ごとの利用者向けの変更点は[更新履歴](../UPDATE_NOTES.md)を参照。
 
+### v1.0.16 の公開記録
+
+- 2026年12月29日（日本時間）、[v1.0.16](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.16) を最新安定版として公開した。タグは [`9ee44ef`](https://github.com/d-kitamura/ReviewPapers/commit/9ee44efd986843d39f382fed8bfa33129870ec4f)。Windows x64版ZIPは94,016,507バイト、SHA-256 は `1a4b06254731d2713caf8da552dde8e47f8dafdf61958694c7c4cebd52d07059`。下書きと公開後に配布ZIPとチェックサムを再取得して照合した。認証なしで最新版、タグのソース全104ファイル、README、更新履歴、操作ガイド、NOTICEを確認した。
+- `pixi install --locked` と `pixi run --as-is test` で276件が成功した。配布EXEから取り出した実装をビルド用Pythonで読み込み、`test_portable.py` を除く269件も成功した。空の設定、Windows標準PATH、無効なプロキシを使用し、子プロセスには配布EXEを指定した。同梱TeXでの初回プレビューと発行、ZIP全1,088項目、アイコン10サイズ、版番号、展開後の起動と終了を確認した。
+- `pixi run --as-is gui` で架空原稿の範囲・位置コメント、色変更、原文挿入、数式、保存、再開、両形式の発行を確認した。配布版のコメント編集画面でも、Tkの100・125・150・200%相当で上付きTのあるベクトルとないベクトル、等式、単独のxを比較し、数式クリックによる原文選択を確認した。
+- 数式画像は100〜250%相当の7段階で9種類の式の先頭のxの縦位置を比較した。2アップと従来形式では、依頼例の1行でxの基準線の差が0.001pt未満になった。検証用PDFの全ページをPopplerで画像化して確認し、リンク矩形・移動先・半透明の丸数字・TeXソース・チェック欄も検査した。実機の別モニターやAcrobat Reader・Edgeでの再試験は行っていない。
+- v0.1.0〜v0.1.16、v1.0.0〜v1.0.15の33版の検証用 `.rps` を再開した。編集、別名保存、上書き、再読込、保存形式1と元ファイルの維持を確認し、計66本のPDFでコメント、TeXソース、リンク、強調表示、チェック欄を照合した。
+
 ### v1.0.15 の公開記録
 
 - 2026年12月29日（日本時間）、[v1.0.15](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.15) を最新安定版として一般公開した。タグは [`aeb5cb0`](https://github.com/d-kitamura/ReviewPapers/commit/aeb5cb0dbd466d353056e626b7db7d6374682014)。Windows x64版ZIPは94,016,705バイト、SHA-256 は `5af54d221f88fcebca50196940052e09674148761bcb4414c3ab60642bad37ee`。下書きと公開後にZIPとチェックサムを取得して照合した。認証なしで最新版、タグのソース全104ファイル、README、更新履歴、操作ガイド、NOTICEを確認した。
