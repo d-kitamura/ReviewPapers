@@ -207,6 +207,93 @@ class PreviewTests(unittest.TestCase):
         self.addCleanup(lambda: actions["キャンセル"].invoke() if editor._active is dialog else None)
         return editor, source, output, actions
 
+    def test_editor_and_preview_wrap_japanese_past_unit_space(self):
+        editor, source, output, _ = self.open_editor()
+        # Make the first space the only word boundary on a long logical line.
+        # Compare display lines rather than assuming a particular font or DPI.
+        prefix = "規格は-5 "
+        text = prefix + "dB以降の減衰について" * 30 + "\n手動の改行"
+        source.insert("1.0", text)
+        self.wait_for(lambda: output.get("1.0", "end-1c") == text)
+        for width in (620, 900):
+            editor._active.geometry(f"{width}x700")
+            self.root.update()
+            for pane in (source, output):
+                with self.subTest(width=width, pane=str(pane)):
+                    following = pane.index("1.0 +1 display lines")
+                    self.assertTrue(pane.compare(following, ">", f"1.{len(prefix)}"))
+                    self.assertTrue(pane.compare(following, "<", "1.end"))
+                    self.assertEqual(pane.get("1.0", "end-1c"), text)
+                    self.assertEqual(pane.get("2.0", "2.end"), "手動の改行")
+        self.assertEqual(editor.read_input()[0], text)
+
+    @staticmethod
+    def wrap_picker(output):
+        return next(child for frame in output.master.winfo_children()
+                    for child in frame.winfo_children() if isinstance(child, ttk.Combobox))
+
+    def test_wrap_switch_is_shared_and_lasts_for_this_editor_session(self):
+        editor, source, output, actions = self.open_editor()
+        wrap = self.wrap_picker(output)
+        self.assertEqual(wrap.get(), "日本語（文字単位）")
+        text = "English " + "W" * 180 + "\n改行あり"
+        source.insert("1.0", text)
+        self.wait_for(lambda: output.get("1.0", "end-1c") == text)
+        source.mark_set("insert", "1.3")
+        source.tag_add("sel", "1.0", "1.7")
+        wrap.focus_force()
+        self.root.update()
+        wrap.current(1)
+        wrap.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+        self.assertEqual(wrap.get(), "英語（単語単位）")
+        for pane in (source, output):
+            self.assertEqual(pane.index("1.0 +1 display lines"), "1.8")
+            self.assertEqual(pane.get("1.0", "end-1c"), text)
+        self.assertEqual(source.index("insert"), "1.3")
+        self.assertEqual(source.get("sel.first", "sel.last"), "English")
+        self.assertIs(self.root.focus_get(), source)
+        self.assertFalse(source.edit_modified())
+        source.edit_undo()
+        self.assertEqual(editor.read_input()[0], "")
+        source.edit_redo()
+        self.assertEqual(editor.read_input()[0], text)
+        actions["キャンセル"].invoke()
+
+        _, source, output, _ = self.open_editor(editor, existing=self.first)
+        wrap = self.wrap_picker(output)
+        self.assertEqual(wrap.get(), "英語（単語単位）")
+        self.assertEqual([str(p["wrap"]) for p in (source, output)], ["word"] * 2)
+        wrap.current(0)
+        wrap.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+        self.assertEqual([str(p["wrap"]) for p in (source, output)], ["char"] * 2)
+
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_wrap_switch_keeps_the_rendered_formula_and_source_link(self, render):
+        render.return_value = Image.new("RGB", (42, 19))
+        editor, source, output, buttons = self.open_editor()
+        wrap = self.wrap_picker(output)
+        before = "条件は-5 dB以降の傾きを確認し、" + "測定結果" * 9
+        text = before + "$T_{20}$ を示します。"
+        source.insert("1.0", text)
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: bool(output.image_names()))
+        image, = output.image_names()
+        for mode in (1, 0):
+            wrap.current(mode)
+            wrap.event_generate("<<ComboboxSelected>>")
+            self.root.update()
+            self.assertEqual(output.image_names(), (image,))
+            output.see(image)
+            self.root.update()
+            output.event_generate("<Button-1>", **self.point_at_image(output, image))
+            self.assertEqual(source.get("1.0", "sel.first"), before)
+            self.assertEqual(source.get("sel.first", "sel.last"), "$T_{20}$")
+            self.assertEqual(editor.read_input()[0], text)
+        render.assert_called_once()
+
     def test_insert_original_at_cursor_keeps_full_range_and_undo_boundary(self):
         original = "このことから，提案手法の有効性が予想される．" * 2 + "\nFig. 2.3　結果 😀"
         selection = TextSelection(original, self.first.selection.rects)

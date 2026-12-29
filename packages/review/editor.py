@@ -16,6 +16,12 @@ from packages.review.record import CommentPin, TextSelection
 from packages.review.tkinput import bind_ime_text, modal_while_visible
 
 
+# A Japanese clause after a space (e.g. "-5 dB以降…") may otherwise
+# move to the next line as a single word. Keep English word wrap opt-in.
+_CHAR_WRAP = "日本語（文字単位）"
+_WRAP_MODES = {_CHAR_WRAP: "char", "英語（単語単位）": "word"}
+
+
 def _join_original(text: str) -> str:
     """Join PDF lines for insertion only. The stored line/rectangle pairs must stay intact."""
     # A line end can hide a word space ("proposed\nmethod", "Fig.\n2").
@@ -177,6 +183,7 @@ class CommentEditor:
         self.UI_SCALE = scale
         self._comment_dialog_geometry: str | None = None
         self._input_fraction: float | None = None
+        self._wrap_label = _CHAR_WRAP
         self._active: tk.Toplevel | None = None
         self.read_input: Callable[[], tuple[str, str]] | None = None
 
@@ -231,7 +238,7 @@ class CommentEditor:
         editor = ttk.Frame(panes, padding=(0, 0, 0, 6))
         ttk.Label(editor, text="入力", font=(style.FAMILY, 10, "bold")).grid(
             row=0, column=0, sticky="w")
-        text_options = dict(wrap="word", padx=12, pady=10, height=6, bd=0,
+        text_options = dict(wrap=_WRAP_MODES[self._wrap_label], padx=12, pady=10, height=6, bd=0,
                             font=(style.FAMILY, COMMENT_SIZE), background=p.field, foreground=p.ink, highlightthickness=1,
                             highlightbackground=p.line, highlightcolor=p.accent)
         editor.rowconfigure(1, weight=1)
@@ -356,8 +363,29 @@ class CommentEditor:
         ttk.Button(buttons, text="キャンセル", command=close_dialog).pack(side="right", padx=8)
         ttk.Label(buttons, text="Ctrl + Enter で確定", style="Muted.TLabel").pack(
             side="right", padx=6)
-        ttk.Button(preview_frame, text="再表示", command=lambda: schedule_preview(delay=0),
-                   style="Small.TButton").grid(row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
+
+        # The shared controls sit between panes, clear of the original-text hint.
+        controls = ttk.Frame(preview_frame)
+        controls.grid(row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
+        ttk.Label(controls, text="折り返し", style="Muted.TLabel").pack(side="left")
+        wrap = ttk.Combobox(controls, state="readonly", values=tuple(_WRAP_MODES),
+                            exportselection=False, width=17)
+        wrap.set(self._wrap_label)
+        wrap.pack(side="left", padx=(round(6 * self.UI_SCALE), round(12 * self.UI_SCALE)))
+
+        def change_wrap(_event) -> None:
+            # Reflow in place. Reinserting the draft or rebuilding the preview
+            # would disturb undo, the current selection and formula links.
+            self._wrap_label = wrap.get()
+            for pane in (text_widget, preview_widget):
+                pane.configure(wrap=_WRAP_MODES[self._wrap_label])
+            wrap.selection_clear()
+            text_widget.see("insert")
+            text_widget.focus_set()
+
+        wrap.bind("<<ComboboxSelected>>", change_wrap)
+        ttk.Button(controls, text="再表示", command=lambda: schedule_preview(delay=0),
+                   style="Small.TButton").pack(side="left")
         dialog.protocol("WM_DELETE_WINDOW", close_dialog)
         # Esc is next to the Japanese IME toggle. Never discard a draft
         # on that keystroke, regardless of which editor control has focus.
