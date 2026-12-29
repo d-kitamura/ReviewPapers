@@ -61,7 +61,8 @@ class WorkflowTests(unittest.TestCase):
         root.withdraw()
         allowed = Mock(return_value=False)
         edit = Mock()
-        listing = CommentList(root, 1, can_edit=allowed, edit=edit, search=Mock())
+        listing = CommentList(root, 1, can_edit=allowed, edit=edit, search=Mock(),
+                              locate=Mock(), end_browse=Mock())
         a = new_comment_pin(1, 12, 20, "二ページ目")
         b = new_comment_pin(0, 50, 90, "一ページ目")
         listing.refresh([a])

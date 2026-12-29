@@ -1,7 +1,8 @@
-"""Optional reading position. Never write document contents to the local cache."""
+"""Reading positions and session navigation. Only resume positions are persisted."""
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass
 import hashlib
 import json
@@ -35,6 +36,46 @@ class ViewState:
                    for n in (x, y)):
             return None
         return cls(page, x, y, zoom)
+
+
+@dataclass(frozen=True)
+class Visit:
+    """Session-only destination, including the page chosen on a short last sheet."""
+    view: ViewState
+    requested_page: int | None = None
+
+
+class ViewHistory:
+    """Track deliberate jumps, never individual scroll or zoom events."""
+
+    def __init__(self):
+        self._back: deque[Visit] = deque(maxlen=100)
+        self._forward: deque[Visit] = deque(maxlen=100)
+        self._group: str | None = None
+
+    def record(self, origin: Visit, destination: Visit, group: str | None = None) -> None:
+        if group is None or group != self._group:
+            self._group = None
+            if origin == destination:
+                return
+            self._back.append(origin)
+            self._group = group
+        self._forward.clear()
+
+    def finish(self, group: str) -> None:
+        if self._group == group:
+            self._group = None
+
+    def move(self, current: Visit, *, forward: bool) -> Visit | None:
+        source, other = (self._forward, self._back) if forward else (self._back, self._forward)
+        # A search may wrap to its origin. Don't make the user press Back twice.
+        while source:
+            target = source.pop()
+            if target != current:
+                self._group = None
+                other.append(current)
+                return target
+        return None
 
 
 def cache_path(work: Path) -> Path | None:

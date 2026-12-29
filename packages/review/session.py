@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from packages.review.history import CommentHistory
+from packages.review.viewstate import ViewHistory
 from packages.review.project import Project
 from packages.review.record import DEFAULT_COLOR, CommentPin, TextSelection, new_comment_pin
 
@@ -23,6 +24,7 @@ class PendingEdit:
 class EditSession:
     def __init__(self, project: Project, *, unsaved: bool = False):
         self.project = project
+        self.navigation = ViewHistory()
         self.history = CommentHistory(unsaved=unsaved or project.repaired)
         comments = project.record.comments
         self.color = comments[-1].color if comments else DEFAULT_COLOR

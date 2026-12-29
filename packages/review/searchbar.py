@@ -31,6 +31,7 @@ class SearchActions:
     ready: Callable[[], bool]
     display: Callable[[Match, bool], None]
     edit: Callable[[str], None]
+    end_search: Callable[[], None]
 
 
 class SearchBar(ttk.Frame):
@@ -51,6 +52,7 @@ class SearchBar(ttk.Frame):
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="find")
         self._previous: Match | None = None
         self._direction = 1
+        self._auto_jump = True
         self.columnconfigure(0, weight=1)
         self.query = tk.StringVar(self)
         self.entry = ttk.Entry(self, textvariable=self.query, width=10)
@@ -100,12 +102,21 @@ class SearchBar(ttk.Frame):
     def active(self) -> Match | None:
         return self.hits[self.index] if self.hits else None
 
-    def show(self) -> str:
+    def show(self, selection: str = "") -> str:
         if not self.actions.can_search():
             return "break"
         self.actions.focus()
-        if not self.winfo_manager():
+        opening = not self.winfo_manager()
+        if opening:
             self.pack(fill="x", before=self.body)
+        if selection:
+            self.actions.end_search()
+            # A manuscript selection should always find the manuscript,
+            # even if the last manual query was restricted to comments.
+            if self.scope.current() == 2:
+                self.scope.current(0)
+            self.query.set(selection)  # The write trace starts the search.
+        elif opening:
             self.restart(delay=0)
         self.entry.focus_set()
         self.entry.selection_range(0, "end")
@@ -117,6 +128,7 @@ class SearchBar(ttk.Frame):
         self._stop()
         self._reset()
         self.pack_forget()
+        self.actions.end_search()
         self.canvas.focus_set()
         return "break"
 
@@ -149,7 +161,13 @@ class SearchBar(ttk.Frame):
         if self.winfo_manager() and self.scope.current() != 1 and self.query.get().strip():
             self.restart(delay=0, preserve=True)
 
+    def stay_here(self) -> None:
+        # A later page/list/history jump wins against an unfinished search.
+        # Still populate the results, so Enter and F3 remain available.
+        self._auto_jump = False
+
     def restart(self, *, delay: int = 220, preserve: bool = False) -> None:
+        self._auto_jump = True
         self._stop()
         self._previous = self.active if preserve else None
         self._direction = 1
@@ -207,7 +225,7 @@ class SearchBar(ttk.Frame):
                         self.index = i
                         retained = True
                         break
-            self._display(jump=not retained)
+            self._display(jump=self._auto_jump and not retained)
             self._previous = None
         except Exception as exc:
             self._stop()

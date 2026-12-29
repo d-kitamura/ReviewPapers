@@ -83,6 +83,19 @@ def match_rects(page: fitz.Page, match: Match) -> list[tuple[float, float, float
     return rects
 
 
+def selection_query(text: str) -> str:
+    """Flatten a selection for the single-line entry, using the index's wrap rules."""
+    lines = text.splitlines()
+    if not lines:
+        return ""
+    parts = [lines[0]]
+    for before, after in zip(lines, lines[1:]):
+        if not (_japanese(before[-1:]) and _japanese(after[:1])):
+            parts.append(" ")
+        parts.append(after)
+    return "".join(parts).strip()
+
+
 def _fold(text: str) -> tuple[str, list[int]]:
     # A ligature or case fold may produce multiple characters. Record their
     # common source position so a match never shifts the next highlight.

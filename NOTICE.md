@@ -38,15 +38,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v1.0.16 ではプレビューと発行PDFでインライン数式の縦位置をTeXの数式軸に合わせました。
 - v1.0.17 では本文とインライン数式の基準線をそろえ、プレビューと発行PDFで数式の上下の余白を調整しました。
 - v1.1.0 では起動画面でライトとダークを選べるようにし、発行メニュー、スクロールバー、文字選択時のボタン、上下の操作欄、検索範囲の表示を見直しました。
+- v1.1.1 では選択した原稿本文の検索、閲覧位置の戻る・進む操作、コメント一覧での原稿位置と全文・数式のプレビューを追加しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v1.1.0 のソースコード
+## v1.1.1 のソースコード
 
-[ReviewPapers v1.1.0 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.1.0.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.1.0/docs/windows_portable.md)を公開しています。
+[ReviewPapers v1.1.1 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.1.1.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.1.1/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

@@ -126,7 +126,7 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
 
 
 class PreviewRunner:
-    """One active render and at most one pending input per review window.
+    """One active render and at most one pending input per runner.
 
     Only Tk schedules and delivers work. The worker owns plain data and an
     independent cancellation scope, never a dialog or a Tk callback.

@@ -31,13 +31,13 @@ from packages.review.manipulation import BLUE, PinDrag, PointerGesture, RangeHan
 from packages.review.preview import HoverPreview
 from packages.review.project import EXTENSION, Project
 from packages.review.record import COLORS, CommentPin, ReviewRecord, TextSelection
-from packages.review.search import Match, comment_sources, match_rects, page_source
+from packages.review.search import Match, comment_sources, match_rects, page_source, selection_query
 from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import (
     PIN_RADIUS_PT, PageText, PageTextCache, Position, pin_positions, selection_anchor,
 )
 from packages.review.viewport import PageBox, arrange, crop
-from packages.review.viewstate import ZOOM_LEVELS, ViewState, cache_path, load_local, remember_local
+from packages.review.viewstate import ZOOM_LEVELS, ViewState, Visit, cache_path, load_local, remember_local
 
 PIN_RADIUS = 10
 PAGE_GAP_PX = 16
@@ -87,6 +87,7 @@ class ReviewApp:
     _gesture: PointerGesture | None = None
     _pending_range: TextDrag | None = None
     _page_request: tuple[int, int] | None = None
+    _listed_pin: str | None = None
     _wheel_zoom: tuple[int, int, int] | None = None
     _zoom_after_id: str | None = None
     export_status: ExportStatus | None = None
@@ -225,6 +226,8 @@ class ReviewApp:
         window.bind("<Control-z>", lambda _: self._move_history(False))
         window.bind("<Control-y>", lambda _: self._move_history(True))
         window.bind("<Control-Shift-Z>", lambda _: self._move_history(True))
+        window.bind("<Alt-Left>", lambda _: self._move_view(forward=False))
+        window.bind("<Alt-Right>", lambda _: self._move_view(forward=True))
 
     def _move_history(self, redo: bool) -> str:
         if self.busy or self._gesture is not None or self.editor.resume_if_open():
@@ -477,9 +480,11 @@ class ReviewApp:
                 paused=lambda: bool(self.busy or self.editor.read_input or self._gesture or self._selection),
                 ready=lambda: bool(self.page_layout),
                 display=lambda hit, jump: self._show_search_hit(hit, jump=jump),
-                edit=self._edit_pin)
+                edit=self._edit_pin, end_search=lambda: self.session.navigation.finish("search"))
             self.search = SearchBar(self.root, self._body, self.canvas, self.px, actions)
-        return self.search.show()
+        # The focus handoff to the entry dismisses the selection popup.
+        selected = self._selection
+        return self.search.show(selection_query(selected.text) if selected else "")
 
     def _step_search(self, direction: int) -> str:
         return self.search.step(direction) if self.search else self._open_search()
@@ -489,6 +494,9 @@ class ReviewApp:
         # in hit testing, comment numbering, backup, .rps or PDF generation.
         if jump:
             self._flush_wheel_zoom()
+            self._clear_list_selection()
+        elif self._listed_pin:
+            return
         self.canvas.delete("search")
         page = hit.source.page
         if page >= len(self.page_layout):
@@ -522,8 +530,10 @@ class ReviewApp:
                 (x1 - x0) * self.zoom / 2, self.canvas.winfo_width() * 0.42)
             y = layout["y0"] + (y0 + y1) * self.zoom / 2
         if jump:
+            origin = self._visit()
             self._preview.hide()
             self._scroll_to_point(x, y)
+            self.session.navigation.record(origin, self._visit(), "search")
 
     def _scroll_to_point(self, x: float, y: float, *, margin: int | None = None) -> None:
         width = self.canvas.winfo_width()
@@ -767,6 +777,40 @@ class ReviewApp:
         x, y = self._page_point(self.canvas.winfo_width() // 2, 0, page)
         return ViewState(page, x, y, self.zoom_percent)
 
+    def _visit(self) -> Visit:
+        # Only called with a laid-out document. A view is page-local and
+        # remains useful after the user resizes the window.
+        view = self._current_view()
+        assert view is not None
+        requested = self._page_request
+        page = requested[1] if requested and requested[0] == self.canvas.canvasy(0) else None
+        return Visit(view, page if page is not None and page != view.page else None)
+
+    def _move_view(self, *, forward: bool) -> str:
+        if not self._can_zoom() or self.editor.resume_if_open():
+            return "break"
+        target = self.session.navigation.move(self._visit(), forward=forward)
+        if target is None:
+            return "break"
+        self._preview.hide()
+        self.picker.cancel()
+        if self.search:
+            self.search.stay_here()
+        self._clear_list_selection()
+        self._page_request = None
+        view = target.view
+        if view.zoom != self.zoom_percent or self._layout_width != self.canvas.winfo_width():
+            self.zoom_percent = view.zoom
+            self._rebuild_page_layout(restore=view)
+        else:
+            box = self.page_layout[view.page]
+            self._scroll_to_point(box["x0"] + self.zoom * view.x,
+                                  box["y0"] + self.zoom * view.y, margin=0)
+        if target.requested_page is not None:
+            self._page_request = (self.canvas.canvasy(0), target.requested_page)
+            self._update_current_page_label(self.canvas.yview()[0])
+        return "break"
+
     def _can_zoom(self) -> bool:
         return bool(self.page_layout and not self.busy and self._gesture is None
                     and not self._selection)
@@ -805,17 +849,17 @@ class ReviewApp:
         self.zoom_percent = percent
         self._rebuild_page_layout((x, y))
 
-    def _rebuild_page_layout(self, anchor: tuple[int, int] | None = None) -> None:
+    def _rebuild_page_layout(self, anchor: tuple[int, int] | None = None, *,
+                             restore: ViewState | None = None) -> None:
         width = self.canvas.winfo_width()
         if width <= 2:
             return
         # Preserve the actual page point under the mouse. Using a fraction of
         # the entire document would also scale the fixed gaps between pages.
-        restoring = not self.page_layout and self._initial_view is not None
-        if restoring:
-            view = self._initial_view
-            self._initial_view = None
-            page, pdf_x, pdf_y = view.page, view.x, view.y
+        if not self.page_layout:
+            restore, self._initial_view = self._initial_view, None
+        if restore is not None:
+            page, pdf_x, pdf_y = restore.page, restore.x, restore.y
             x, y = width // 2, 0
         elif self.page_layout:
             x, y = anchor or (width // 2, self.canvas.winfo_height() // 2)
@@ -846,7 +890,7 @@ class ReviewApp:
         self.canvas.configure(scrollregion=(0, 0, extent, total_height))
         if page is not None:
             box = self.page_layout[page]
-            if restoring:
+            if restore is not None:
                 # A negative offset represents the fixed gap above a page.
                 # Only restore within this page, even for hand-edited metadata.
                 pdf_y = max(-gap / self.zoom, min(pdf_y, box["height"] / self.zoom))
@@ -932,7 +976,9 @@ class ReviewApp:
                 comments = [*comments, edit.base]
         changed = self._pin_layout.update(comments)
         self._sync_pin_pages(set(self._pin_items) if force else changed)
-        if self.search and self.search.active:
+        if self._listed_pin:
+            self._mark_listed_pin()
+        elif self.search and self.search.active:
             self._show_search_hit(self.search.active, jump=False)
 
     def _sync_pin_pages(self, changed: set[int]) -> None:
@@ -965,7 +1011,7 @@ class ReviewApp:
                 x, y = pdfview.pdf_point_to_canvas(*self._pin_layout.centers[pin.id], self.zoom)
                 self._draw_number(pin, number, box["x0"] + x, box["y0"] + y)
         if added:
-            for tag in ("search", "selection", "grip"):
+            for tag in ("search", "listed", "selection", "grip"):
                 self.canvas.tag_raise(tag)
 
     def _draw_number(self, pin: CommentPin, number: int, x: float, y: float, *,
@@ -1034,7 +1080,7 @@ class ReviewApp:
         if menu.grab_current() != menu:
             menu.grab_set()
             menu.focus_set()
-            self._message("Shift＋←／→ で選択の終点を調整　Enter でコメント　Esc で解除")
+            self._message("Ctrl＋F で検索　Shift＋←／→ で範囲調整　Enter でコメント　Esc で解除")
 
     def _on_menu_press(self, event) -> str | None:
         # A local grab redirects presses outside the button to this widget.
@@ -1086,7 +1132,10 @@ class ReviewApp:
     def _go_to_page(self, target: int) -> None:
         if self.busy or not 0 <= target < len(self.page_layout):
             return
-        self._flush_wheel_zoom()
+        origin = self._visit()
+        if self.search:
+            self.search.stay_here()
+        self._clear_list_selection()
         self.canvas.focus_set()
         self._preview.hide()
         total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
@@ -1106,6 +1155,7 @@ class ReviewApp:
         # the user scrolls, even if the viewport centre is still on a prior page.
         self._page_request = (self.canvas.canvasy(0), target)
         self._update_current_page_label(self.canvas.yview()[0])
+        self.session.navigation.record(origin, self._visit())
 
     def _on_canvas_xscroll(self, first: str, last: str) -> None:
         self.hsb.set(first, last)
@@ -1516,10 +1566,50 @@ class ReviewApp:
     def _show_comment_window(self) -> None:
         if self.comment_list is None:
             self.comment_list = CommentList(
-                self.root, self.UI_SCALE, can_edit=lambda: not self.busy,
-                edit=self._edit_pin, search=self._open_search)
+                self.root, self.UI_SCALE, can_edit=self._can_search,
+                edit=self._edit_pin, search=self._open_search, locate=self._locate_comment,
+                end_browse=lambda: self.session.navigation.finish("list"))
             self._bind_history(self.comment_list.window)
         self.comment_list.show(self.record.comments)
+
+    def _clear_list_selection(self) -> None:
+        if self._listed_pin:
+            self.comment_list.clear_selection()
+
+    def _mark_listed_pin(self) -> tuple[float, float] | None:
+        """The ring, like a search hit, is a non-interactive overlay."""
+        self.canvas.delete("listed")
+        pin = next((p for p in self.record.comments if p.id == self._listed_pin), None)
+        if pin is None or pin.page >= len(self.page_layout):
+            return None
+        self._place_page(pin.page)
+        cx, cy = self._pin_layout.centers[pin.id]
+        box = self.page_layout[pin.page]
+        x, y = box["x0"] + cx * self.zoom, box["y0"] + cy * self.zoom
+        radius = self._pin_radius(self._pin_layout.number_for(pin)) + self.px(5)
+        self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
+                                outline=BLUE, width=max(2, self.px(2)), tags="listed")
+        return x, y
+
+    def _locate_comment(self, pin: CommentPin | None) -> None:
+        if pin is None:
+            self._listed_pin = None
+            self.canvas.delete("listed")
+            if self.search and self.search.active and not self.busy:
+                self._show_search_hit(self.search.active, jump=False)
+            return
+        if not self.page_layout:
+            return
+        origin = self._visit()
+        if self.search:
+            self.search.stay_here()
+        self._preview.hide()
+        self.canvas.delete("search")
+        self._listed_pin = pin.id
+        point = self._mark_listed_pin()
+        if point:
+            self._scroll_to_point(*point, margin=self.comment_list.preview_margin(self.canvas))
+            self.session.navigation.record(origin, self._visit(), "list")
 
     def _edit_pin(self, pin_id: str) -> None:
         pin = next((pin for pin in self.record.comments if pin.id == pin_id), None)
