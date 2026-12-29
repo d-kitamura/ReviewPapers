@@ -901,7 +901,14 @@ class ReviewApp:
     def _draw_pins(self, *, force: bool = True) -> None:
         self._preview.hide()
         self._hide_handles()
-        changed = self._pin_layout.update(self.record.comments)
+        comments = self.record.comments
+        if self._edit_preview is not None:
+            edit = self.session.pending
+            if edit and edit.new_point:
+                # Number and place the temporary row exactly as after Add.
+                # Keep its identity stable while the preview colour changes.
+                comments = [*comments, edit.base]
+        changed = self._pin_layout.update(comments)
         self._sync_pin_pages(set(self._pin_items) if force else changed)
         if self.search and self.search.active:
             self._show_search_hit(self.search.active, jump=False)
@@ -912,7 +919,7 @@ class ReviewApp:
         for page in (self._pin_items.keys() - self._photos.keys()) | (changed & self._pin_items.keys()):
             for item in self._pin_items.pop(page):
                 self.canvas.delete(item)
-                # Draft highlights are visible but never clickable.
+                # Draft highlights and numbers are visible but never clickable.
                 self._comment_items.pop(item, None)
             self._highlight_photos.pop(page, None)
 
@@ -952,7 +959,8 @@ class ReviewApp:
         label = self.canvas.create_text(x, y, text=str(number), fill=style.INK,
                                         font=(style.FAMILY, -max(1, font_px), "bold"), tags=tag)
         if not preview:
-            self._comment_items[circle] = self._comment_items[label] = pin
+            if draft is None or draft.id != pin.id:
+                self._comment_items[circle] = self._comment_items[label] = pin
             self._pin_items[pin.page].extend((circle, label))
 
     def _pin_radius(self, number: int) -> int:
@@ -1437,13 +1445,21 @@ class ReviewApp:
         edit = self.session.begin(page, pdf_x, pdf_y, existing, selection)
 
         def preview_color(color: str) -> None:
-            if self._edit_preview is None or self._edit_preview.color != color:
-                # Keep the record, hit testing and undo stack free of draft data.
-                self._edit_preview = replace(edit.base, color=color)
+            current = self._edit_preview
+            if current is not None and current.color == color:
+                return
+            self._edit_preview = replace(edit.base, color=color)
+            if edit.new_point and current is None:
+                self._draw_pins(force=False)
+            else:
+                # Recolour only this page, reusing the collision calculation.
                 self._sync_pin_pages({page})
 
         def commit(text: str, color: str) -> None:
             if self.session.commit(edit, text, color):
+                if edit.new_point:
+                    # The committed row now has the same ID as the draft.
+                    self._edit_preview = None
                 self._changed()
 
         def remove() -> None:
@@ -1451,17 +1467,19 @@ class ReviewApp:
                 self._changed()
 
         def closed() -> None:
-            # Text-only edits do not invalidate the cached geometry. Always
-            # restore the committed overlay and hit targets when leaving.
             if self._edit_preview is not None:
                 self._edit_preview = None
-                self._sync_pin_pages({page})
+                if edit.new_point:
+                    # Cancel also restores numbers on subsequent pages.
+                    self._draw_pins(force=False)
+                else:
+                    # Even text-only edits must restore the original hit targets.
+                    self._sync_pin_pages({page})
             self.session.pending = None
             self._checkpoint()
 
         self.editor.open(page, existing, selection, self.session.color, commit, remove,
-                         draft=draft, on_close=closed,
-                         on_color=preview_color if edit.base.selection else None)
+                         draft=draft, on_close=closed, on_color=preview_color)
 
     def _changed(self) -> None:
         if self.export_status:

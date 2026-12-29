@@ -368,6 +368,24 @@ class RecoveryGuiTests(RecoveryFixture):
         self.assertIsNone(app.backups.writer.session.read().draft)
         self.assertEqual(app.record.comments, [self.pin])
 
+    @patch("packages.review.app.messagebox.askyesnocancel", return_value=True)
+    def test_recovered_point_is_numbered_but_not_saved_until_confirmed(self, ask):
+        self.backup(new_comment_pin(0, 22, 33, "途中", color="orange")).release()
+        app = self.app
+        app.offer_recovery()
+        self.wait()
+        app._rebuild_page_layout()
+        self.assertEqual(app.editor.read_input(), ("途中", "orange"))
+        self.assertEqual(app._edit_preview.color, "orange")
+        self.assertEqual(app._pin_layout.number_for(app.session.pending.base), 1)
+        self.assertEqual(len(app.canvas.find_withtag("pin")), 4)
+        self.assertEqual(app.record.comments, [self.pin])
+        self.button("キャンセル").invoke()
+        self.wait()
+        self.assertEqual(len(app.canvas.find_withtag("pin")), 2)
+        self.assertEqual(app._pin_layout.number_for(app.record.comments[0]), 1)
+        self.assertIsNone(app.backups.writer.session.read().draft)
+
     def test_write_failure_warns_without_losing_edits_and_retries(self):
         app = self.app
         app._start(self.project)

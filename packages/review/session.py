@@ -15,6 +15,10 @@ class PendingEdit:
     base: CommentPin
     existing: CommentPin | None
 
+    @property
+    def new_point(self) -> bool:
+        return self.existing is None and self.base.selection is None
+
 
 class EditSession:
     def __init__(self, project: Project, *, unsaved: bool = False):

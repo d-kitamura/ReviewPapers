@@ -9,7 +9,7 @@ from tkinter import messagebox, ttk
 from PIL import ImageTk
 
 from packages.review import style
-from packages.review.preview import PreviewRunner, insert_parts
+from packages.review.preview import COMMENT_SIZE, PreviewRunner, insert_parts
 from packages.review.record import CommentPin, TextSelection
 from packages.review.tkinput import bind_ime_text, modal_while_visible
 
@@ -73,7 +73,7 @@ class CommentEditor:
         ttk.Label(editor, text="入力", font=(style.FAMILY, 10, "bold")).grid(
             row=0, column=0, sticky="w")
         text_options = dict(wrap="word", padx=12, pady=10, height=6, bd=0,
-                            font=(style.FAMILY, 11), foreground=style.INK, highlightthickness=1,
+                            font=(style.FAMILY, COMMENT_SIZE), foreground=style.INK, highlightthickness=1,
                             highlightbackground=style.LINE, highlightcolor=style.TEAL)
         editor.rowconfigure(1, weight=1)
         editor.columnconfigure(0, weight=1)
@@ -164,12 +164,9 @@ class CommentEditor:
                 return  # Tk also emits <<Modified>> when the flag is reset.
             text_widget.edit_modified(False)
             source = text_widget.get("1.0", "end-1c")
-            # Invalidate immediately, not at the end of the typing delay.
-            # Clear an already displayed old formula as well as late results.
-            preview_widget.configure(state="normal")
-            preview_widget.delete("1.0", "end")
-            preview_widget.configure(state="disabled")
-            preview_photos.clear()
+            # Cancel obsolete jobs now, but keep the last complete frame
+            # (including its Tk image references) until show_preview replaces
+            # it in one UI callback. IME commits often arrive in quick bursts.
             preview_status.configure(text="プレビューを更新中…")
             self.previews.request(dialog, source, 2.5 * self.UI_SCALE, show_preview, delay=delay)
 

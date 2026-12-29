@@ -17,6 +17,7 @@ from packages.review.errors import space_error
 from packages.review.record import COLORS, CommentPin
 
 HOVER_MS = 250
+COMMENT_SIZE = 11
 
 
 @dataclass
@@ -26,7 +27,7 @@ class Part:
     error: str | None = None
 
 
-def render_parts(text: str, scale: float) -> list[Part]:
+def render_parts(text: str, scale: float, inline_scale: float | None = None) -> list[Part]:
     """Worker only. Keep valid formulas visible when another one fails."""
     parts = []
     for segment in texrender.parse_comment(text):
@@ -34,7 +35,8 @@ def render_parts(text: str, scale: float) -> list[Part]:
         part = Part(segment)
         if segment.kind != "text":
             try:
-                part.image = texrender.render_formula_image(segment.source, scale=scale)
+                factor = inline_scale if segment.kind == "inline_math" and inline_scale is not None else scale
+                part.image = texrender.render_formula_image(segment.source, scale=factor)
             except ExportCancelled:
                 raise
             except OSError as exc:
@@ -101,6 +103,9 @@ class PreviewRunner:
             self.cancel(self._owner)
         self._owner = owner
         control = self._control = ExportControl()
+        # Read the actual Tk points-to-pixels conversion on the UI thread.
+        # Only the numeric scales cross the worker boundary.
+        inline_scale = texrender.inline_scale(owner.winfo_fpixels(f"{COMMENT_SIZE}p"))
         result = queue.SimpleQueue()
 
         def render() -> None:
@@ -110,7 +115,7 @@ class PreviewRunner:
                 with control.active():
                     # Parsing needs no MuPDF and keeps ordinary typing fast.
                     if texrender.math_sources(text):
-                        parts = pdfworker.run(render_parts, text, scale)
+                        parts = pdfworker.run(render_parts, text, scale, inline_scale)
                     else:
                         parts = render_parts(text, scale)
                 result.put((parts, None))
@@ -242,12 +247,12 @@ class HoverPreview:
                            bg="white", fg=style.MUTED, anchor="w",
                            font=(style.FAMILY, 9), padx=0, pady=0)
         caption.pack(side="bottom", fill="x", padx=pad, pady=(0, pad))
-        face = font.Font(root=canvas, family=style.FAMILY, size=11)
+        face = font.Font(root=canvas, family=style.FAMILY, size=COMMENT_SIZE)
         width = min(cw - 10, px(430), max(caption.winfo_reqwidth() + 3 * pad, px(170), max(
             (face.measure(line[:80]) for line in text.splitlines()[:12]), default=0
         ) + 3 * pad, px(340) if parts or pending else 0))
         body = tk.Text(box, bg="white", fg=style.INK, bd=0, highlightthickness=0,
-                       wrap="char", takefocus=False, font=(style.FAMILY, 11), width=1, height=1,
+                       wrap="char", takefocus=False, font=(style.FAMILY, COMMENT_SIZE), width=1, height=1,
                        padx=0, pady=0, spacing3=px(2))
         body.pack(fill="both", expand=True, padx=pad, pady=(pad, px(5)))
         # Allocate the final width first so Tk measures wrapped lines and

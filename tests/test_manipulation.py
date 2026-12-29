@@ -16,7 +16,7 @@ import fitz
 from review_support import descendants
 from packages.review.app import ReviewApp
 from packages.review.project import Project
-from packages.review.record import new_comment_pin
+from packages.review.record import COLORS, new_comment_pin
 from packages.review.reportpdf import HIGHLIGHT_FILL_OPACITY
 from packages.review.selection import PageText, selection_anchor
 
@@ -252,6 +252,77 @@ class GestureTests(unittest.TestCase):
         self.assertEqual(app.record.comments[0].text, "分かる。")
         self.assert_overlay("highlight", replace(self.note, color="blue"))
         self.assertTrue(undo.instate(["!disabled"]) and redo.instate(["disabled"]))
+
+    def markers(self):
+        canvas = self.app.canvas
+        items = canvas.find_withtag("pin")
+        circles = [item for item in items if canvas.type(item) == "oval"]
+        labels = [item for item in items if canvas.type(item) == "text"]
+        self.assertEqual(len(circles), len(labels))
+        return [(canvas.itemcget(label, "text"), canvas.itemcget(circle, "fill"),
+                 canvas.coords(circle)) for circle, label in zip(circles, labels)]
+
+    def test_click_point_live_number_collision_cancel_then_add(self):
+        app = self.app
+        del app.editor.open
+        before = self.markers()
+        # Insert before the existing comments, forcing a change of numbering.
+        start = self.point(150, 38)
+        self.drag(start, start)
+        entry, blue, buttons = self.editor_controls()
+        self.assertEqual(len(self.markers()), 3)
+        self.assertEqual(self.markers()[0][:2], ("1", COLORS["pink"][1]))
+        blue.invoke()
+        self.assertEqual(self.markers()[0][:2], ("1", COLORS["blue"][1]))
+        self.assertIsNone(app._comment_at(start.x, start.y))
+        self.assertFalse(app.history.available(False))
+        self.assertFalse(app.dirty)
+        self.assertEqual(app.record.comments, [self.note, self.pin])
+        buttons["キャンセル"].invoke()
+        self.assertEqual(self.markers(), before)
+        self.assertFalse(app.dirty)
+        self.assertIsNone(app._edit_preview)
+
+        # A nearby marker must receive the same displaced position on Add.
+        app._open_comment_dialog(0, self.pin.pdf_x + 1, self.pin.pdf_y)
+        entry, blue, buttons = self.editor_controls()
+        blue.invoke()
+        pending = self.markers()
+        self.assertEqual([m[0] for m in pending], ["1", "2", "3"])
+        self.assertNotEqual(pending[0][2], pending[1][2])
+        app._rebuild_page_layout()
+        self.assertEqual(self.markers(), pending)
+        entry.insert("1.0", "位置の指摘")
+        buttons["追加"].invoke()
+        self.assertEqual(self.markers(), pending)
+        added = app.record.comments[-1]
+        self.assertEqual(added.color, "blue")
+        self.assertIn(added, app._comment_items.values())
+        self.assertTrue(app.dirty)
+        app._move_history(False)
+        self.assertEqual(self.markers(), before)
+        app._move_history(True)
+        self.assertEqual(self.markers(), pending)
+
+    def test_existing_point_color_remains_tentative_and_cancel_restores_hit(self):
+        app = self.app
+        del app.editor.open
+        start = self.point(*app._pin_layout.centers[self.pin.id])
+        before = self.markers()
+        for confirm in (False, True):
+            self.drag(start, start)
+            entry, blue, buttons = self.editor_controls()
+            blue.invoke()
+            self.assertEqual(self.markers()[0][:2], ("1", COLORS["blue"][1]))
+            self.assertEqual(self.pin.color, "pink")
+            self.assertFalse(app.dirty)
+            buttons["変更を反映" if confirm else "キャンセル"].invoke()
+            self.assertIs(app._comment_at(start.x, start.y), self.pin)
+            if not confirm:
+                self.assertEqual(before, self.markers())
+        self.assertEqual(self.pin.color, "blue")
+        app._move_history(False)
+        self.assertEqual(self.markers(), before)
 
     def test_toolbar_keeps_filename_and_save_padding_at_min_width(self):
         app = self.app

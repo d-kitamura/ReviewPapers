@@ -131,6 +131,11 @@ class PreviewTests(unittest.TestCase):
         self.preview.hover(self.first, 20, 50)
         self.wait_for(lambda: bool(self.preview._photos))
         self.assertEqual(len(self.body().image_names()), 2)
+        first, display, last = render.call_args_list
+        pixels = self.body().winfo_fpixels("11p")
+        self.assertAlmostEqual(first.kwargs["scale"] * 9.96264, pixels, places=3)
+        self.assertEqual(display.kwargs["scale"], 2.0 * self.preview.scale)
+        self.assertEqual(last.kwargs["scale"], first.kwargs["scale"])
         self.assertIn("$z$", self.body().get("1.0", "end-1c"))
         self.assertLess(self.preview._photos[1].width(), self.body().winfo_width())
         self.preview.hide()
@@ -179,6 +184,36 @@ class PreviewTests(unittest.TestCase):
         self.addCleanup(lambda: actions["キャンセル"].invoke() if editor._active else None)
         return editor, source, output, actions
 
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_editor_keeps_rendered_images_during_ime_commits_until_replacement(self, render):
+        editor, source, output, buttons = self.open_editor()
+        render.side_effect = lambda *args, **kw: Image.new("RGB", (40, 18))
+        source.insert("1.0", r"式 $x_1$ と \begin{align}x &= y\end{align}")
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: len(output.image_names()) == 2)
+        first, display = render.call_args_list
+        self.assertAlmostEqual(first.kwargs["scale"] * 9.96264, output.winfo_fpixels("11p"), places=3)
+        self.assertEqual(display.kwargs["scale"], 2.5 * editor.UI_SCALE)
+        shown = output.get("1.0", "end-1c")
+        images = output.image_names()
+        for phrase in ("ここで", "変数を", "定義する。"):
+            source.insert("end", phrase)
+            self.root.update()
+            self.assertEqual(output.get("1.0", "end-1c"), shown)
+            self.assertEqual(output.image_names(), images)
+            for name in images:
+                self.assertEqual(output.tk.call("image", "width", name), 40)
+        self.wait_for(lambda: "ここで変数を定義する。" in output.get("1.0", "end-1c"))
+        self.assertEqual(len(output.image_names()), 2)
+        source.insert("end", "$x")
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: "TeXエラー" in output.get("1.0", "end-1c"))
+        self.assertFalse(output.image_names())
+        source.delete("1.0", "end")
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: "コメントを入力すると" in output.get("1.0", "end-1c"))
+
     def test_edits_invalidate_before_debounce_and_only_latest_can_run(self):
         editor, source, output, buttons = self.open_editor()
         started, release = threading.Event(), threading.Event()
@@ -212,7 +247,7 @@ class PreviewTests(unittest.TestCase):
                 enter(text)
                 self.assertIs(editor.previews.thread, worker)
             enter("NEW", refresh=False)
-            self.assertEqual(output.get("1.0", "end-1c"), "")
+            self.assertEqual(output.get("1.0", "end-1c"), "FIRST")
             release.set()
             self.wait_for(lambda: not worker.is_alive())
             self.assertNotIn("OLD", output.get("1.0", "end-1c"))

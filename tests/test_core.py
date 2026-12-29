@@ -102,6 +102,31 @@ class TeXRenderingTests(unittest.TestCase):
 
 
 class ReportPdfTests(unittest.TestCase):
+    def test_pdf_inline_matches_body_but_align_and_subscripts_keep_tex_proportions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "input.pdf"
+            with fitz.open() as doc:
+                doc.new_page()
+                doc.save(source_path)
+            record = ReviewRecord("sample", "sample", source_path.name)
+            comment = r"変数 $x_1$ と $x$。式は次のとおり。\begin{align*}z &= 1\end{align*}"
+            record.comments.append(new_comment_pin(0, 100, 100, comment))
+            for two_up in (True, False):
+                out = Path(directory) / f"{two_up}.pdf"
+                with patch.object(texrender, "default_cache_dir", return_value=directory):
+                    generate_comment_pdf(record, str(source_path), str(out), "Test", two_up=two_up)
+                with fitz.open(out) as pdf:
+                    page = pdf[-1]
+                    spans = [span for block in page.get_text("dict")["blocks"]
+                             for line in block.get("lines", []) for span in line["spans"]]
+                    xs = [s["size"] for s in spans if s["text"].strip() == "x"]
+                    self.assertEqual(len(xs), 2)
+                    for size in xs:
+                        self.assertAlmostEqual(size, 11, delta=0.05)
+                    self.assertTrue(any(s["text"] == "1" and 7.5 < s["size"] < 8 for s in spans))
+                    self.assertTrue(any(s["text"].strip() == "z" and 12 < s["size"] < 12.3 for s in spans))
+                    self.assertIn("$x_1$", page.get_text())
+
     def test_generated_pdf_has_comment_page_source_page_and_links(self):
         with tempfile.TemporaryDirectory() as directory:
             source_path = os.path.join(directory, "source.pdf")

@@ -160,6 +160,14 @@ def default_cache_dir() -> str:
     return str(root)
 
 
+def inline_scale(body_size: float) -> float:
+    """Match the surrounding em, in PDF points or in screen pixels."""
+    # standalone defaults to 10 TeX points (72.27/in); PDF uses 72/in.
+    # Scaling each bounding box to a fixed height would shrink sums and
+    # fractions and enlarge a lone x. Leave TeX's script ratios intact.
+    return body_size / (10 * 72 / 72.27)
+
+
 def _document_source(formula_source: str) -> str:
     return "\n".join([
         r"\documentclass[preview,border=2pt]{standalone}",

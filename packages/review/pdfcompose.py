@@ -143,11 +143,13 @@ def _append_text_run(runs: list[Run], character: str, width: float) -> None:
                      "height": LINE_HEIGHT})
 
 
-def _formula_run(source: str, maximum_width: float) -> FormulaRun | FormulaError:
+def _formula_run(segment: texrender.CommentSegment, maximum_width: float) -> FormulaRun | FormulaError:
     try:
-        artifact = texrender.render_formula(source)
-        # Grow the vector equation with the body while keeping large align blocks on the sheet.
-        scale = min(FONT_SIZE / 9, maximum_width / artifact.width, (LIST_HEIGHT - 8) / artifact.height)
+        artifact = texrender.render_formula(segment.source)
+        # Match the body only for inline math. Keep the established align
+        # scale and apply the page limits before wrapping and pagination.
+        preferred = texrender.inline_scale(FONT_SIZE) if segment.kind == "inline_math" else FONT_SIZE / 9
+        scale = min(preferred, maximum_width / artifact.width, (LIST_HEIGHT - 8) / artifact.height)
         return {
             "kind": "formula",
             "value": artifact,
@@ -230,7 +232,7 @@ def build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[Block
                 current_width += width
             continue
 
-        formula = _formula_run(segment.source, maximum_width)
+        formula = _formula_run(segment, maximum_width)
         if formula["kind"] == "error":
             errors.append(formula["detail"])
             if segment.kind == "inline_math" and "\n" not in segment.source:
