@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2026-12-29 更新。対象はv1.0.13。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2026-12-29 更新。対象はv1.0.14。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -70,7 +70,7 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/history.py` | 追加・本文や色の変更・削除の取り消しとやり直し、保存位置 |
 | `packages/review/recovery.py` | バックアップ設定、スナップショット、OSロック、書き込みと復元 |
 | `packages/review/style.py` | 画面配色、フォント、ボタン、色見本、起動アイコン |
-| `packages/review/editor.py` | リサイズ可能な入力欄、色、align*挿入、TeXプレビュー |
+| `packages/review/editor.py` | リサイズ可能な入力欄、色、原文挿入、align*挿入、TeXプレビュー |
 | `packages/review/search.py` | PDF本文とコメント原文の検索、正規化と元の文字位置の対応、表示用矩形 |
 | `packages/review/searchbar.py` | 検索バー、対象の切り替え、結果移動とコメント編集、検索処理の中止 |
 | `packages/review/pinlayout.py` | 全体のコメント番号、ページ単位の配置と再描画の判定 |
@@ -455,6 +455,11 @@ LINK_VIEW_PADDING = 6ポイント
 - `_EditorPreview.show` が結果の差し替え直前に表示位置を読む。初回は先頭、末尾まで表示していれば末尾に追従する。途中なら先頭に見えていた文字位置と上端で隠れた画素数を使う。文量の変化でずれやすいスクロール率は使わない。Tkが折り返しを遅延計算するため、末尾付近で `count -update -ypixels` を使う。
 - `CommentEditor` は閉じるときに上下の境界位置を高さに対する比率で記憶する。次に開いた画面の初回 `<Map>` で一度だけ復元し、最小化・復帰時の再設定を避ける。作業ファイルや設定ファイルには保存しない。
 - `insert_parts` が編集画面に限り画像のTk位置と原文の文字範囲を対応付ける。エスケープ前の文字数、エラー式、改行も含めて数える。画像の実際の領域内を押した場合だけ、入力欄で区切りを含むTeXを選択する。入力変更時に対応表を無効にし、変更通知の処理前は `edit_modified` で防ぐ。吹き出しと発行PDFの操作は従来どおり。回帰テストは `tests/test_preview.py`。
+
+### 9.16 指摘範囲の原文挿入（v1.0.14）
+
+- `CommentEditor.open` は文字範囲があるときだけ「align*挿入」の左隣に「原文挿入」を表示する。追加時・下書き復元時には渡された範囲、再編集時には既存コメントの範囲を使う。見出しの省略や改行の変換を適用せず、`TextSelection.text` 全体を渡す。PDFの再抽出やクリップボード操作は行わない。
+- IME入力と同じTkの `tk::TextInsert` を使い、選択部分の置換、カーソルの移動、表示位置の調整を任せる。前後の `edit_separator` で直前・直後の入力とUndoを分離する。`<<Modified>>` がプレビューを更新する。挿入後は通常のコメント本文として扱い、保存形式、原稿の指摘範囲、発行処理は変わらない。回帰テストは `tests/test_preview.py`。
 
 ## 10. テストと確認手順
 

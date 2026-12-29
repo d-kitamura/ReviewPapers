@@ -4,7 +4,7 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はTeXソースをコピーできます。PDFフォームの保存に対応したビューアーでは、修正済みのチェックも残せます。
 
-[**Windows x64版をダウンロード（v1.0.13・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.13/ReviewPapers-v1.0.13-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.13)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.0.14・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.14/ReviewPapers-v1.0.14-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.14)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
@@ -14,7 +14,7 @@
 
 ## Windowsで使い始める
 
-1. [v1.0.13のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.13) の **Assets** から、`ReviewPapers-v1.0.13-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.0.14のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.14) の **Assets** から、`ReviewPapers-v1.0.14-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -28,14 +28,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.13-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.14-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.0.13の変更点**　プレビューの数式をクリックすると、入力欄のTeX原文を選択できます。長文の更新時にはプレビューの表示位置を保ち、次のコメントには入力欄とプレビュー欄の高さの比率を引き継ぎます。[更新履歴](UPDATE_NOTES.md)
+**v1.0.14の変更点**　文字をドラッグしてコメントを付けるときに、**原文挿入** で選んだ文章を入力欄にコピーできます。一部だけ書き換えて、修正案をそのまま学生に渡せます。[更新履歴](UPDATE_NOTES.md)
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
 
@@ -59,6 +59,12 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 ![添削画面。原稿の文字に色と丸数字が付き、上部にコメント一覧、途中保存、コメント付きPDFの発行ボタンが並んでいる。](docs/images/review-workspace.png)
 
 ①の黄色は置き換える語句、③のオレンジは式の位置、④の緑は「分離行列」への指摘です。丸数字にポインタを合わせると、コメントをその場で確認できます。
+
+### 原稿の文章を使って修正案を書く
+
+原稿で一文をドラッグし、**コメントをつける** → **原文挿入** を押します。例えば「このことから，提案手法の有効性が予想される．」を挿入したら、「予想される」だけを「確認できる」に直して **追加** を押します。元のPDFは変わりません。
+
+**原文挿入** は、文字範囲に付けたコメントの再編集時にも使えます。[挿入位置と取り消しの操作](docs/user_guide.md#文字の置き換えを指示する)
 
 ### 数式をコメントに書く
 

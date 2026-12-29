@@ -3,7 +3,7 @@ authors = ["d-kitamura"]
 channels = ["conda-forge"]
 name = "ReviewPapers"
 platforms = ["win-64", "linux-64"]
-version = "1.0.13"
+version = "1.0.14"
 
 [tasks]
 gui = "python review_app.py"

@@ -167,9 +167,9 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.body().get("1.0", "end-1c"), self.second.text)
         self.assertEqual(render.call_count, 1)
 
-    def open_editor(self, editor=None):
+    def open_editor(self, editor=None, *, selection=None, existing=None, draft=None):
         editor = editor or CommentEditor(self.root, 1)
-        editor.open(0, None, None, "yellow", Mock(), Mock())
+        editor.open(0, existing, selection, "yellow", Mock(), Mock(), draft=draft)
         dialog = editor._active
         dialog.attributes("-alpha", 0)
         self.root.update()
@@ -184,6 +184,58 @@ class PreviewTests(unittest.TestCase):
         actions = {w["text"]: w for w in contents if w.winfo_class() == "TButton"}
         self.addCleanup(lambda: actions["キャンセル"].invoke() if editor._active is dialog else None)
         return editor, source, output, actions
+
+    def test_insert_original_at_cursor_keeps_full_range_and_undo_boundary(self):
+        original = "このことから，提案手法の有効性が予想される．" * 2 + "\nFig. 2.3　結果 😀"
+        selection = TextSelection(original, self.first.selection.rects)
+        editor, source, output, buttons = self.open_editor(selection=selection)
+        source.insert("1.0", "案「」です。")
+        source.mark_set("insert", "1.2")
+        buttons["原文挿入"].focus_force()
+        buttons["原文挿入"].invoke()
+        expected = "案「" + original + "」です。"
+        self.assertEqual(editor.read_input(), (expected, "yellow"))
+        self.assertEqual(source.get("insert", "end-1c"), "」です。")
+        self.wait_for(lambda: output.get("1.0", "end-1c") == expected)
+        self.assertIs(self.root.focus_get(), source)
+        source.insert("insert", "追記")
+        source.edit_undo()
+        self.assertEqual(editor.read_input()[0], expected)
+        source.edit_undo()
+        self.assertEqual(editor.read_input()[0], "案「」です。")
+        source.edit_redo()
+        self.assertEqual(editor.read_input()[0], expected)
+        self.assertEqual(selection.text, original)
+
+    def test_insert_original_replaces_selected_comment_text_and_cancel_preserves_pin(self):
+        editor, source, _, buttons = self.open_editor(existing=self.first)
+        source.tag_add("sel", "1.0", "1.2")
+        source.mark_set("insert", "1.0")
+        buttons["原文挿入"].invoke()
+        self.assertEqual(editor.read_input()[0], "対象する")
+        self.assertFalse(source.tag_ranges("sel"))
+        self.assertEqual(source.index("insert"), "1.2")
+        source.edit_undo()
+        self.assertEqual(editor.read_input()[0], self.first.text)
+        source.edit_redo()
+        self.assertEqual(editor.read_input()[0], "対象する")
+        buttons["キャンセル"].invoke()
+        self.assertEqual(self.first.text, "変更する")
+        self.assertEqual(self.first.selection.text, "対象")
+
+    def test_original_is_available_for_recovered_ranges_only_and_align_still_works(self):
+        for pin in (self.second, None):
+            editor, _, _, buttons = self.open_editor(existing=pin)
+            self.assertNotIn("原文挿入", buttons)
+            buttons["キャンセル"].invoke()
+        editor, source, _, buttons = self.open_editor(
+            selection=self.first.selection, draft=self.first)
+        self.assertEqual(editor.read_input()[0], self.first.text)
+        buttons["align*挿入"].invoke()
+        buttons["原文挿入"].invoke()
+        self.assertEqual(editor.read_input()[0],
+                         self.first.text + "\\begin{align*}\n対象\n\\end{align*}")
+        self.assertEqual(source.index("insert"), "2.2")
 
     @patch("packages.review.preview.pdfworker.run", inline_render)
     @patch("packages.review.preview.texrender.render_formula_image")

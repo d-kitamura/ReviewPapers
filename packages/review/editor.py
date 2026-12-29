@@ -196,9 +196,22 @@ class CommentEditor:
             text_widget.focus_set()
             schedule_preview()
 
-        ttk.Button(
-            editor, text="align*挿入", style="Small.TButton", command=insert_align_template,
-        ).grid(row=0, column=0, columnspan=2, sticky="e", padx=(4, 2), pady=(2, 4))
+        insert_buttons = ttk.Frame(editor)
+        insert_buttons.grid(row=0, column=0, columnspan=2, sticky="e", padx=(4, 2), pady=(2, 4))
+        if selection:
+            def insert_original() -> None:
+                # Use the full stored selection, not the abbreviated heading.
+                # Use Tk's typing behavior for replacement and scrolling, with
+                # a separate undo step even when inserted between two edits.
+                text_widget.edit_separator()
+                text_widget.tk.call("tk::TextInsert", text_widget, selection.text)
+                text_widget.edit_separator()
+                text_widget.focus_set()
+
+            ttk.Button(insert_buttons, text="原文挿入", style="Small.TButton",
+                       command=insert_original).pack(side="left", padx=(0, 6))
+        ttk.Button(insert_buttons, text="align*挿入", style="Small.TButton",
+                   command=insert_align_template).pack(side="left")
         source_scrollbar = ttk.Scrollbar(editor, orient="vertical", command=text_widget.yview)
         text_widget.configure(yscrollcommand=source_scrollbar.set)
         text_widget.grid(row=1, column=0, sticky="nsew")
