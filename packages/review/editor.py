@@ -9,9 +9,111 @@ from tkinter import messagebox, ttk
 from PIL import ImageTk
 
 from packages.review import style
-from packages.review.preview import COMMENT_SIZE, PreviewRunner, insert_parts
+from packages.review.preview import COMMENT_SIZE, Part, PreviewRunner, insert_parts
 from packages.review.record import CommentPin, TextSelection
 from packages.review.tkinput import bind_ime_text, modal_while_visible
+
+
+class _EditorPreview:
+    """One editor's visible content, scroll anchor and active formula links."""
+
+    def __init__(self, source: tk.Text, view: tk.Text, status: ttk.Label):
+        self.source = source
+        self.view = view
+        self.status = status
+        self.photos: list[ImageTk.PhotoImage] = []
+        self.ranges: dict[str, tuple[int, int]] = {}
+        self.has_content = False
+        view.bind("<Enter>", self._hover)
+        view.bind("<Motion>", self._hover)
+        view.bind("<Button-1>", self._select_formula)
+
+    def updating(self) -> None:
+        # Keep the old images visible, but never use their stale source offsets.
+        self.ranges.clear()
+        self.view.configure(cursor="arrow")
+        self.status.configure(text="プレビューを更新中…")
+
+    def _formula_at(self, event: tk.Event) -> tuple[int, int] | None:
+        if not self.ranges or self.source.edit_modified():
+            return None
+        index = self.view.index(f"@{event.x},{event.y}")
+        span = self.ranges.get(index)
+        # Tk returns the nearest index even beyond the end of a short line.
+        box = self.view.bbox(index) if span else None
+        if box:
+            x, y, width, height = box
+            if x <= event.x < x + width and y <= event.y < y + height:
+                return span
+        return None
+
+    def _hover(self, event: tk.Event) -> None:
+        cursor = "hand2" if self._formula_at(event) else "arrow"
+        if self.view["cursor"] != cursor:
+            self.view.configure(cursor=cursor)
+
+    def _select_formula(self, event: tk.Event) -> str | None:
+        span = self._formula_at(event)
+        if span is None:
+            return None
+        # Use character motion, not a column number: Tk 8.6 column numbers
+        # can count a non-BMP character twice. Include the TeX delimiters.
+        first, last = (self.source.index(f"1.0+{offset}c") for offset in span)
+        self.source.tag_remove("sel", "1.0", "end")
+        self.source.tag_add("sel", first, last)
+        self.source.mark_set("insert", last)
+        self.source.see(f"{last}-1c")
+        self.source.see(first)
+        self.source.focus_set()
+        return "break"
+
+    def show(self, parts: list[Part], error: str | None) -> None:
+        if self.source.edit_modified():
+            return  # The edit notification may still be waiting in Tk's queue.
+        view = self.view
+        # Sample just before replacing the content. The user may scroll
+        # during typesetting. A fraction would drift when more lines arrive.
+        follow_end = False
+        if self.has_content and view.dlineinfo("end-1c"):
+            # Tk estimates wrapped heights lazily. Only synchronise if the
+            # last line is visible and could be at the bottom of the pane.
+            view.tk.call(view, "count", "-update", "-ypixels", "1.0", "end")
+            follow_end = view.yview()[1] == 1.0
+        top = view.index("@0,0")
+        line = view.dlineinfo(top)
+        inset = sum(view.winfo_pixels(view[key]) for key in ("pady", "bd", "highlightthickness"))
+        clipped = max(0, inset - line[1]) if line else 0
+
+        view.configure(state="normal")
+        view.delete("1.0", "end")
+        self.photos.clear()
+        self.ranges.clear()
+        if error:
+            view.insert("end", "TeXエラー:\n" + error, "error")
+            self.status.configure(text="TeXエラーがあります。原文はそのまま保存できます。")
+        elif not parts:
+            view.insert("end", "コメントを入力すると、ここに表示結果が出ます。")
+            self.status.configure(text="数式は $...$、align、align* に対応しています。")
+        else:
+            self.photos = insert_parts(view, parts, max(120, view.winfo_width() - 36),
+                                       source_ranges=self.ranges)
+            errors = sum(part.error is not None for part in parts)
+            if errors:
+                self.status.configure(text=f"TeXエラー {errors}件（原文は保存可能）")
+            elif self.photos:
+                self.status.configure(text=f"プレビュー更新済み（数式 {len(self.photos)}件）　数式をクリックして原文を選択")
+            else:
+                self.status.configure(text="数式は $...$、align、align* に対応しています。")
+        view.configure(state="disabled")
+        if self.has_content and parts:
+            if follow_end:
+                view.yview("end")
+                view.tk.call(view, "count", "-update", "-ypixels", "1.0", "end")
+            else:
+                view.yview(top)
+                if clipped:
+                    view.yview_scroll(clipped, "pixels")
+        self.has_content = bool(parts)
 
 
 class CommentEditor:
@@ -20,6 +122,7 @@ class CommentEditor:
         self.previews = PreviewRunner()
         self.UI_SCALE = scale
         self._comment_dialog_geometry: str | None = None
+        self._input_fraction: float | None = None
         self._active: tk.Toplevel | None = None
         self.read_input: Callable[[], tuple[str, str]] | None = None
 
@@ -116,6 +219,15 @@ class CommentEditor:
         panes.add(editor, weight=3)
         panes.add(preview_frame, weight=2)
 
+        # Restore once, when Tk knows the actual height. Restoring again on
+        # Win+D / resume would undo a divider drag in the current dialog.
+        def restore_split(_event) -> None:
+            panes.unbind("<Map>")
+            if self._input_fraction is not None:
+                panes.sashpos(0, round(self._input_fraction * panes.winfo_height()))
+
+        panes.bind("<Map>", restore_split)
+
         if initial:
             text_widget.insert("1.0", initial.text)
             # Undo in this window must stop at the initial or recovered text.
@@ -131,44 +243,15 @@ class CommentEditor:
         buttons = ttk.Frame(dialog)
         buttons.grid(row=4, column=0, sticky="ew", padx=pad, pady=(8, pad))
 
-        preview_photos: list[ImageTk.PhotoImage] = []
-
-        def show_preview(parts, error: str | None) -> None:
-            # The edit notification can still be waiting in Tk's event queue.
-            if text_widget.edit_modified():
-                return
-            preview_widget.configure(state="normal")
-            preview_widget.delete("1.0", "end")
-            preview_photos.clear()
-            if error:
-                preview_widget.insert("end", "TeXエラー:\n" + error, "error")
-                preview_status.configure(text="TeXエラーがあります。原文はそのまま保存できます。")
-            elif not parts:
-                preview_widget.insert("end", "コメントを入力すると、ここに表示結果が出ます。")
-                preview_status.configure(text="数式は $...$、align、align* に対応しています。")
-            else:
-                preview_photos.extend(insert_parts(
-                    preview_widget, parts, max(120, preview_widget.winfo_width() - 36)))
-                formula_count = sum(part.segment.kind != "text" for part in parts)
-                error_count = sum(part.error is not None for part in parts)
-                if error_count:
-                    preview_status.configure(text=f"TeXエラー {error_count}件（原文は保存可能）")
-                else:
-                    preview_status.configure(
-                        text=f"プレビュー更新済み（数式 {formula_count}件）"
-                        if formula_count else "数式は $...$、align、align* に対応しています。")
-            preview_widget.configure(state="disabled")
+        preview = _EditorPreview(text_widget, preview_widget, preview_status)
 
         def schedule_preview(event=None, *, delay: int = 450) -> None:
             if event is not None and not text_widget.edit_modified():
                 return  # Tk also emits <<Modified>> when the flag is reset.
             text_widget.edit_modified(False)
             source = text_widget.get("1.0", "end-1c")
-            # Cancel obsolete jobs now, but keep the last complete frame
-            # (including its Tk image references) until show_preview replaces
-            # it in one UI callback. IME commits often arrive in quick bursts.
-            preview_status.configure(text="プレビューを更新中…")
-            self.previews.request(dialog, source, 2.5 * self.UI_SCALE, show_preview, delay=delay)
+            preview.updating()
+            self.previews.request(dialog, source, 2.5 * self.UI_SCALE, preview.show, delay=delay)
 
         # The canvas follows the radio variable for mouse and keyboard changes.
         # Never commit a color until the user confirms the comment.
@@ -183,6 +266,9 @@ class CommentEditor:
             selected.trace_remove("write", color_trace)
             self.previews.cancel(dialog)
             self._comment_dialog_geometry = dialog.geometry()
+            height = panes.winfo_height()
+            if height > 1:
+                self._input_fraction = panes.sashpos(0) / height
             self._active = None
             self.read_input = None
             dialog.destroy()

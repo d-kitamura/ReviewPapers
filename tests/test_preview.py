@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import tkinter as tk
+from tkinter import ttk
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -166,8 +167,8 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(self.body().get("1.0", "end-1c"), self.second.text)
         self.assertEqual(render.call_count, 1)
 
-    def open_editor(self):
-        editor = CommentEditor(self.root, 1)
+    def open_editor(self, editor=None):
+        editor = editor or CommentEditor(self.root, 1)
         editor.open(0, None, None, "yellow", Mock(), Mock())
         dialog = editor._active
         dialog.attributes("-alpha", 0)
@@ -181,7 +182,7 @@ class PreviewTests(unittest.TestCase):
         contents = list(all_children(dialog))
         source, output = [w for w in contents if isinstance(w, tk.Text)]
         actions = {w["text"]: w for w in contents if w.winfo_class() == "TButton"}
-        self.addCleanup(lambda: actions["キャンセル"].invoke() if editor._active else None)
+        self.addCleanup(lambda: actions["キャンセル"].invoke() if editor._active is dialog else None)
         return editor, source, output, actions
 
     @patch("packages.review.preview.pdfworker.run", inline_render)
@@ -213,6 +214,125 @@ class PreviewTests(unittest.TestCase):
         source.delete("1.0", "end")
         buttons["再表示"].invoke()
         self.wait_for(lambda: "コメントを入力すると" in output.get("1.0", "end-1c"))
+
+    def test_preview_scroll_follows_end_but_keeps_top_line_and_clipping_while_reading(self):
+        editor, source, output, buttons = self.open_editor()
+        text = "\n".join(f"{n}行目　長い添削コメントです。" * 6 for n in range(60))
+        source.insert("1.0", text)
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: output.get("1.0", "end-1c") == text)
+        self.assertEqual(output.yview()[0], 0)
+        output.yview_moveto(1)
+        self.root.update()
+        source.insert("end", "\n追加" * 12)
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: output.get("end-3c", "end-1c") == "追加")
+        self.assertEqual(output.yview()[1], 1)
+
+        # Scroll while the new result is pending. Keep the same wrapped line
+        # and partial pixel offset even if the document doubles in length.
+        source.insert("end", "\n" + text + "末尾")
+        buttons["再表示"].invoke()
+        output.yview_moveto(.385)
+        self.root.update_idletasks()
+        top = output.index("@0,0")
+        y = output.dlineinfo(top)[1]
+        self.wait_for(lambda: output.get("end-3c", "end-1c") == "末尾")
+        self.assertEqual(output.index("@0,0"), top)
+        self.assertEqual(output.dlineinfo(top)[1], y)
+        self.assertLess(output.yview()[1], 1)
+        source.delete("1.0", "end")
+        source.insert("1.0", "短い指摘")
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: output.get("1.0", "end-1c") == "短い指摘")
+        self.assertEqual(output.yview(), (0.0, 1.0))
+
+    def test_input_fraction_applies_to_next_dialog_and_survives_remap(self):
+        editor, source, _, buttons = self.open_editor()
+        panes = source.master.master
+        self.assertIsInstance(panes, ttk.Panedwindow)
+        panes.sashpos(0, round(panes.winfo_height() * .69))
+        self.root.update()
+        buttons["キャンセル"].invoke()
+        editor, source, _, buttons = self.open_editor(editor)
+        panes = source.master.master
+        self.assertAlmostEqual(panes.sashpos(0) / panes.winfo_height(), .69, delta=.01)
+        panes.sashpos(0, round(panes.winfo_height() * .4))
+        self.root.update()
+        editor._active.withdraw()
+        self.root.update()
+        editor._active.deiconify()
+        self.root.update()
+        self.assertAlmostEqual(panes.sashpos(0) / panes.winfo_height(), .4, delta=.01)
+        source.insert("1.0", "指摘")
+        buttons["追加"].invoke()
+        _, source, _, _ = self.open_editor(editor)
+        panes = source.master.master
+        self.assertAlmostEqual(panes.sashpos(0) / panes.winfo_height(), .4, delta=.01)
+
+    def point_at_image(self, output, index):
+        output.see(index)
+        self.root.update()
+        x, y, w, h = output.bbox(index)
+        return dict(x=x + w // 2, y=y + h // 2)
+
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_formula_click_uses_exact_raw_span_and_scrolls_to_duplicate_and_align(self, render):
+        editor, source, output, buttons = self.open_editor()
+        render.side_effect = [Image.new("RGB", (35, 20)), ValueError("bad"),
+                              Image.new("RGB", (35, 20)), Image.new("RGB", (120, 46))]
+        formula = r"$\bm{x}_1$"
+        align = "\\begin{align*}\nx &= 1, \\\\\ny &= 2.\n\\end{align*}"
+        prefix = "前文😀 " + r"\$5 と " + formula + " と $bad$\n" + "長文です。\n" * 35
+        text = prefix + formula + " 次の式\n" + align + "\n後文"
+        source.insert("1.0", text)
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: len(output.image_names()) == 3)
+        images = [i for _, _, i in output.dump("1.0", "end", image=True)]
+        for index, before, tex in [(images[1], prefix, formula),
+                                   (images[2], text.split(align)[0], align),
+                                   (images[0], text.split(formula)[0], formula)]:
+            # The transparent test dialog can start with no active window.
+            # Start in the preview so the click must return focus to the input.
+            output.focus_force()
+            point = self.point_at_image(output, index)
+            output.event_generate("<Enter>", **point)
+            output.event_generate("<Motion>", state=0, **point)
+            self.root.update()
+            self.assertEqual(str(output["cursor"]), "hand2")
+            output.event_generate("<ButtonPress-1>", **point)
+            output.event_generate("<ButtonRelease-1>", **point)
+            self.root.update()
+            self.assertEqual(source.get("sel.first", "sel.last"), tex)
+            self.assertEqual(source.get("1.0", "sel.first"), before)
+            self.assertIsNotNone(source.bbox("sel.first"))
+            self.assertIs(self.root.focus_get(), source)
+            self.assertEqual(editor.read_input()[0], text)
+
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_blank_space_and_stale_preview_never_select_source(self, render):
+        editor, source, output, buttons = self.open_editor()
+        render.side_effect = lambda *a, **kw: Image.new("RGB", (55, 20))
+        source.insert("1.0", "$x$")
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: bool(output.image_names()))
+        point = self.point_at_image(output, output.image_names()[0])
+        output.event_generate("<Button-1>", x=point["x"] + 90, y=point["y"])
+        self.root.update()
+        self.assertFalse(source.tag_ranges("sel"))
+        source.insert("1.0", "確定")
+        output.event_generate("<Button-1>", **point)
+        self.root.update()
+        self.assertFalse(source.tag_ranges("sel"))
+        output.event_generate("<Button-1>", **point)
+        self.assertFalse(source.tag_ranges("sel"))
+        self.wait_for(lambda: output.get("1.0", "end-1c") == "確定")
+        point = self.point_at_image(output, output.image_names()[0])
+        output.event_generate("<Button-1>", **point)
+        self.assertEqual(source.get("sel.first", "sel.last"), "$x$")
+        self.assertEqual(source.index("sel.first"), "1.2")
 
     def test_edits_invalidate_before_debounce_and_only_latest_can_run(self):
         editor, source, output, buttons = self.open_editor()

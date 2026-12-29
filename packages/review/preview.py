@@ -49,11 +49,17 @@ def render_parts(text: str, scale: float, inline_scale: float | None = None) -> 
 
 
 def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
-                 show_source_on_error: bool = False) -> list[ImageTk.PhotoImage]:
-    """Main thread only. The caller owns the images until the next redraw."""
+                 show_source_on_error: bool = False,
+                 source_ranges: dict[str, tuple[int, int]] | None = None) -> list[ImageTk.PhotoImage]:
+    """Return image references and optionally map their Tk indices to raw source spans."""
     photos = []
+    offset = 0
     for part in parts:
         segment = part.segment
+        # Count the original strings, including escaped dollars and failed
+        # formulas. Rendered characters and line breaks can differ from TeX.
+        start = offset
+        offset += len(segment.source)
         if segment.kind == "text":
             widget.insert("end", segment.source.replace(r"\$", "$"))
         elif part.image is None:
@@ -68,7 +74,9 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
             photos.append(photo)
             if segment.kind == "display_math":
                 widget.insert("end", "\n")
-            widget.image_create("end", image=photo, padx=2, pady=2)
+            name = widget.image_create("end", image=photo, padx=2, pady=2)
+            if source_ranges is not None:
+                source_ranges[widget.index(name)] = (start, offset)
             if segment.kind == "display_math":
                 widget.insert("end", "\n")
     return photos
