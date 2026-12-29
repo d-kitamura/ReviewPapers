@@ -11,7 +11,7 @@ from packages.review.cancellation import checkpoint
 from packages.review.geometry import PaperTransform
 from packages.review.markers import INK, digit_scale, pin_radius_pt
 from packages.review.pdfcompose import (
-    A4_H, A4_W, BODY_BASELINE, CODE_LINE_HEIGHT, COMMENT_GAP, LIST_TOP, LIST_WIDTH, MARGIN,
+    A4_H, A4_W, BODY_BASELINE, CODE_LINE_HEIGHT, COMMENT_GAP, DATE_SIZE, LIST_TOP, LIST_WIDTH, MARGIN,
     NAV_GAP, NAV_HEIGHT, SOURCE_PADDING, TEXT_INSET, Block, Entry, FormulaRun,
 )
 from packages.review.pdftext import (
@@ -253,6 +253,11 @@ def draw_listing(page: fitz.Page, listing: list[Entry], offset: float,
         _draw_blocks(page, left + TEXT_INSET, y, LIST_WIDTH, entry.blocks)
         if not entry.first_part:
             draw_text(page, right + pdfchecks.CENTER - 8, y + 11, "続き", 8, _C_MUTED)
+        elif pin.created_at:
+            stamp = pin.creation_label()
+            baseline = entry.bottom - 2 if entry.date_below else y + 12
+            draw_text(page, right - text_width(stamp, DATE_SIZE), baseline,
+                      stamp, DATE_SIZE, _C_MUTED)
 
         # Only the circle remains interactive on source-only continuations.
         body = sum(block["height"] for block in entry.blocks

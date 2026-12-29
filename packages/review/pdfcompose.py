@@ -10,7 +10,9 @@ from packages.review import pdfchecks, texrender
 from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError
 from packages.review.markers import pin_radius_pt
-from packages.review.pdftext import CODE_FONT_SIZE, FONT_SIZE, character_width, check_glyphs, literal_width
+from packages.review.pdftext import (
+    CODE_FONT_SIZE, FONT_SIZE, character_width, check_glyphs, literal_width, text_width,
+)
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins
 from packages.review.revisions import WorkRevision
 from packages.review.texlines import source_lines
@@ -24,6 +26,9 @@ CODE_LINE_HEIGHT = 13
 SOURCE_LABEL_HEIGHT = 19
 SOURCE_PADDING = 12
 COMMENT_GAP = 20
+DATE_SIZE = 8
+DATE_HEIGHT = 13
+DATE_GAP = 10
 LIST_TOP = 102
 NAV_GAP = 14
 NAV_HEIGHT = 34
@@ -127,7 +132,9 @@ def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = N
             progress(ExportProgress("コメント・数式を確認中", number, len(record.comments), "コメント"))
         checkpoint()
         try:
-            blocks, errors = build_comment_blocks(pin.text or " ", LIST_WIDTH)
+            # Even a page-sized formula must leave room for its timestamp.
+            limit = LIST_HEIGHT - DATE_HEIGHT if pin.created_at else LIST_HEIGHT
+            blocks, errors = build_comment_blocks(pin.text or " ", LIST_WIDTH, max_height=limit)
         except UserError as exc:
             raise UserError(f"p. {pin.page + 1} コメント{number}　{exc}") from exc
         prepared.blocks[pin.id] = blocks
@@ -145,7 +152,8 @@ def _append_text_run(runs: list[Run], character: str, width: float) -> None:
                      "height": LINE_HEIGHT})
 
 
-def _formula_run(segment: texrender.CommentSegment, maximum_width: float) -> FormulaRun | FormulaError:
+def _formula_run(segment: texrender.CommentSegment, maximum_width: float,
+                 max_height: float) -> FormulaRun | FormulaError:
     try:
         artifact = texrender.render_formula(segment.source)
         # Match the body only for inline math. Keep the established align
@@ -154,7 +162,7 @@ def _formula_run(segment: texrender.CommentSegment, maximum_width: float) -> For
         preferred = texrender.inline_scale(FONT_SIZE) if inline else FONT_SIZE / 9
         # Leave room for the baseline adjustment even on a full-page formula.
         margin = 2 * BODY_BASELINE if inline else 8
-        scale = min(preferred, maximum_width / artifact.width, (LIST_HEIGHT - margin) / artifact.height)
+        scale = min(preferred, maximum_width / artifact.width, (max_height - margin) / artifact.height)
         return {
             "kind": "formula",
             "value": artifact,
@@ -197,7 +205,8 @@ def _plain_text_blocks(text: str, maximum_width: float) -> list[Block]:
     return blocks
 
 
-def build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[Block], list[str]]:
+def build_comment_blocks(comment: str, maximum_width: float, *,
+                         max_height: float = LIST_HEIGHT) -> tuple[list[Block], list[str]]:
     """Keep diagnostics separate from every block that may reach the student."""
     try:
         segments = texrender.parse_comment(comment)
@@ -244,7 +253,7 @@ def build_comment_blocks(comment: str, maximum_width: float) -> tuple[list[Block
                 current_width += width
             continue
 
-        formula = _formula_run(segment, maximum_width)
+        formula = _formula_run(segment, maximum_width, max_height)
         if formula["kind"] == "error":
             errors.append(formula["detail"])
             if segment.kind == "inline_math" and "\n" not in segment.source:
@@ -304,14 +313,26 @@ def range_label(first: int, last: int) -> str:
     return label(first) if first == last else f"{label(first)}〜{label(last)}"
 
 
-def comment_parts(blocks: list[Block]) -> Iterator[list[Block]]:
+def _needs_date_row(pin: CommentPin, blocks: list[Block]) -> bool:
+    """Use free space on line one without rewrapping text or shrinking math."""
+    if not pin.created_at:
+        return False
+    if not blocks or blocks[0]["kind"] != "line":
+        return True
+    width = sum(run["width"] for run in blocks[0]["runs"])
+    return width + DATE_GAP + text_width(pin.creation_label(), DATE_SIZE) > LIST_WIDTH
+
+
+def comment_parts(blocks: list[Block], *, first_reserve: float = 0) -> Iterator[list[Block]]:
     """Keep ordinary entries together. Split oversized entries at line boundaries.
 
     Each slice fits on an empty page. Keep the copy label and its box together,
     repeating the label if the TeX source itself spans several pages.
     """
     part: list[Block] = []
-    height = 0.0
+    # Only the first part has a checkbox and creation date. Later parts
+    # can use the full page height, including source-only continuations.
+    height = first_reserve
     for block in blocks:
         if block["kind"] == "source_box":
             lines = block["lines"]
@@ -344,10 +365,16 @@ class Entry:
     y: float
     blocks: list[Block]
     first_part: bool
+    date_below: bool = False
+
+    @property
+    def height(self) -> float:
+        body = max(2 * pin_radius_pt(self.number), sum(block["height"] for block in self.blocks))
+        return body + (DATE_HEIGHT if self.date_below else 0)
 
     @property
     def bottom(self) -> float:
-        return self.y + max(2 * pin_radius_pt(self.number), sum(block["height"] for block in self.blocks))
+        return self.y + self.height
 
 
 def paginate(entries: list[tuple[int, CommentPin]],
@@ -356,13 +383,17 @@ def paginate(entries: list[tuple[int, CommentPin]],
     listing = []
     y = LIST_TOP
     for number, pin in entries:
-        for part_index, part in enumerate(comment_parts(prepared.blocks[pin.id])):
-            height = max(2 * pin_radius_pt(number), sum(block["height"] for block in part))
-            if listing and (part_index or y + height > LIST_BOTTOM):
+        blocks = prepared.blocks[pin.id]
+        below = _needs_date_row(pin, blocks)
+        parts = comment_parts(blocks, first_reserve=DATE_HEIGHT if below else 0)
+        for part_index, part in enumerate(parts):
+            first = part_index == 0
+            entry = Entry(number, pin, y, part, first_part=first, date_below=first and below)
+            if listing and (not first or entry.bottom > LIST_BOTTOM):
                 yield listing
                 listing = []
-                y = LIST_TOP
-            listing.append(Entry(number, pin, y, part, first_part=part_index == 0))
-            y = listing[-1].bottom + COMMENT_GAP
+                entry.y = LIST_TOP
+            listing.append(entry)
+            y = entry.bottom + COMMENT_GAP
     if listing:
         yield listing

@@ -7,6 +7,7 @@ import json
 import math
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from packages.review.errors import UserError
 
@@ -38,6 +39,14 @@ class CommentPin:
     text: str
     selection: TextSelection | None = None
     color: str = DEFAULT_COLOR
+    # Preserve the wall time at the author's location, even on another PC.
+    # Missing means unknown (older work files) or not yet confirmed.
+    created_at: datetime | None = None
+
+    def creation_label(self, *, short: bool = False) -> str:
+        if self.created_at is None:
+            return ""
+        return self.created_at.strftime("%m/%d %H:%M" if short else "%Y/%m/%d %H:%M")
 
     @property
     def rgb(self) -> tuple[int, int, int]:
@@ -122,10 +131,40 @@ def _number(value) -> bool:
         return False
 
 
+def encode_record(record: ReviewRecord) -> dict:
+    """Keep version 1 pin dictionaries readable by older, strict constructors."""
+    raw = dataclasses.asdict(record)
+    times = {}
+    for pin in raw["comments"]:
+        stamp = pin.pop("created_at")
+        if stamp is not None:
+            times[pin["id"]] = stamp.isoformat(timespec="seconds")
+    data = {"record": raw}
+    if times:
+        data["comment_created_at"] = times
+    return data
+
+
+def _creation_time(value: object) -> datetime | None:
+    # Treat optional, malformed metadata like an absent date. Never infer
+    # a creation time from a save date, file timestamp or the current clock.
+    if isinstance(value, str) and len(value) == 25 and value.isascii():
+        try:
+            stamp = datetime.fromisoformat(value)
+            if stamp.tzinfo is not None and stamp.isoformat(timespec="seconds") == value:
+                return stamp
+        except ValueError:
+            pass
+    return None
+
+
 def _parse_pin(raw: dict) -> CommentPin:
     if not isinstance(raw, dict):
         raise UserError("コメントの形式が不正です。")
     comment = raw.copy()
+    # Dates are read exclusively from the ID map, never arbitrary pin text.
+    if comment.get("created_at") is not None:
+        raise UserError("コメントの作成日時の記録場所が不正です。")
     color = comment.get("color", DEFAULT_COLOR)
     if not isinstance(color, str) or color not in COLORS:
         raise UserError("未対応のコメント色です。")
@@ -157,7 +196,7 @@ def _parse_pin(raw: dict) -> CommentPin:
     return pin
 
 
-def decode_record(data: dict) -> ReviewRecord:
+def decode_record(data: dict, *, created_at: object = None) -> ReviewRecord:
     if not isinstance(data, dict) or not isinstance(data.get("comments"), list):
         raise UserError("コメント一覧が欠落しているか形式が不正です。元のファイルを保管してください。")
     if (not all(isinstance(data.get(key), str) for key in ("target_id", "target_name", "pdf_relpath"))
@@ -167,6 +206,9 @@ def decode_record(data: dict) -> ReviewRecord:
     comments = [_parse_pin(item) for item in data["comments"]]
     if len({pin.id for pin in comments}) != len(comments):
         raise UserError("コメントの識別子が重複しています。元のファイルを保管してください。")
+    if isinstance(created_at, dict):
+        for pin in comments:
+            pin.created_at = _creation_time(created_at.get(pin.id))
     known = {field.name for field in dataclasses.fields(ReviewRecord)}
     values = {key: value for key, value in data.items() if key in known and key != "comments"}
     return ReviewRecord(**values, comments=comments)

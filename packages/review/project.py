@@ -16,7 +16,7 @@ from packages.review import pdfchecks, pdfview, pdfworker, reportpdf
 from packages.review.errors import UserError
 from packages.review.geometry import user_unit
 from packages.review.cancellation import ExportControl, checkpoint, current_export
-from packages.review.record import ReviewRecord, decode_record, load_json
+from packages.review.record import ReviewRecord, decode_record, encode_record, load_json
 from packages.review.viewstate import ViewState
 from packages.review.revisions import SaveConflict, WorkRevision, same_destination, save_guard
 from packages.review.selection import PageText
@@ -156,7 +156,7 @@ class Project:
                 raise UserError("このバージョンの作業ファイルには対応していません。")
             if not isinstance(data.get("display_points", False), bool):
                 raise UserError("作業ファイルの座標単位が不正です。")
-            record = decode_record(data.get("record"))
+            record = decode_record(data.get("record"), created_at=data.get("comment_created_at"))
             check_source_name(record.pdf_relpath)
             project = cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
             project.legacy_units = data.get("display_points") is not True
@@ -225,8 +225,8 @@ class Project:
             # may also require protecting its original via save_baseline.
             expected = expected or WorkRevision.current(path)
             self._validate_unopened()
-        data = {"version": FORMAT_VERSION, "record": asdict(self.record)}
-        validated = decode_record(data["record"])
+        data = {"version": FORMAT_VERSION, **encode_record(self.record)}
+        validated = decode_record(data["record"], created_at=data.get("comment_created_at"))
         _check_annotations(self._sizes, validated)
         baseline = self.save_baseline(path) or expected or WorkRevision.current(path)
         if self._unit_pages:

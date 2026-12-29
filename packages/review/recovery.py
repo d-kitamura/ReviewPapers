@@ -15,7 +15,7 @@ from uuid import uuid4
 from packages.review import pdfworker
 from packages.review.errors import UserError
 from packages.review.project import Project, _atomic_output, check_source_name
-from packages.review.record import CommentPin, ReviewRecord, decode_record, load_json
+from packages.review.record import CommentPin, ReviewRecord, decode_record, encode_record, load_json
 from packages.review.viewstate import ViewState
 
 INTERVALS = (1, 3, 5, 10, 15)
@@ -200,9 +200,13 @@ class Session:
         if not self.original.exists():
             with _atomic_output(self.original, prefix="rp_pending_") as tmp:
                 tmp.write_bytes(project.pdf)
-        data = {"version": 1, "record": asdict(project.record), "display_points": True,
-                "view": asdict(project.view) if project.view else None,
-                "draft": asdict(snapshot.draft) if snapshot.draft else None}
+        # An edited draft gets its date from the committed pin with the
+        # same ID. A new draft has no creation time until the user adds it.
+        draft = asdict(snapshot.draft) if snapshot.draft else None
+        if draft is not None:
+            draft.pop("created_at")
+        data = {"version": 1, **encode_record(project.record), "display_points": True,
+                "view": asdict(project.view) if project.view else None, "draft": draft}
         with _atomic_output(self.state, prefix="rp_pending_") as tmp:
             tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         self._clear_staging()
@@ -249,7 +253,7 @@ class Session:
         if (type(data.get("version")) is not int or data["version"] != 1
                 or type(data.get("display_points", False)) is not bool):
             raise UserError("このバージョンのバックアップには対応していません。")
-        record = decode_record(data.get("record"))
+        record = decode_record(data.get("record"), created_at=data.get("comment_created_at"))
         check_source_name(record.pdf_relpath)
         legacy = data.get("display_points") is not True
         project = Project(pdf, record, legacy_units=legacy)
@@ -259,8 +263,10 @@ class Session:
                 draft = decode_record(dict(data["record"], comments=[data["draft"]])).comments[0]
                 project.validate_draft(doc, draft, legacy_units=legacy)
                 existing = next((p for p in record.comments if p.id == draft.id), None)
-                if existing and replace(draft, text=existing.text, color=existing.color) != existing:
-                    raise UserError("下書きと元のコメントの位置が一致しません。")
+                if existing:
+                    draft.created_at = existing.created_at
+                    if replace(draft, text=existing.text, color=existing.color) != existing:
+                        raise UserError("下書きと元のコメントの位置が一致しません。")
         # The parent already owns the original. Avoid a second transfer of
         # a potentially large manuscript after validation.
         return record, draft, project.repaired

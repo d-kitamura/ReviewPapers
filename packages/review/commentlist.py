@@ -84,7 +84,7 @@ class CommentList:
         ])
         self._swatches = {key: style.swatch(frame, color, round(15 * scale), False)
                           for key, (_, color) in COLORS.items()}
-        self.tree = ttk.Treeview(frame, columns=("no", "page", "text"),
+        self.tree = ttk.Treeview(frame, columns=("no", "page", "text", "created"),
                                  style="Comments.Treeview", selectmode="browse", height=5)
         self.tree.heading("#0", text="色")
         self.tree.column("#0", width=round(91 * scale), stretch=False)
@@ -94,15 +94,23 @@ class CommentList:
         self.tree.column("no", width=round(46 * scale), anchor="center", stretch=False)
         self.tree.column("page", width=round(46 * scale), anchor="center", stretch=False)
         self.tree.column("text", width=round(170 * scale))
+        self.tree.heading("created", text="作成日時")
+        self.tree.column("created", width=round(109 * scale), anchor="center", stretch=False)
+        self._date_column = True
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
         lower = ttk.Frame(panes, padding=(0, pad, 0, 0))
         panes.add(lower, weight=3)
-        self.caption = ttk.Label(lower, text="行を選択すると原稿の位置と全文を確認できます",
+        self._caption_row = ttk.Frame(lower)
+        self._caption_row.pack(fill="x", pady=(0, pad // 2))
+        self.caption = ttk.Label(self._caption_row, text="行を選択すると原稿の位置と全文を確認できます",
                                  style="Muted.TLabel")
-        self.caption.pack(anchor="w", pady=(0, pad // 2))
+        self.created = ttk.Label(self._caption_row, style="Muted.TLabel", anchor="e")
+        self.created.pack(side="right")
+        self.caption.pack(side="left", fill="x", expand=True)
+        self._caption_row.bind("<Configure>", self._fit_caption)
         self.original = OriginalText(lower, scale)
         # A small notebook window must still fit both the excerpt and
         # several lines of feedback. Don't move a divider that already fits.
@@ -119,7 +127,7 @@ class CommentList:
         self.body.bind("<Configure>", self._fit_formulas)
         self.tree.bind("<<TreeviewSelect>>", self._select)
         # Tk applies the new count of visible rows after <Configure>.
-        self.tree.bind("<Configure>", lambda _: self.tree.after_idle(self._reveal_selection))
+        self.tree.bind("<Configure>", self._fit_columns)
         self.tree.bind("<Down>", self._start_browsing)
         self.tree.bind("<Up>", self._start_browsing)
         self.tree.bind("<ButtonPress-1>", self._remember_row)
@@ -132,6 +140,19 @@ class CommentList:
             return search()
 
         window.bind("<Control-f>", find)
+
+    def _fit_columns(self, event) -> None:
+        # Protect the text column on narrow screens. The selected comment's
+        # complete date remains visible below the table in either layout.
+        show = event.width >= round(500 * self.scale)
+        if show != self._date_column:
+            self._date_column = show
+            self.tree.configure(displaycolumns="#all" if show else ("no", "page", "text"))
+        self.tree.after_idle(self._reveal_selection)
+
+    def _fit_caption(self, _event=None) -> None:
+        room = self._caption_row.winfo_width() - self.created.winfo_reqwidth()
+        self.caption.configure(wraplength=max(80, room - round(6 * self.scale)))
 
     def _fit_hint(self, _event=None) -> None:
         header = self._hint.master
@@ -150,7 +171,7 @@ class CommentList:
         lower = self.original.master
         panes = lower.master
         # Keep at least one full row and the heading available at the top.
-        minimum = self.original.winfo_height() + self.caption.winfo_reqheight() + round(81 * self.scale)
+        minimum = self.original.winfo_height() + self._caption_row.winfo_reqheight() + round(81 * self.scale)
         shortfall = minimum - lower.winfo_height()
         if shortfall > 0:
             current = panes.sashpos(0)
@@ -209,6 +230,8 @@ class CommentList:
             prompt = "この色のコメントはありません。「すべての色」で戻れます。"
         else:
             prompt = "まだコメントがありません"
+        self.created.configure(text="")
+        self._fit_caption()
         self.caption.configure(text=prompt)
 
     def _fit_formulas(self, event) -> None:
@@ -263,6 +286,8 @@ class CommentList:
         self._selected = pin.id
         number = self.tree.set(pin.id, "no")
         heading = f"コメント {number}　・　p. {pin.page + 1}　・　{COLORS[pin.color][0]}"
+        self.created.configure(text=f"作成　{pin.creation_label()}" if pin.created_at else "")
+        self._fit_caption()
         if pin.selection:
             self.original.set_text(pin.selection.text)
             self.original.pack(before=self._bar, fill="x", pady=(0, round(6 * self.scale)))
@@ -320,7 +345,8 @@ class CommentList:
             snippet = pin.text if len(pin.text) <= 60 else pin.text[:60] + "…"
             self.tree.insert("", "end", iid=pin.id, text=" " + COLORS[pin.color][0],
                              image=self._swatches[pin.color],
-                             values=(number, pin.page + 1, snippet.replace("\n", " ")))
+                             values=(number, pin.page + 1, snippet.replace("\n", " "),
+                                     pin.creation_label(short=True)))
         count = f"{len(self._pins)} / {len(comments)}" if color else str(len(comments))
         self.count.configure(text=f"コメント一覧  {count}件")
         self._fit_hint()

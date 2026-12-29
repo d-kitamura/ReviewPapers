@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from packages.review.history import CommentHistory
 from packages.review.viewstate import ViewHistory
@@ -50,6 +51,10 @@ class EditSession:
 
     def commit(self, edit: PendingEdit, text: str, color: str) -> bool:
         updated = replace(edit.base, text=text, color=color)
+        # The first confirmation is the only event that reads the clock.
+        # Undo/redo reuses the saved pin, including its original timestamp.
+        if edit.existing is None:
+            updated.created_at = datetime.now().astimezone().replace(microsecond=0)
         return self.change(edit.existing, updated)
 
     def change(self, old: CommentPin | None, new: CommentPin | None) -> bool:

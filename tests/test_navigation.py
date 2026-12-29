@@ -1,6 +1,7 @@
 """Navigation is transient, independent of review edits and saved positions."""
 
 from copy import deepcopy
+from datetime import datetime
 import gc
 import json
 from pathlib import Path
@@ -232,6 +233,31 @@ class NavigationWindowTests(unittest.TestCase):
         listing.tree.focus_force()
         self.root.update()
         return listing
+
+    def test_creation_column_resizes_and_selected_date_follows_id(self):
+        self.first.created_at = datetime.fromisoformat("2026-12-31T23:59:41+09:00")
+        self.second.created_at = datetime.fromisoformat("2027-01-01T00:03:05+09:00")
+        listing = self.show_list()
+        tree = listing.tree
+        self.assertEqual(tree.set(self.first.id, "created"), "12/31 23:59")
+        self.assertEqual(tree.set(self.third.id, "created"), "")
+        tree.selection_set(self.second.id)
+        self.root.update()
+        self.assertEqual(listing.created["text"], "作成　2027/01/01 00:03")
+        for width, visible in ((420, False), (670, True)):
+            listing.window.geometry(f"{round(width * listing.scale)}x{round(420 * listing.scale)}")
+            self.root.update()
+            self.assertEqual(bool(tree.bbox(self.second.id, "created")), visible)
+            self.assertEqual(listing.created["text"], "作成　2027/01/01 00:03")
+            self.assertGreaterEqual(listing.created.winfo_width(), listing.created.winfo_reqwidth())
+        tree.selection_set(self.third.id)
+        self.root.update()
+        self.assertEqual(listing.created["text"], "")
+        tree.selection_set(self.first.id)
+        self.root.update()
+        self.assertIn("2026/12/31", listing.created["text"])
+        listing.clear_selection()
+        self.assertEqual(listing.created["text"], "")
 
     def test_click_arrow_browse_enter_edit_and_back(self):
         app = self.app

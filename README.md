@@ -4,7 +4,7 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はTeXソースをコピーできます。PDFフォームの保存に対応したビューアーでは、修正済みのチェックも残せます。
 
-[**Windows x64版をダウンロード（v1.1.3・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.1.3/ReviewPapers-v1.1.3-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.3)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.1.4・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.1.4/ReviewPapers-v1.1.4-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.4)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
@@ -12,7 +12,7 @@
 
 ## Windowsで使い始める
 
-1. [v1.1.3のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.3) の **Assets** から、`ReviewPapers-v1.1.3-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.1.4のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.4) の **Assets** から、`ReviewPapers-v1.1.4-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -26,14 +26,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.1.3-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.1.4-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.1.3の変更点**　原稿上と発行PDFの丸数字を大きくし、淡い縁と陰影、濃紺の太字で見やすくしました。100番からは正円のまま、もうひと回り大きくなります。[更新履歴](UPDATE_NOTES.md)
+**v1.1.4の変更点**　各コメントを追加した日時を、コメント一覧と発行PDFで確認できます。過去の作業ファイルも引き続き開けます。[更新履歴](UPDATE_NOTES.md)
 
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
@@ -73,13 +73,14 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 **コメント一覧** を開き、行をクリックするか **↑** **↓** で選びます。原稿では対応する丸数字が青い輪で囲まれ、一覧の下で数式を含むコメント全文を読めます。文字を選んだ指摘には原文も表示されます。長い原文は **全文を見る** で展開できます。
 
+- 右端の **作成日時** には月日と時刻、下の詳細欄には年も表示します。旧版で付けたコメントの日時は空欄です。日時を残す場合はv1.1.4以降で保存してください。
 - ダブルクリックか **Enter** で編集を開きます。確定・キャンセル後に元の行に戻り、そのまま **↓** で次の指摘に進めます。
 - 追加した指摘だけ色を変えておくと、一覧右上の **すべての色** からその色を選んで確認できます。**絞り込み中も途中保存とPDF発行の対象は全件です。**
 
 <details>
 <summary>コメント一覧で④の数式を確認する画面を見る</summary>
 
-![色見本付きの一覧で4番を選び、指摘した原文「分離行列」と2行の数式を確認している画面。](docs/images/list-dark.png)
+![色見本と作成日時のある一覧で4番を選び、指摘した原文「分離行列」と2行の数式を確認している画面。](docs/images/list-dark.png)
 
 </details>
 
@@ -125,7 +126,7 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 [**GIFと同じ添削結果のサンプルPDFをダウンロード（約5.9 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.1.0/ReviewPapers-sample.pdf)
 
-操作アニメーションとサンプルPDFは旧版のため、丸数字のデザインが現在と異なります。サンプルはv1.1.0で作成しました。架空の原稿に6件のコメントを付け、修正済みのチェックはすべて外してあります。ダウンロードしたファイルを **Adobe Acrobat Reader** で開き、下のGIFのように右側のコメント①をクリックしてみてください。
+操作アニメーションとサンプルPDFは旧版のため、丸数字のデザインや作成日時の有無が現在と異なります。サンプルはv1.1.0で作成しました。架空の原稿に6件のコメントを付け、修正済みのチェックはすべて外してあります。ダウンロードしたファイルを **Adobe Acrobat Reader** で開き、下のGIFのように右側のコメント①をクリックしてみてください。
 
 ![Adobe Acrobat Readerで右のコメント①をクリックすると、原稿の「予想される」とコメントの①に赤い輪が付く。右端にチェックを入れ、②に移ると①のチェックは残る。](docs/images/reader-review.gif)
 
