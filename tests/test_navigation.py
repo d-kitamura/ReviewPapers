@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 import tkinter as tk
+from tkinter import ttk
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -17,7 +18,9 @@ from PIL import Image
 from packages.review import preview
 from packages.review.app import ReviewApp
 from packages.review.project import Project
-from packages.review.record import ReviewRecord, new_comment_pin
+from packages.review.originalview import OriginalText
+from packages.review.record import COLORS, ReviewRecord, TextSelection, new_comment_pin
+from review_support import descendants
 from packages.review.search import Source, find_all, selection_query
 from packages.review.viewstate import ViewHistory, ViewState, Visit
 
@@ -283,7 +286,8 @@ class NavigationWindowTests(unittest.TestCase):
                     tree.move(self.second.id, "", 0)
                     self.root.update()
                     self.assertEqual(tree.identify_row(y+height//2), self.second.id)
-            edit.assert_called_once_with(self.first.id)
+            edit.assert_called_once()
+            self.assertEqual(edit.call_args.args[0], self.first.id)
 
     def test_double_click_on_blank_space_does_not_edit_previous_row(self):
         listing = self.show_list()
@@ -300,6 +304,235 @@ class NavigationWindowTests(unittest.TestCase):
                     self.root.update()
             edit.assert_not_called()
         self.assertEqual(listing.window.state(), "normal")
+
+    def open_row(self, listing, pin):
+        listing.tree.selection_set(pin.id)
+        self.root.update()
+        self.key(listing.tree, "<Return>")
+        dialog = self.app.editor._active
+        self.assertIsNotNone(dialog)
+        dialog.attributes("-alpha", 0)
+        self.root.update()
+        self.assertEqual(listing.window.state(), "withdrawn")
+        self.assertEqual(self.app.editor.read_input(), (pin.text, pin.color))
+        return {w["text"]: w for w in descendants(dialog) if isinstance(w, ttk.Button)}
+
+    def filter_rows(self, listing, color=None):
+        combo = listing.filter
+        combo.current(list(COLORS).index(color) + 1 if color else 0)
+        combo.event_generate("<<ComboboxSelected>>")
+        self.root.update()
+
+    def test_editor_returns_to_same_scroll_and_arrow_continues(self):
+        app = self.app
+        pins = [new_comment_pin(i // 24, 80, 40 + i % 24 * 25, f"指摘{i}") for i in range(106)]
+        app.record.comments[:] = pins
+        app._changed()
+        listing = self.show_list()
+        tree = listing.tree
+        tree.yview_moveto(60 / len(pins))
+        self.root.update()
+        top = tree.yview()[0]
+        pin = pins[61]
+        actions = self.open_row(listing, pin)
+        actions["キャンセル"].invoke()
+        self.root.update()
+        self.assertEqual(listing.window.state(), "normal")
+        self.assertEqual(tree.selection(), (pin.id,))
+        self.assertEqual(tree.yview()[0], top)
+        self.assertIs(self.root.focus_get(), tree)
+        self.assertFalse(app.dirty)
+        tree.event_generate("<Down>")
+        self.root.update()
+        self.assertEqual(tree.selection(), (pins[62].id,))
+        actions = self.open_row(listing, pins[62])
+        field = next(w for w in descendants(app.editor._active)
+                     if isinstance(w, tk.Text) and str(w["state"]) == "normal")
+        field.insert("end", " 修正")
+        actions["変更を反映"].invoke()
+        self.root.update()
+        self.assertEqual(tree.yview()[0], top)
+        self.assertEqual(tree.focus(), pins[62].id)
+        self.assertEqual(listing.body.get("1.0", "end-1c"), "指摘62 修正")
+        self.assertEqual(app._listed_pin, pins[62].id)
+        self.assertTrue(app.dirty)
+
+    def test_delete_returns_to_next_then_previous_then_empty(self):
+        self.second.text = "中央"
+        listing = self.show_list()
+        with patch("packages.review.editor.messagebox.askyesno", return_value=True):
+            for pin, target in [(self.second, self.third), (self.third, self.first),
+                                (self.first, None)]:
+                self.open_row(listing, pin)["削除"].invoke()
+                self.root.update()
+                self.assertEqual(listing.window.state(), "normal")
+                self.assertEqual(listing.tree.selection(), (target.id,) if target else ())
+                self.assertEqual(self.app._listed_pin, target.id if target else None)
+        self.assertIn("まだコメントがありません", listing.caption["text"])
+        self.assertEqual(listing.body.get("1.0", "end-1c"), "")
+
+    def test_direct_editor_does_not_reopen_list_after_cancel(self):
+        listing = self.show_list()
+        actions = self.open_row(listing, self.first)
+        actions["キャンセル"].invoke()
+        self.root.update()
+        listing.hide()
+        self.app._edit_pin(self.third.id)
+        dialog = self.app.editor._active
+        dialog.attributes("-alpha", 0)
+        self.root.update()
+        self.assertFalse(any(isinstance(w, OriginalText) for w in descendants(dialog)))
+        next(w for w in descendants(dialog) if isinstance(w, ttk.Button)
+             and w["text"] == "キャンセル").invoke()
+        self.root.update()
+        self.assertEqual(listing.window.state(), "withdrawn")
+        self.assertFalse(self.app.dirty)
+
+    def test_color_filter_keeps_document_numbers_without_changing_project(self):
+        app = self.app
+        pins = [new_comment_pin(0, 50, 100 + i * 40, key, color=key)
+                for i, key in enumerate(COLORS)]
+        app.record.comments[:] = list(reversed(pins))
+        app._changed()
+        original = deepcopy(app.record)
+        listing = self.show_list()
+        tree = listing.tree
+        for index, pin in enumerate(pins, start=1):
+            self.filter_rows(listing, pin.color)
+            self.assertEqual(tree.get_children(), (pin.id,))
+            self.assertEqual(tree.set(pin.id, "no"), str(index))
+            self.assertEqual(tree.item(pin.id, "text").strip(), COLORS[pin.color][0])
+            self.assertIn(str(listing._swatches[pin.color]), tree.item(pin.id, "image"))
+            self.assertIn("1 / 6", listing.count["text"])
+            self.key(tree, "<Down>")
+            self.assertEqual(app._listed_pin, pin.id)
+            self.assertEqual(app.record, original)
+            self.assertEqual(len(app._pin_layout.centers), 6)
+        self.filter_rows(listing)
+        self.assertEqual(tree.get_children(), tuple(p.id for p in pins))
+        self.assertEqual(tree.selection(), (pins[-1].id,))
+        self.assertFalse(app.dirty)
+
+    def test_filter_recolor_and_undo_preserve_scope(self):
+        self.second.color = "blue"
+        listing = self.show_list()
+        self.filter_rows(listing, "yellow")
+        self.assertEqual(listing.tree.get_children(), (self.first.id, self.third.id))
+        self.assertEqual(listing.tree.set(self.third.id, "no"), "3")
+        for pin, expected in ((self.first, (self.third.id,)), (self.third, ())):
+            actions = self.open_row(listing, pin)
+            next(w for w in descendants(self.app.editor._active)
+                 if isinstance(w, tk.Radiobutton) and str(w["value"]) == "blue").invoke()
+            actions["変更を反映"].invoke()
+            self.root.update()
+            self.assertEqual(listing.tree.selection(), expected)
+            self.assertEqual(listing.filter.get(), "黄")
+        self.assertIn("この色", listing.caption["text"])
+        self.assertFalse(self.app.canvas.find_withtag("listed"))
+        self.key(listing.tree, "<Control-z>")
+        self.assertEqual(listing.tree.get_children(), (self.third.id,))
+        self.key(listing.tree, "<Control-y>")
+        self.assertFalse(listing.tree.get_children())
+        self.filter_rows(listing)
+        self.assertEqual(len(listing.tree.get_children()), 3)
+
+    def test_long_original_is_literal_and_editor_keeps_draft_and_selection(self):
+        text = ("段落 $x$ と Fig. 2.3 😀\n" * 40) + "最後の行"
+        self.first.selection = TextSelection(text, [(100, 202, 155, 227)])
+        listing = self.show_list()
+        listing.tree.selection_set(self.first.id)
+        self.root.update()
+        original = listing.original
+        self.assertTrue(original.toggle.winfo_ismapped())
+        self.assertTrue(original.line["text"].endswith("…"))
+        original.line.event_generate("<Button-1>")
+        self.root.update()
+        self.assertEqual(original.toggle["text"], "折りたたむ")
+        source = next(w for w in descendants(original) if isinstance(w, tk.Text))
+        self.assertEqual(source.get("1.0", "end-1c"), text)
+        self.assertEqual(str(source["state"]), "disabled")
+        self.assertFalse(source.image_names())
+        source.yview_moveto(1)
+        self.root.update()
+        self.assertAlmostEqual(source.yview()[1], 1)
+        listing.tree.selection_set(self.third.id)
+        self.root.update()
+        self.assertFalse(original.winfo_ismapped())
+        actions = self.open_row(listing, self.first)
+        dialog = self.app.editor._active
+        src = next(w for w in descendants(dialog) if isinstance(w, tk.Text))
+        src.mark_set("insert", "1.1")
+        src.tag_add("sel", "1.0", "1.1")
+        before = self.app.editor.read_input()
+        actions["全文を見る"].invoke()
+        self.root.update()
+        excerpt = next(w for w in descendants(dialog) if isinstance(w, OriginalText))
+        self.assertEqual(next(w for w in descendants(excerpt) if isinstance(w, tk.Text))
+                         .get("1.0", "end-1c"), text)
+        actions["全文を見る"].invoke()
+        self.root.update()
+        self.assertEqual(src.index("insert"), "1.1")
+        self.assertEqual(src.get("sel.first", "sel.last"), "全")
+        self.assertEqual(self.app.editor.read_input(), before)
+        actions["キャンセル"].invoke()
+        self.root.update()
+        self.assertFalse(self.app.dirty)
+        self.assertEqual(self.first.selection.text, text)
+
+    def test_short_original_has_no_expander_and_point_has_no_excerpt(self):
+        self.first.selection = TextSelection("分離行列", [(100, 202, 155, 227)])
+        listing = self.show_list()
+        listing.tree.selection_set(self.first.id)
+        self.root.update()
+        self.assertEqual(listing.original.line["text"], "分離行列")
+        self.assertFalse(listing.original.toggle.winfo_ismapped())
+        listing.tree.selection_set(self.third.id)
+        self.root.update()
+        self.assertFalse(listing.original.winfo_ismapped())
+        self.assertEqual(listing.body.get("1.0", "end-1c"), self.third.text)
+
+    def test_small_list_keeps_last_row_and_feedback_visible_when_expanded(self):
+        rows = [new_comment_pin(0, 70, 30 + 25*i, f"コメント{i}", color="blue") for i in range(20)]
+        rows[-1].selection = TextSelection("選択した本文。\n" * 24, [(55, 655, 166, 680)])
+        self.app.record.comments[:] = rows
+        self.app._changed()
+        listing = self.show_list()
+        width, height = listing.window.minsize()
+        listing.window.geometry(f"{width}x{height}")
+        self.root.update()
+        self.filter_rows(listing, "blue")
+        self.key(listing.tree, "<Up>")
+        selected = rows[-1]
+        self.assertEqual(listing.tree.selection(), (selected.id,))
+        for _ in range(2):
+            listing.original.toggle.invoke()
+            self.root.update()
+            _, y, _, h = listing.tree.bbox(selected.id)
+            self.assertLessEqual(y + h, listing.tree.winfo_height())
+            self.assertIsNotNone(listing.body.dlineinfo("1.0"))
+            self.assertEqual(listing.body.get("1.0", "end-1c"), selected.text)
+            self.assertLessEqual(listing._hint.winfo_reqwidth(), listing._hint.winfo_width())
+
+    def test_filter_does_not_reduce_save_or_publish(self):
+        app = self.app
+        self.first.text, self.second.text, self.third.text = "1番の指摘", "2番の指摘", "3番の指摘"
+        self.third.color = "green"
+        listing = self.show_list()
+        self.filter_rows(listing, "green")
+        self.assertEqual(listing.tree.get_children(), (self.third.id,))
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "all.rps"
+            app.project.save(path)
+            self.assertEqual(Project.load(path).record.comments, app.record.comments)
+            for mode in (False, True):
+                pdf = path.with_name(f"result{mode}.pdf")
+                app.project.publish(pdf, two_up=mode)
+                with fitz.open(pdf) as doc:
+                    self.assertEqual(sum(len(list(p.widgets())) for p in doc), 3)
+                    text = "".join(p.get_text() for p in doc)
+                    for pin in app.record.comments:
+                        self.assertIn(pin.text, text)
+        self.assertEqual(listing.tree.get_children(), (self.third.id,))
 
     def test_keyboard_only_browsing_from_an_unselected_list(self):
         app = self.app

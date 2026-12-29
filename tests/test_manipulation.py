@@ -163,6 +163,8 @@ class GestureTests(unittest.TestCase):
             app._move_history(False)
             self.assertEqual(len(tree.get_children()), 2)
             self.assertEqual(refresh.call_count, 2)
+        # Process the list style change while this test's Tk root still exists.
+        self.root.update_idletasks()
 
     def press_key(self, key):
         self.root.update()

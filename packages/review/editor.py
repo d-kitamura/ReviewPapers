@@ -10,6 +10,7 @@ from tkinter import messagebox, ttk
 from PIL import ImageTk
 
 from packages.review import style
+from packages.review.originalview import OriginalText
 from packages.review.preview import COMMENT_SIZE, Part, PreviewRunner, insert_parts
 from packages.review.record import CommentPin, TextSelection
 from packages.review.tkinput import bind_ime_text, modal_while_visible
@@ -212,13 +213,14 @@ class CommentEditor:
 
         if existing:
             selection = existing.selection
-        heading = f"{page + 1} ページ　・　位置へのコメント"
-        if selection:
-            excerpt = selection.text.replace("\n", " ")
-            heading = f"{page + 1} ページ　・　「" + (excerpt if len(excerpt) <= 32 else excerpt[:32] + "…") + "」"
         pad = round(18 * self.UI_SCALE)
-        ttk.Label(dialog, text=heading, width=1, style="Heading.TLabel").grid(
-            row=0, column=0, sticky="ew", padx=pad, pady=(pad, 8))
+        if selection:
+            heading = OriginalText(dialog, self.UI_SCALE)
+            heading.set_text(selection.text, f"{page + 1} ページ　指摘箇所")
+        else:
+            heading = ttk.Label(dialog, text=f"{page + 1} ページ　・　位置へのコメント",
+                                width=1, style="Heading.TLabel")
+        heading.grid(row=0, column=0, sticky="ew", padx=pad, pady=(pad, 8))
         initial = draft or existing
         selected = tk.StringVar(dialog, value=initial.color if initial else color)
         style.color_picker(dialog, selected, self.UI_SCALE).grid(

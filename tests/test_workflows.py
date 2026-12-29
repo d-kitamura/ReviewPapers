@@ -73,4 +73,8 @@ class WorkflowTests(unittest.TestCase):
         edit.assert_not_called()
         allowed.return_value = True
         listing._choose(None)
-        edit.assert_called_once_with(a.id)
+        edit.assert_called_once()
+        self.assertEqual(edit.call_args.args[0], a.id)
+        # Tk schedules a theme notification when the swatch column is set up.
+        # Drain it before destroying this test's short-lived interpreter.
+        root.update_idletasks()

@@ -1508,7 +1508,8 @@ class ReviewApp:
     def _open_comment_dialog(self, page: int, pdf_x: float, pdf_y: float,
                              existing: CommentPin | None = None, *,
                              selection: TextSelection | None = None,
-                             draft: CommentPin | None = None) -> None:
+                             draft: CommentPin | None = None,
+                             after_edit: Callable[[], None] | None = None) -> None:
         if self.busy or self.editor.resume_if_open():
             return
 
@@ -1549,6 +1550,8 @@ class ReviewApp:
                     self._sync_pin_pages({page})
             self.session.pending = None
             self._checkpoint()
+            if after_edit:
+                after_edit()
 
         self.editor.open(page, existing, selection, self.session.color, commit, remove,
                          draft=draft, on_close=closed, on_color=preview_color)
@@ -1611,7 +1614,7 @@ class ReviewApp:
             self._scroll_to_point(*point, margin=self.comment_list.preview_margin(self.canvas))
             self.session.navigation.record(origin, self._visit(), "list")
 
-    def _edit_pin(self, pin_id: str) -> None:
+    def _edit_pin(self, pin_id: str, after_edit: Callable[[], None] | None = None) -> None:
         pin = next((pin for pin in self.record.comments if pin.id == pin_id), None)
         if pin is None or self.busy:
             return
@@ -1622,4 +1625,4 @@ class ReviewApp:
             box = self.page_layout[pin.page]
             self._scroll_to_point(box["x0"] + cx * self.zoom, box["y0"] + cy * self.zoom,
                                   margin=self.px(16))
-        self._open_comment_dialog(pin.page, pin.pdf_x, pin.pdf_y, pin)
+        self._open_comment_dialog(pin.page, pin.pdf_x, pin.pdf_y, pin, after_edit=after_edit)

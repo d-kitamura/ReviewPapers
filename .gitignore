@@ -29,6 +29,7 @@ review_results/
 !/docs/images/welcome-dark.png
 !/docs/images/review-dark.png
 !/docs/images/list-dark.png
+!/docs/images/list-filtered.png
 !/docs/images/search.png
 .review_root
 fixtures/dev_root/

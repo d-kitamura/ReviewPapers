@@ -7,16 +7,19 @@ import tkinter as tk
 from tkinter import ttk
 
 from packages.review import style, texrender
+from packages.review.originalview import OriginalText
 from packages.review.preview import COMMENT_SIZE, Part, PreviewRunner, insert_parts
 from packages.review.record import COLORS, CommentPin, sorted_pins
 
 
 class CommentList:
     def __init__(self, root: tk.Tk, scale: float, *, can_edit: Callable[[], bool],
-                 edit: Callable[[str], None], search: Callable[[], str],
+                 edit: Callable[[str, Callable[[], None]], None], search: Callable[[], str],
                  locate: Callable[[CommentPin | None], None],
                  end_browse: Callable[[], None]):
         self._needs_refresh = True
+        self._editing = False
+        self._comments: list[CommentPin] = []
         self.locate = locate
         self.end_browse = end_browse
         self.scale = scale
@@ -35,8 +38,8 @@ class CommentList:
         window.transient(root)
         window.configure(bg=style.colors(window).panel)
         window.title("コメント一覧")
-        width = min(round(570 * scale), int(root.winfo_screenwidth() * .9))
-        height = min(round(535 * scale), int(root.winfo_screenheight() * .72))
+        width = min(round(620 * scale), int(root.winfo_screenwidth() * .9))
+        height = min(round(585 * scale), int(root.winfo_screenheight() * .72))
         # Leave a strip of the paper visible above the list on small displays.
         # Only set an initial position. Never move the window while browsing.
         right = root.winfo_rootx() + root.winfo_width()
@@ -48,39 +51,63 @@ class CommentList:
         if 0 <= root.winfo_rootx() < screen and 0 <= root.winfo_rooty() < root.winfo_screenheight():
             size += f"+{max(0, x)}+{max(0, y)}"
         window.geometry(size)
-        window.minsize(min(width, round(420 * scale)), min(height, round(280 * scale)))
+        window.minsize(min(width, round(420 * scale)), min(height, round(345 * scale)))
         window.protocol("WM_DELETE_WINDOW", self.hide)
         window.bind("<Unmap>", self._unmap)
         window.bind("<Destroy>", self._destroy)
         pad = round(10 * scale)
         header = ttk.Frame(window, padding=(pad, pad, pad, 0))
         header.pack(fill="x")
-        ttk.Label(header, text="コメント一覧", style="Heading.TLabel").pack(side="left")
-        ttk.Label(header, text="ダブルクリック / Enter で編集",
-                  style="Muted.TLabel").pack(side="right")
+        self.count = ttk.Label(header, style="Heading.TLabel")
+        self.count.pack(side="left")
+        self.filter = ttk.Combobox(header, state="readonly", width=11,
+                                   values=["すべての色", *(name for name, _ in COLORS.values())])
+        self.filter.current(0)
+        self.filter.pack(side="right")
+        self.filter.bind("<<ComboboxSelected>>", self._filter_changed)
+        self._hint = ttk.Label(header, style="Muted.TLabel")
+        self._hint.pack(side="right", padx=pad)
+        header.bind("<Configure>", self._fit_hint)
         panes = ttk.Panedwindow(window, orient="vertical")
         panes.pack(fill="both", expand=True, padx=pad, pady=pad)
         frame = ttk.Frame(panes, padding=(0, 0, 0, pad))
         panes.add(frame, weight=2)
-        columns = ("no", "page", "color", "text")
-        self.tree = ttk.Treeview(frame, columns=columns, show="headings", selectmode="browse", height=5)
+        # Only the native tree column can carry an image in Tk 8.6. This
+        # flat view has no branches, so omit the expansion indicator.
+        theme = ttk.Style(frame)
+        theme.configure("Comments.Treeview.Item", padding=(pad, 0))
+        theme.layout("Comments.Treeview.Item", [
+            ("Treeitem.padding", {"sticky": "nswe", "children": [
+                ("Treeitem.image", {"side": "left", "sticky": ""}),
+                ("Treeitem.text", {"side": "left", "sticky": ""}),
+            ]}),
+        ])
+        self._swatches = {key: style.swatch(frame, color, round(15 * scale), False)
+                          for key, (_, color) in COLORS.items()}
+        self.tree = ttk.Treeview(frame, columns=("no", "page", "text"),
+                                 style="Comments.Treeview", selectmode="browse", height=5)
+        self.tree.heading("#0", text="色")
+        self.tree.column("#0", width=round(91 * scale), stretch=False)
         self.tree.heading("no", text="番号")
         self.tree.heading("page", text="頁")
-        self.tree.heading("color", text="色")
-        self.tree.column("color", width=round(82 * scale), anchor="center", stretch=False)
         self.tree.heading("text", text="コメント")
         self.tree.column("no", width=round(46 * scale), anchor="center", stretch=False)
         self.tree.column("page", width=round(46 * scale), anchor="center", stretch=False)
-        self.tree.column("text", width=round(320 * scale))
+        self.tree.column("text", width=round(170 * scale))
         scrollbar = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
-        self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+        self.tree.pack(side="left", fill="both", expand=True)
         lower = ttk.Frame(panes, padding=(0, pad, 0, 0))
         panes.add(lower, weight=3)
         self.caption = ttk.Label(lower, text="行を選択すると原稿の位置と全文を確認できます",
                                  style="Muted.TLabel")
         self.caption.pack(anchor="w", pady=(0, pad // 2))
+        self.original = OriginalText(lower, scale)
+        # A small notebook window must still fit both the excerpt and
+        # several lines of feedback. Don't move a divider that already fits.
+        self.original.bind("<Configure>", self._fit_excerpt, add="+")
+        lower.bind("<Configure>", self._fit_excerpt)
         self.body = tk.Text(lower, height=7, width=1, wrap="char", relief="flat",
                             font=(style.FAMILY, COMMENT_SIZE), state="disabled", cursor="arrow",
                             padx=pad, pady=pad, exportselection=False, takefocus=False)
@@ -88,8 +115,11 @@ class CommentList:
         self.body.configure(yscrollcommand=bar.set)
         bar.pack(side="right", fill="y")
         self.body.pack(fill="both", expand=True)
+        self._bar = bar
         self.body.bind("<Configure>", self._fit_formulas)
         self.tree.bind("<<TreeviewSelect>>", self._select)
+        # Tk applies the new count of visible rows after <Configure>.
+        self.tree.bind("<Configure>", lambda _: self.tree.after_idle(self._reveal_selection))
         self.tree.bind("<Down>", self._start_browsing)
         self.tree.bind("<Up>", self._start_browsing)
         self.tree.bind("<ButtonPress-1>", self._remember_row)
@@ -102,6 +132,31 @@ class CommentList:
             return search()
 
         window.bind("<Control-f>", find)
+
+    def _fit_hint(self, _event=None) -> None:
+        header = self._hint.master
+        room = header.winfo_width() - self.count.winfo_reqwidth() - self.filter.winfo_reqwidth()
+        text = "ダブルクリック / Enter で編集" if room >= round(208 * self.scale) else "Enter で編集"
+        self._hint.configure(text=text if room >= round(110 * self.scale) else "")
+
+    def _reveal_selection(self) -> None:
+        # Expanding the original can shrink the table below the selected row.
+        if self._selected in self._pins and self.tree.winfo_ismapped():
+            self.tree.see(self._selected)
+
+    def _fit_excerpt(self, _event) -> None:
+        if not self.original.winfo_ismapped():
+            return
+        lower = self.original.master
+        panes = lower.master
+        # Keep at least one full row and the heading available at the top.
+        minimum = self.original.winfo_height() + self.caption.winfo_reqheight() + round(81 * self.scale)
+        shortfall = minimum - lower.winfo_height()
+        if shortfall > 0:
+            current = panes.sashpos(0)
+            target = max(round(87 * self.scale), current - shortfall)
+            if target < current:
+                panes.sashpos(0, target)
 
     def preview_margin(self, canvas: tk.Canvas) -> int:
         """Aim for the larger visible area when the list covers the centre."""
@@ -124,7 +179,8 @@ class CommentList:
             self._previews.cancel(self.window)
 
     def _unmap(self, event) -> None:
-        if event.widget is self.window and self.tree.winfo_exists():
+        if (event.widget is self.window and self.tree.winfo_exists()
+                and not self.window.winfo_ismapped()):
             self.clear_selection()
 
     def hide(self) -> None:
@@ -136,7 +192,8 @@ class CommentList:
         if self.tree.selection():
             self.tree.selection_remove(*self.tree.selection())
         self._clear_preview()
-        self.end_browse()
+        if not self._editing:
+            self.end_browse()
 
     def _clear_preview(self) -> None:
         self._previews.cancel(self.window)
@@ -144,8 +201,15 @@ class CommentList:
             self._selected = None
             self.locate(None)
             self._write("")
-        self.caption.configure(text="行を選択すると原稿の位置と全文を確認できます"
-                               if self._pins else "まだコメントがありません")
+        self.original.pack_forget()
+        self.original.set_text("")
+        if self._pins:
+            prompt = "行を選択すると原稿の位置と全文を確認できます"
+        elif self._comments:
+            prompt = "この色のコメントはありません。「すべての色」で戻れます。"
+        else:
+            prompt = "まだコメントがありません"
+        self.caption.configure(text=prompt)
 
     def _fit_formulas(self, event) -> None:
         # Refit the existing images after a width change, without restarting TeX.
@@ -198,7 +262,13 @@ class CommentList:
         self._previews.cancel(self.window)
         self._selected = pin.id
         number = self.tree.set(pin.id, "no")
-        heading = f"{number}　・　{pin.page + 1} 頁　・　{COLORS[pin.color][0]}"
+        heading = f"コメント {number}　・　p. {pin.page + 1}　・　{COLORS[pin.color][0]}"
+        if pin.selection:
+            self.original.set_text(pin.selection.text)
+            self.original.pack(before=self._bar, fill="x", pady=(0, round(6 * self.scale)))
+        else:
+            self.original.pack_forget()
+            self.original.set_text("")
         self.caption.configure(text=heading)
         self._write(pin.text)
         try:
@@ -218,8 +288,7 @@ class CommentList:
         self._previews.request(self.window, pin.text, 2.5 * self.scale, ready, delay=220)
 
     def comments_changed(self, comments: list[CommentPin]) -> None:
-        # Both closing the window and choosing an item withdraw it. The
-        # main window still updates the count immediately in either case.
+        self._comments = comments
         if self.window.state() == "withdrawn":
             self._needs_refresh = True
         else:
@@ -232,16 +301,29 @@ class CommentList:
         self.window.lift()
         self.tree.focus_set()
 
+    def _filter_changed(self, _event) -> None:
+        self.refresh(self._comments)
+        self.tree.focus_set()
+
     def refresh(self, comments: list[CommentPin]) -> None:
-        # Restore by stable ID, never row number. A refresh from Undo or
-        # Redo should update the text without jumping to a different page.
-        self._pins = {pin.id: pin for pin in sorted_pins(comments)}
+        # Number the entire manuscript first. Filtering is local to this
+        # window and never changes the document or the export selection.
+        self._comments = comments
+        index = self.filter.current()
+        color = tuple(COLORS)[index - 1] if index > 0 else None
+        self._pins.clear()
         self.tree.delete(*self.tree.get_children())
-        for number, pin in enumerate(self._pins.values(), start=1):
+        for number, pin in enumerate(sorted_pins(comments), start=1):
+            if color and pin.color != color:
+                continue
+            self._pins[pin.id] = pin
             snippet = pin.text if len(pin.text) <= 60 else pin.text[:60] + "…"
-            self.tree.insert("", "end", iid=pin.id,
-                             values=(number, pin.page + 1, COLORS[pin.color][0],
-                                     snippet.replace("\n", " ")))
+            self.tree.insert("", "end", iid=pin.id, text=" " + COLORS[pin.color][0],
+                             image=self._swatches[pin.color],
+                             values=(number, pin.page + 1, snippet.replace("\n", " ")))
+        count = f"{len(self._pins)} / {len(comments)}" if color else str(len(comments))
+        self.count.configure(text=f"コメント一覧  {count}件")
+        self._fit_hint()
         self._needs_refresh = False
         if self._selected in self._pins:
             self.tree.selection_set(self._selected)
@@ -251,19 +333,39 @@ class CommentList:
         else:
             self._clear_preview()
 
+    def _return_from_editor(self, pin_id: str, index: int, top: int) -> None:
+        self._editing = False
+        self.show(self._comments)
+        rows = self.tree.get_children()
+        if not rows:
+            return
+        # Prefer the stable ID. Deletion or a change out of the filtered
+        # color leaves the next visible row at this index (previous at end).
+        target = pin_id if pin_id in self._pins else rows[min(index, len(rows) - 1)]
+        self.tree.yview_moveto(top / len(rows))
+        self.tree.focus(target)
+        self.tree.selection_set(target)
+        self.tree.see(target)
+
     def _remember_row(self, event) -> None:
         # The default Treeview binding scrolls a partially visible row into
         # view. Capture the ID before that happens, while the pointer is on it.
-        self._pressed_row = (self.tree.identify_row(event.y)
-                             if self.tree.identify_region(event.x, event.y) == "cell" else None)
+        region = self.tree.identify_region(event.x, event.y)
+        self._pressed_row = self.tree.identify_row(event.y) if region in ("cell", "tree") else None
 
     def _choose(self, event) -> str:
         selected = self.tree.selection()
+        if event is not None and event.widget in (self.filter, self.original.toggle):
+            return "break"
         if event is not None and event.type == tk.EventType.ButtonPress:
             # Ignore blank space and selections changed between clicks.
             if not self._pressed_row or self._pressed_row not in selected:
                 return "break"
         if selected and self.can_edit():
+            pin_id = selected[0]
+            index = self.tree.index(pin_id)
+            top = round(self.tree.yview()[0] * len(self._pins))
+            self._editing = True
             self.hide()
-            self.edit(selected[0])
+            self.edit(pin_id, lambda: self._return_from_editor(pin_id, index, top))
         return "break"
