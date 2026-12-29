@@ -96,6 +96,14 @@ v1.0.5以降は `tools/verify_windows.py` で、ビルド用Pythonから展開�
 
 以下の件数・試験条件・制限はそれぞれの公開時点のもの。版ごとの利用者向けの変更点は[更新履歴](../UPDATE_NOTES.md)を参照。
 
+### v1.0.13 の公開記録
+
+- 2026年12月29日（日本時間）、[v1.0.13](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.13) を最新安定版として一般公開した。タグは [`4fefadf`](https://github.com/d-kitamura/ReviewPapers/commit/4fefadfec2ffe396abf97a1311db6e5a85d7119a)。Windows x64版ZIPは94,012,095バイト、SHA-256 は `495bd5f54e937a9dee0b0baf46b38421de59582547547cec7828d64bb50168d8`。下書きと公開後にZIPとチェックサムを再取得して照合した。認証なしで最新版、タグのソース全104ファイル、README、更新履歴、操作ガイド、NOTICEを確認した。
+- `pixi install --locked` と `pixi run --as-is test` で268件が成功した。配布EXE内のモジュールをビルド用Pythonから読み込み、`test_portable.py` を除く261件にも成功した。子プロセスには配布EXEを使用し、空の設定、Windows標準PATH、接続できないプロキシで検証した。ZIP全1,088項目、アイコン10サイズ、版番号、展開したEXEの起動と終了も確認した。
+- `pixi run --as-is gui` を2回起動した。60行のコメントで末尾への追従、途中を読んでいる場合の表示位置、同じ式の後ろの方と複数行の `align*` からの原文選択、更新中の誤選択防止、次のコメントへの高さ比率の引き継ぎを確認した。日本語追記、Esc、6色の位置コメント、元に戻す・やり直し、途中保存の再試行、再開、両形式での発行も確認した。
+- 配布版のコードでTkの表示倍率を100・125・150・200%相当に設定し、各4式のクリックによる選択範囲と案内表示を確認した。日本語入力にはWindowsのUnicode入力イベントを使用した。別PCでの実際のIME操作や、Acrobat Reader・Edgeでの再試験は行っていない。
+- v0.1.0〜v0.1.16、v1.0.0〜v1.0.12の30版の検証用 `.rps` を配布版のコードで再開、編集、別名保存、上書き、再読込し、原本が変わらないことと保存形式1を確認した。2アップと従来形式で計60本のPDFを発行し、コメント、TeXソース、リンク、強調表示、チェック欄を照合した。
+
 ### v1.0.12 の公開記録
 
 - 2026年12月29日（日本時間）、[v1.0.12](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.12) を最新安定版として一般公開した。タグは [`0e0a7c6`](https://github.com/d-kitamura/ReviewPapers/commit/0e0a7c6c28a638a57531cdb0533aee3dac66054a)。Windows x64版ZIPは94,010,978バイト、SHA-256 は `7dcd18faa6b7cd5b9364ab38a50b905e73086152130bf1b50596c348151b90c3`。下書きと公開後にZIPとチェックサムを取得して照合した。認証なしで最新版、タグのソース全104ファイル、README、更新履歴、操作ガイド、NOTICEを確認した。
