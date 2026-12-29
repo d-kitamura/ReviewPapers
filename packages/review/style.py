@@ -55,6 +55,8 @@ def setup(root: tk.Tk, scale: float) -> None:
                     padding=(round(5 * scale), 0), arrowsize=round(13 * scale))
     style.map("Publish.TMenubutton", background=states, bordercolor=states,
               lightcolor=states, darkcolor=states, arrowcolor=[("disabled", PAPER)])
+    for name in ("Toolbar.TButton", "Toolbar.Primary.TButton"):
+        style.configure(name, padding=(round(10 * scale), round(7 * scale)))
     style.configure("Delete.TButton", foreground="#AB2A45")
     style.configure("Small.TButton", padding=(round(9 * scale), round(3 * scale)))
     style.configure("Treeview", rowheight=round(36 * scale), fieldbackground=PAPER)

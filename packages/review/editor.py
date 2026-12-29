@@ -34,7 +34,8 @@ class CommentEditor:
 
     def open(self, page: int, existing: CommentPin | None, selection: TextSelection | None,
              color: str, commit: Callable[[str, str], None], remove: Callable[[], None], *,
-             draft: CommentPin | None = None, on_close: Callable[[], None] | None = None) -> None:
+             draft: CommentPin | None = None, on_close: Callable[[], None] | None = None,
+             on_color: Callable[[str], None] | None = None) -> None:
         if self.resume_if_open():
             return
         dialog = tk.Toplevel(self.root)
@@ -172,7 +173,17 @@ class CommentEditor:
             preview_status.configure(text="プレビューを更新中…")
             self.previews.request(dialog, source, 2.5 * self.UI_SCALE, show_preview, delay=delay)
 
+        # The canvas follows the radio variable for mouse and keyboard changes.
+        # Never commit a color until the user confirms the comment.
+        def notify_color(*_args) -> None:
+            if on_color:
+                on_color(selected.get())
+
+        color_trace = selected.trace_add("write", notify_color)
+        notify_color()
+
         def close_dialog() -> None:
+            selected.trace_remove("write", color_trace)
             self.previews.cancel(dialog)
             self._comment_dialog_geometry = dialog.geometry()
             self._active = None
@@ -205,7 +216,9 @@ class CommentEditor:
         ttk.Button(preview_frame, text="再表示", command=lambda: schedule_preview(delay=0),
                    style="Small.TButton").grid(row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
         dialog.protocol("WM_DELETE_WINDOW", close_dialog)
-        dialog.bind("<Escape>", lambda _event: close_dialog())
+        # Esc is next to the Japanese IME toggle. Never discard a draft
+        # on that keystroke, regardless of which editor control has focus.
+        dialog.bind("<Escape>", lambda _event: "break")
         text_widget.bind("<Control-Return>", lambda _event: (save(), "break")[1])
         text_widget.bind("<<Modified>>", schedule_preview)
         dialog.bind("<Destroy>", lambda e: self.previews.cancel(dialog) if e.widget is dialog else None)

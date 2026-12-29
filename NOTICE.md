@@ -30,15 +30,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v1.0.8 では文字座標の再利用、連続ズームの再描画とコメント一覧の更新を改善しました。
 - v1.0.9 ではドラッグ開始時に表示済みの番号を再利用し、PDFと数式の処理を整理して旧フォルダ管理と単独JSONの取り込みを廃止しました。
 - v1.0.10 では同期フォルダでの途中保存に備え、一時ファイルの扱い、再試行と保存エラーの案内を改善しました。
+- v1.0.11 ではコメントの吹き出し、入力時の選択範囲と色の表示、Escの扱い、添削画面の操作ボタンを変更しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v1.0.10 のソースコード
+## v1.0.11 のソースコード
 
-[ReviewPapers v1.0.10 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.0.10.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.0.10/docs/windows_portable.md)を公開しています。
+[ReviewPapers v1.0.11 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.0.11.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.0.11/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

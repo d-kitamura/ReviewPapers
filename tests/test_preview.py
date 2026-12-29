@@ -50,7 +50,7 @@ class PreviewTests(unittest.TestCase):
         self.preview = app._preview
         self.addCleanup(self.preview.hide)
         self.wait_for(lambda: bool(app.page_layout))
-        self.assertEqual(preview.HOVER_MS, 500)
+        self.assertEqual(preview.HOVER_MS, 250)
         delay = patch.object(preview, "HOVER_MS", 10)
         delay.start()
         self.addCleanup(delay.stop)

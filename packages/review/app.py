@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 import queue
 import sys
@@ -81,6 +82,8 @@ class ReviewApp:
     # Created on demand. A session has at most one search bar and one PDF.
     search: SearchBar | None = None
     _handles: RangeHandles | None = None
+    _edit_preview: CommentPin | None = None
+    _history_buttons: tuple[ttk.Button, ...] = ()
     _gesture: PointerGesture | None = None
     _pending_range: TextDrag | None = None
     _page_request: tuple[int, int] | None = None
@@ -216,17 +219,10 @@ class ReviewApp:
             self._checkpoint()
         return "break"
 
-    def _edit_menu(self, parent: tk.Widget) -> ttk.Menubutton:
-        def update() -> None:
-            for index, redo in enumerate((False, True)):
-                menu.entryconfigure(index, state="normal" if self.history.available(redo) else "disabled")
-
-        button = ttk.Menubutton(parent, text="編集")
-        menu = tk.Menu(button, tearoff=False, postcommand=update)
-        menu.add_command(label="元に戻す", accelerator="Ctrl+Z", command=lambda: self._move_history(False))
-        menu.add_command(label="やり直す", accelerator="Ctrl+Y", command=lambda: self._move_history(True))
-        button.configure(menu=menu)
-        return button
+    def _update_history_buttons(self) -> None:
+        for button, redo in zip(self._history_buttons, (False, True)):
+            enabled = not self.busy and self.history.available(redo)
+            button.state(["!disabled" if enabled else "disabled"])
 
     def _drop(self, path: Path | None) -> None:
         if self.busy or self.project is not None:
@@ -311,29 +307,50 @@ class ReviewApp:
         title.grid(row=0, column=0, sticky="ew", padx=(0, 10))
         self.save_status = ttk.Label(top, width=1, style="Muted.TLabel")
         self.save_status.grid(row=1, column=0, sticky="ew", padx=(0, 10))
-        self.list_button = ttk.Button(top, command=self._show_comment_window)
-        save = ttk.Button(top, text="途中保存", command=self._save)
-        publish = ttk.Button(top, text="コメント付きPDFを発行",
-                             command=self._publish, style="Primary.TButton")
-        find = ttk.Button(top, text="検索", width=5, command=self._open_search)
+        toolbar = ttk.Frame(top)
+        toolbar.grid(row=0, column=1, rowspan=2, sticky="e")
+
+        def action(label, command, style="Toolbar.TButton"):
+            # Natural text width keeps the same inset on short and long labels.
+            return ttk.Button(toolbar, text=label, command=command, width=0, style=style)
+
+        self._history_buttons = (
+            action("元に戻す", lambda: self._move_history(False)),
+            action("やり直し", lambda: self._move_history(True)),
+        )
+        find = action("検索", self._open_search)
+        self.list_button = action("コメント一覧", self._show_comment_window)
+        save = action("途中保存", self._save)
+        publish = action("コメント付きPDFを発行", self._publish, "Toolbar.Primary.TButton")
         # Keep one-click publication. The adjacent menu changes only this
         # export, not the project or the next click on the primary button.
-        options = ttk.Menubutton(top, style="Publish.TMenubutton", width=0, takefocus=True)
+        options = ttk.Menubutton(toolbar, style="Publish.TMenubutton", width=0, takefocus=True)
         menu = tk.Menu(options, tearoff=False)
         menu.add_command(label="2アップ（左に原稿・右にコメント）", command=self._publish)
         menu.add_command(label="従来形式（原稿の次にコメント）",
                          command=lambda: self._publish(two_up=False))
         options.configure(menu=menu)
-        self.actions = [self._edit_menu(top), find, self.list_button, save, publish, options]
-        for column, button in enumerate(self.actions, 1):
-            gap = 1 if button is options else self.px(8)
-            button.grid(row=0, column=column, rowspan=2, padx=(gap, 0), sticky="ns")
+        self.actions = [*self._history_buttons, find, self.list_button, save, publish, options]
+        for column, button in enumerate(self.actions):
+            gap = 1 if button is options else self.px(6) if column else 0
+            button.grid(row=0, column=column, padx=(gap, 0), sticky="ns")
 
-        # A filename's remaining column can be just a few pixels wide.
+        # Preserve the filename and save status on smaller laptop windows.
+        def fit_toolbar(_event):
+            narrow = top.winfo_width() < toolbar.winfo_reqwidth() + self.px(210)
+            if narrow != (int(toolbar.grid_info()["row"]) == 2):
+                if narrow:
+                    toolbar.grid_configure(row=2, column=0, columnspan=2, rowspan=1,
+                                           pady=(self.px(6), 0))
+                else:
+                    toolbar.grid_configure(row=0, column=1, columnspan=1, rowspan=2, pady=0)
+
+        top.bind("<Configure>", fit_toolbar)
+        toolbar.bind("<Configure>", fit_toolbar)
         # Give a failed backup a full row, independent of the normal status.
         self.backup_warning = tk.Label(top, bg="#FFF0D6", fg="#853500", anchor="w",
                                        justify="left", padx=8, pady=4, wraplength=self.px(540))
-        self.backup_warning.grid(row=2, column=0, columnspan=len(self.actions) + 1,
+        self.backup_warning.grid(row=3, column=0, columnspan=2,
                                  sticky="ew", pady=(self.px(6), 0))
         self.backup_warning.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - 24)))
         self.backup_warning.grid_remove()
@@ -528,6 +545,7 @@ class ReviewApp:
         self._message(hint)
 
     def _refresh(self) -> None:
+        self._update_history_buttons()
         self.list_button.configure(text=f"コメント一覧  {len(self.record.comments)}")
         self.root.title(f"{'* ' if self.dirty else ''}{self.record.pdf_relpath}  —  {APP_TITLE}")
         self._save_indicator()
@@ -685,6 +703,7 @@ class ReviewApp:
             self.root.configure(cursor="")
             for button in self.actions:
                 button.state(["!disabled"])
+            self._update_history_buttons()
             if self.project:
                 self._hint()
             else:
@@ -893,17 +912,25 @@ class ReviewApp:
         for page in (self._pin_items.keys() - self._photos.keys()) | (changed & self._pin_items.keys()):
             for item in self._pin_items.pop(page):
                 self.canvas.delete(item)
-                self._comment_items.pop(item)
+                # Draft highlights are visible but never clickable.
+                self._comment_items.pop(item, None)
             self._highlight_photos.pop(page, None)
 
         added = (self._photos.keys() & self._pin_layout.rows.keys()) - self._pin_items.keys()
+        # A new selection can be the only mark on the page. Keep it in this
+        # overlay pass so it survives relayout, scrolling and draft recovery.
+        draft = self._edit_preview
+        if draft and draft.page in self._photos and draft.page not in self._pin_items:
+            added.add(draft.page)
         for page in sorted(added):
             self._place_page(page)
             self._pin_items[page] = []
-            rows = self._pin_layout.rows[page]
+            rows = self._pin_layout.rows.get(page, ())
             for _, pin in rows:
-                if pin.selection:
+                if pin.selection and not (draft and pin.id == draft.id):
                     self._draw_range(page, pin.selection, pin=pin)
+            if draft and draft.page == page and draft.selection:
+                self._draw_range(page, draft.selection, pin=draft)
             box = self.page_layout[page]
             for number, pin in rows:
                 x, y = pdfview.pdf_point_to_canvas(*self._pin_layout.centers[pin.id], self.zoom)
@@ -916,8 +943,10 @@ class ReviewApp:
                      preview: bool = False) -> None:
         radius = self._pin_radius(number)
         tag = "selection" if preview else "pin"
+        draft = self._edit_preview
+        color = draft.color if draft and draft.id == pin.id else pin.color
         circle = self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                         fill=COLORS[pin.color][1], outline=BLUE if preview else style.INK,
+                                         fill=COLORS[color][1], outline=BLUE if preview else style.INK,
                                          width=2 if preview else 1, tags=tag)
         font_px = min(self.px(12), int(radius * min(1.25, 2.4 / len(str(number)))))
         label = self.canvas.create_text(x, y, text=str(number), fill=style.INK,
@@ -939,6 +968,8 @@ class ReviewApp:
         photos = self._selection_photos if preview else self._highlight_photos.setdefault(page, [])
         clip = None if preview else self._rendered_bounds.get(page)
         tag = "selection" if preview else "highlight"
+        if pin is not None and pin is self._edit_preview:
+            tag = "draft"
         color = (60, 145, 255, 85) if pin is None else (*pin.rgb, 90)
         for rect in selection.rects:
             x0, y0, x1, y1 = (round(value * self.zoom) for value in rect)
@@ -956,7 +987,8 @@ class ReviewApp:
                                             self.page_layout[page]["y0"] + y0,
                                             anchor="nw", image=photo, tags=(tag,))
             if pin is not None:
-                self._comment_items[item] = pin
+                if pin is not self._edit_preview:
+                    self._comment_items[item] = pin
                 self._pin_items[page].append(item)
 
     def _show_selection_menu(self, x: int, y: int, *, clearance: int = 0) -> None:
@@ -1404,6 +1436,12 @@ class ReviewApp:
         self._preview.hide()
         edit = self.session.begin(page, pdf_x, pdf_y, existing, selection)
 
+        def preview_color(color: str) -> None:
+            if self._edit_preview is None or self._edit_preview.color != color:
+                # Keep the record, hit testing and undo stack free of draft data.
+                self._edit_preview = replace(edit.base, color=color)
+                self._sync_pin_pages({page})
+
         def commit(text: str, color: str) -> None:
             if self.session.commit(edit, text, color):
                 self._changed()
@@ -1413,12 +1451,17 @@ class ReviewApp:
                 self._changed()
 
         def closed() -> None:
-            # Cancel must also clear a previously checkpointed draft.
+            # Text-only edits do not invalidate the cached geometry. Always
+            # restore the committed overlay and hit targets when leaving.
+            if self._edit_preview is not None:
+                self._edit_preview = None
+                self._sync_pin_pages({page})
             self.session.pending = None
             self._checkpoint()
 
         self.editor.open(page, existing, selection, self.session.color, commit, remove,
-                         draft=draft, on_close=closed)
+                         draft=draft, on_close=closed,
+                         on_color=preview_color if edit.base.selection else None)
 
     def _changed(self) -> None:
         if self.export_status:

@@ -398,7 +398,9 @@ class PublishMenuTests(unittest.TestCase):
         self.addCleanup(app.doc.close)
         root.update_idletasks()
         self.addCleanup(lambda: root.after_cancel(app._resize_after_id) if app._resize_after_id else None)
-        button, options = app.actions[4:6]
+        button = next(b for b in app.actions if b.cget("text") == "コメント付きPDFを発行")
+        options = next(b for b in app.actions if isinstance(b, ttk.Menubutton)
+                       and b.master is button.master)
         self.assertIsInstance(options, ttk.Menubutton)
         menu = options.nametowidget(str(options["menu"]))
         app.project.publish = Mock()

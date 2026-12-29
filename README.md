@@ -4,15 +4,17 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はTeXソースをコピーできます。PDFフォームの保存に対応したビューアーでは、修正済みのチェックも残せます。
 
-[**Windows x64版をダウンロード（v1.0.10・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.10/ReviewPapers-v1.0.10-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.10)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.0.11・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.11/ReviewPapers-v1.0.11-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.11)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
 約16秒の操作例です。最後に、返却用PDFの左側にある「予想される」と、右側にある「予想した」への修正案を拡大して見せています。[手順と静止画を見る](#添削する方へ)
 
+※ 操作例の画像や動画には旧版の「編集」メニューが写っています。現在は「元に戻す」「やり直し」を直接押せます。
+
 ## Windowsで使い始める
 
-1. [v1.0.10のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.10) の **Assets** から、`ReviewPapers-v1.0.10-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.0.11のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.11) の **Assets** から、`ReviewPapers-v1.0.11-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -26,14 +28,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.10-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.11-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.0.10の変更点**　Dropboxなどの同期フォルダで途中保存が一時的に失敗したときに、自動で再試行します。旧版の `.rps` も引き続き使えます。[更新履歴](UPDATE_NOTES.md)・[保存できないときの対処](docs/user_guide.md#同期フォルダで途中保存できないとき)
+**v1.0.11の変更点**　コメントを書きながら原稿上で範囲と色を確認できます。入力中にEscを押しても文章は消えません。吹き出しの表示を早め、画面上部に「元に戻す」「やり直し」を並べました。[更新履歴](UPDATE_NOTES.md)
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
 
@@ -41,7 +43,7 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 1. **開く**　原稿PDFを起動画面にドロップします。続きから作業するときは、保存した `.rps` をドロップします。
 2. **指摘する**　「予想される」を「予想した」に変えてほしい場合は、「予想される」をドラッグし、**コメントをつける** を押します。図や写真には、指摘したい位置をクリックします。
-3. **書く**　コメントを入力し、**追加** または **Ctrl + Enter** で確定します。修正するときは、丸数字か色の付いた文字をクリックします。
+3. **書く**　文字を選んだ場合は、色を選び直すと原稿上の色も変わります。コメントを入力し、**追加** または **Ctrl + Enter** で確定します。修正するときは、丸数字か色の付いた文字をクリックします。
 4. **保存して返す**　**Ctrl + S** で作業を保存します。**コメント付きPDFを発行** で保存先を選び、完了後に **PDFを開く** で内容を確認します。
 
 | ファイル | 用途 |

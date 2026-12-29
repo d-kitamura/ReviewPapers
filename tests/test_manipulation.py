@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tkinter as tk
+from tkinter import ttk
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, PropertyMock, patch
@@ -12,6 +13,7 @@ from zipfile import ZipFile
 
 import fitz
 
+from review_support import descendants
 from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
@@ -166,6 +168,109 @@ class GestureTests(unittest.TestCase):
         self.root.update()
         self.app._selection_menu.event_generate(key)
         self.root.update()
+
+    def editor_controls(self):
+        dialog = self.app.editor._active
+        dialog.attributes("-alpha", 0)
+        self.root.update()
+        widgets = list(descendants(dialog))
+        entry = next(w for w in widgets if isinstance(w, tk.Text) and str(w["state"]) == "normal")
+        blue = next(w for w in widgets if isinstance(w, tk.Radiobutton) and w["value"] == "blue")
+        buttons = {w["text"]: w for w in widgets if isinstance(w, ttk.Button)}
+        return entry, blue, buttons
+
+    def assert_overlay(self, tag, pin):
+        app = self.app
+        items = app.canvas.find_withtag(tag)
+        self.assertEqual(len(items), len(pin.selection.rects))
+        for item in items:
+            image = app.canvas.itemcget(item, "image")
+            self.assertEqual(app.canvas.tk.call(image, "get", 0, 0), pin.rgb)
+            self.assertEqual(item in app._comment_items, tag == "highlight")
+
+    def test_first_multiline_draft_live_color_escape_and_cancel(self):
+        app = self.app
+        del app.editor.open  # Exercise the real modal editor.
+        app.record.comments.clear()
+        app._changed()
+        before = app.dirty
+        self.drag(self.char(2), self.char(4, 1))
+        selected = app._selection
+        self.press_key("<Return>")
+        entry, blue, buttons = self.editor_controls()
+        self.assertEqual(app._edit_preview.selection, selected)
+        self.assertEqual(len(selected.rects), 2)
+        self.assert_overlay("draft", app._edit_preview)
+        self.assertFalse(app.canvas.find_withtag("selection"))
+        blue.invoke()
+        self.assert_overlay("draft", replace(app._edit_preview, color="blue"))
+        app._rebuild_page_layout()
+        self.root.update()
+        entry.insert("1.0", "入力途中")
+        entry.focus_force()
+        self.root.update()
+        entry.event_generate("<Escape>")
+        self.root.update()
+        self.assertEqual(app.editor.read_input(), ("入力途中", "blue"))
+        self.assert_overlay("draft", replace(app._edit_preview, color="blue"))
+        buttons["キャンセル"].invoke()
+        self.assertFalse(app.canvas.find_withtag("draft"))
+        self.assertFalse(app.canvas.find_withtag("highlight"))
+        self.assertFalse(app.record.comments)
+        self.assertIsNone(app._edit_preview)
+        self.assertEqual(app.dirty, before)
+        self.assertFalse(app.history.available(False))
+
+    def test_edit_color_cancel_commit_and_toolbar_history(self):
+        app = self.app
+        del app.editor.open
+        undo, redo = app._history_buttons
+        self.assertEqual([undo["text"], redo["text"]], ["元に戻す", "やり直し"])
+        self.assertTrue(undo.instate(["disabled"]) and redo.instate(["disabled"]))
+        for confirm in (False, True):
+            app._open_comment_dialog(0, 42, 50, self.note)
+            entry, blue, buttons = self.editor_controls()
+            blue.invoke()
+            entry.insert("end", "。")
+            blue.focus_force()
+            self.root.update()
+            blue.event_generate("<Escape>")
+            self.root.update()
+            self.assertEqual(app.editor.read_input(), ("分かる。", "blue"))
+            self.assertFalse(app.canvas.find_withtag("highlight"))
+            self.assert_overlay("draft", replace(self.note, color="blue"))
+            self.assertFalse(app.dirty)
+            self.assertEqual(app.record.comments[0].color, "green")
+            buttons["変更を反映" if confirm else "キャンセル"].invoke()
+            self.assertFalse(app.canvas.find_withtag("draft"))
+            self.assertEqual(undo.instate(["!disabled"]), confirm)
+            self.assert_overlay("highlight", replace(self.note, color="blue" if confirm else "green"))
+        undo.invoke()
+        self.assert_overlay("highlight", self.note)
+        self.assertTrue(undo.instate(["disabled"]) and redo.instate(["!disabled"]))
+        redo.invoke()
+        self.assertEqual(app.record.comments[0].text, "分かる。")
+        self.assert_overlay("highlight", replace(self.note, color="blue"))
+        self.assertTrue(undo.instate(["!disabled"]) and redo.instate(["disabled"]))
+
+    def test_toolbar_keeps_filename_and_save_padding_at_min_width(self):
+        app = self.app
+        undo, redo = app._history_buttons
+        save = next(w for w in app.actions if w["text"] == "途中保存")
+        toolbar = save.master
+        for width in (720, 1200, 720):
+            self.root.geometry(f"{app.px(width)}x{app.px(580)}")
+            self.root.update()
+            # The Japanese UI font is proportional. Compare the space
+            # around each label rather than assuming equal character widths.
+            font = ttk.Style(self.root).lookup(undo["style"], "font")
+            padding = [w.winfo_width() - w.tk.call("font", "measure", font, w["text"])
+                       for w in (undo, redo, save, app.list_button)]
+            self.assertLessEqual(max(padding) - min(padding), 1)
+            self.assertEqual(redo.winfo_height(), save.winfo_height())
+            self.assertGreaterEqual(toolbar.winfo_x(), 0)
+            self.assertLessEqual(toolbar.winfo_x() + toolbar.winfo_width(), toolbar.master.winfo_width())
+            self.assertGreater(app.save_status.winfo_width(), app.px(160))
 
     def test_shift_arrows_and_enter_on_actual_button(self):
         app = self.app

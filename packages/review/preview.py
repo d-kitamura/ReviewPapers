@@ -16,7 +16,7 @@ from packages.review.cancellation import ExportCancelled, ExportControl, checkpo
 from packages.review.errors import space_error
 from packages.review.record import COLORS, CommentPin
 
-HOVER_MS = 500
+HOVER_MS = 250
 
 
 @dataclass
