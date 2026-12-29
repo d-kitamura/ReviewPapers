@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -32,7 +33,13 @@ from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError, space_error
 
 SegmentKind = Literal["text", "inline_math", "display_math"]
-_RENDERER_VERSION = "1"
+# Display math still uses the original page geometry and cache.
+_RENDERER_VERSION = "2"
+_DISPLAY_RENDERER_VERSION = "1"
+_TEX_PT_TO_PDF = 72 / 72.27
+# In the fixed 10pt Computer Modern setup, fontdimen22 of the symbol
+# font places the math axis 2.5 TeX points above the baseline.
+_AXIS_HEIGHT = 2.5 * _TEX_PT_TO_PDF
 _ALIGN_START_RE = re.compile(r"\\begin\{(align\*?)\}")
 _FORBIDDEN_RE = re.compile(
     r"\\(?:documentclass|usepackage|input|include|includegraphics|write18|write|"
@@ -165,10 +172,26 @@ def inline_scale(body_size: float) -> float:
     # standalone defaults to 10 TeX points (72.27/in); PDF uses 72/in.
     # Scaling each bounding box to a fixed height would shrink sums and
     # fractions and enlarge a lone x. Leave TeX's script ratios intact.
-    return body_size / (10 * 72 / 72.27)
+    return body_size / (10 * _TEX_PT_TO_PDF)
 
 
 def _document_source(formula_source: str) -> str:
+    if formula_source.startswith("$"):
+        # Both Tk and the PDF composer center the formula rectangle on the
+        # line. Center TeX's math axis (the middle of "=") in that rectangle.
+        # Measure once and grow only the shorter side, never scale the glyphs.
+        formula_source = "\n".join([
+            r"\newsavebox{\rpbox}",
+            r"\newdimen\rpaxis",
+            r"\setbox\rpbox=\hbox{" + formula_source + "}",
+            r"\rpaxis=\fontdimen22\textfont2",
+            r"\ifdim\ht\rpbox>\dimexpr\dp\rpbox+2\rpaxis\relax",
+            r"  \dp\rpbox=\dimexpr\ht\rpbox-2\rpaxis\relax",
+            r"\else",
+            r"  \ht\rpbox=\dimexpr\dp\rpbox+2\rpaxis\relax",
+            r"\fi",
+            r"\noindent\usebox{\rpbox}%",
+        ])
     return "\n".join([
         r"\documentclass[preview,border=2pt]{standalone}",
         r"\usepackage{amsmath}",
@@ -279,9 +302,8 @@ def render_formula(source: str, cache_dir: str | None = None,
     if getattr(sys, "frozen", False):
         cache = cache / "offline-v1"
     cache.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha256(
-        (_RENDERER_VERSION + "\0" + source).encode("utf-8")
-    ).hexdigest()
+    version = _DISPLAY_RENDERER_VERSION if display else _RENDERER_VERSION
+    digest = hashlib.sha256((version + "\0" + source).encode("utf-8")).hexdigest()
     cached_pdf = cache / f"{digest}.pdf"
 
     if not cached_pdf.exists():
@@ -356,6 +378,24 @@ def render_formula(source: str, cache_dir: str | None = None,
 def render_formula_image(source: str, cache_dir: str | None = None,
                          scale: float = 2.5) -> Image.Image:
     artifact = render_formula(source, cache_dir)
+    matrix = fitz.Matrix(scale, scale)
+    inline = source.startswith("$")
+    if inline:
+        # Tk centers images by whole pixels. Reserve equal halves about the
+        # math axis, then snap the common baseline once. Rounding the page
+        # height alone can make identical letters land on adjacent pixels.
+        half = artifact.height * scale / 2
+        axis = _AXIS_HEIGHT * scale
+        matrix.f = (math.ceil(half) - half) + (round(axis) - axis)
     with fitz.open(artifact.pdf_path) as document:
-        pixmap = document[0].get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-    return Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+        pixmap = document[0].get_pixmap(matrix=matrix, alpha=False)
+    image = Image.frombytes("RGB", (pixmap.width, pixmap.height), pixmap.samples)
+    if inline:
+        # MuPDF may start at y = -1 or 1 after translation. Only the
+        # standalone page's 2pt white border can cross the target bounds.
+        height = 2 * math.ceil(half)
+        if pixmap.y or image.height != height:
+            padded = Image.new("RGB", (image.width, height), "white")
+            padded.paste(image, (0, pixmap.y))
+            return padded
+    return image

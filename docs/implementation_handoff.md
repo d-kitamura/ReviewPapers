@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2026-12-29 更新。対象はv1.0.15。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2026-12-29 更新。対象はv1.0.16。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -221,7 +221,7 @@ let, futurelet, special, loop
 
 ### 7.3 キャッシュ
 
-数式ソースと `_RENDERER_VERSION` のSHA-256をキーに、1ページのベクトルPDFをキャッシュする。
+数式ソースと組版の版番号から求めたSHA-256をキーに、1ページのベクトルPDFをキャッシュする。v1.0.16ではインライン用の `_RENDERER_VERSION` を `2` に更新した。独立数式は `_DISPLAY_RENDERER_VERSION` を `1` に保ち、既存のキャッシュを再利用する。
 
 - Windows: `%LOCALAPPDATA%\ReviewPapers\tex-cache`
 - その他: `$XDG_CACHE_HOME/ReviewPapers/tex-cache` または `~/.cache/ReviewPapers/tex-cache`
@@ -466,6 +466,12 @@ LINK_VIEW_PADDING = 6ポイント
 - `editor._join_original` は通常の挿入時だけ改行を除く。改行の前後が半角英数字、または英文の句読点や括弧と英数字の組み合わせなどであれば半角スペースを補う。既存の空白やハイフンはそのまま残す。PDF上の折り返しと段落は同じ文字・座標になる場合があるので、自動判別しない。
 - `_original_button` はShiftを押した状態でボタン上でマウスを離すと、選択文字列をそのまま挿入する。ttkの押下状態を確認してボタン外での解除を尊重し、`break` で通常コマンドの二重実行を防ぐ。マウスオーバーの案内は見出しの空き領域に配置し、入力欄のサイズやフォーカスを変えない。
 - `PageText.endpoints` は保存した文字列を改行で分割し、各行の矩形と照合する。`TextSelection` や既存のコメントは書き換えない。`tests/test_preview.py` で連結、改行維持、Undo、マウス操作の取り消しと案内を確認する。
+
+### 9.18 インライン数式の縦位置（v1.0.16）
+
+- 画面とPDFは数式の矩形を行の中央に置く。`texrender._document_source` では `$...$` だけをTeXで一度箱に組み、等号の中央を通る数式軸（`\fontdimen22\textfont2`）から上下端までの距離が等しくなるよう短い側の余白を増やす。これで添字の有無で基準線が動かない。独立数式の組版や本文との倍率は従来どおり。
+- `render_formula_image` は上下を同じ画素数にし、基準線を整数画素に合わせて描画する。`_AXIS_HEIGHT` は固定のComputer Modern 10ptの軸高2.5 TeX ptをPDF単位に換算した値。フォントやクラスの基本サイズを変える場合はこの値と `inline_scale` を見直す。発行PDFはベクトルのまま配置し、画素への丸めは行わない。
+- `tests/test_core.py` は7段階の画面倍率相当で先頭の `x` の上下端を比較する。発行PDFは両形式でベクトル式、等式、単独の文字を同じ行に並べ、`x` と下付きの `1` の基準線をそれぞれ比較し、コピー用の原文も照合する。
 
 ## 10. テストと確認手順
 

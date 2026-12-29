@@ -84,6 +84,23 @@ class TeXRenderingTests(unittest.TestCase):
         with self.assertRaises(texrender.TeXSyntaxError):
             texrender.parse_comment(r"$\input{secret}$")
 
+    def test_inline_x_pixels_align_with_and_without_scripts(self):
+        formulas = ("$x$", "$x_1=x_2-1$", r"$x^{\mathrm{T}}$", "$x_{i_j}$", "$x^{2^3}$")
+        with tempfile.TemporaryDirectory() as cache:
+            for dpi in (96, 120, 144, 168, 192, 216, 240):
+                scale = texrender.inline_scale(11 * dpi / 72)
+                with self.subTest(dpi=dpi):
+                    positions = []
+                    for source in formulas:
+                        image = texrender.render_formula_image(source, cache, scale=scale)
+                        self.assertEqual(image.height % 2, 0)
+                        # Inspect the first x only. Stop before its scripts.
+                        left = image.crop((0, 0, int(6.5 * scale), image.height))
+                        ink = left.convert("L").point(lambda v: 255 if v < 160 else 0)
+                        _, top, _, bottom = ink.getbbox()
+                        positions.append((top - image.height // 2, bottom - image.height // 2))
+                    self.assertEqual(len(set(positions)), 1, positions)
+
     def test_tectonic_renders_bm_mathbb_and_align(self):
         source = (
             "\\begin{align*}\n"
@@ -102,6 +119,35 @@ class TeXRenderingTests(unittest.TestCase):
 
 
 class ReportPdfTests(unittest.TestCase):
+    def test_inline_vector_equation_and_single_x_share_pdf_baselines(self):
+        formulas = [r"$\bm{x}=[x_1, x_2]^\mathrm{T}$", "$x_1=x_2-1$", "$x$",
+                    r"$\bm{x}=[x_1, x_2]$"]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "original.pdf"
+            with fitz.open() as doc:
+                doc.new_page()
+                doc.save(source)
+            record = ReviewRecord("sample", "sample", source.name)
+            text = "これは" + "と".join(formulas) + "です。"
+            record.comments.append(new_comment_pin(0, 100, 100, text))
+            for two_up in (True, False):
+                out = source.with_name(f"review-{two_up}.pdf")
+                with patch.object(texrender, "default_cache_dir", return_value=directory):
+                    generate_comment_pdf(record, str(source), str(out), "Test", two_up=two_up)
+                with fitz.open(out) as pdf:
+                    page = pdf[-1]
+                    spans = [s for b in page.get_text("dict")["blocks"]
+                             for line in b.get("lines", []) for s in line["spans"]]
+                    # Compare actual math glyph origins, excluding the literal
+                    # source, which is printed in a separate monospace block.
+                    for glyph, size, minimum in (("x", 11, 7), ("1", 7.7, 3)):
+                        ys = [s["origin"][1] for s in spans
+                              if glyph in s["text"] and abs(s["size"] - size) < 0.05]
+                        self.assertGreaterEqual(len(ys), minimum)
+                        self.assertLess(max(ys) - min(ys), 0.02)
+                    for formula in formulas:
+                        self.assertIn(formula, page.get_text())
+
     def test_pdf_inline_matches_body_but_align_and_subscripts_keep_tex_proportions(self):
         with tempfile.TemporaryDirectory() as directory:
             source_path = Path(directory) / "input.pdf"
