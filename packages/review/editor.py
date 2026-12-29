@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import re
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -12,6 +13,58 @@ from packages.review import style
 from packages.review.preview import COMMENT_SIZE, Part, PreviewRunner, insert_parts
 from packages.review.record import CommentPin, TextSelection
 from packages.review.tkinput import bind_ime_text, modal_while_visible
+
+
+def _join_original(text: str) -> str:
+    """Join PDF lines for insertion only. The stored line/rectangle pairs must stay intact."""
+    # A line end can hide a word space ("proposed\nmethod", "Fig.\n2").
+    # Keep existing spaces and hyphens, and never add spaces around Japanese.
+    def separator(match: re.Match[str]) -> str:
+        before = text[match.start() - 1] if match.start() else ""
+        after = text[match.end():match.end() + 1]
+        if not before or not after or not (before + after).isascii():
+            return ""
+        if (before.isalnum() or before in ".,:;!?%)]") and (after.isalnum() or after in "(["):
+            return " "
+        return ""
+
+    return re.sub(r"[\r\n]+", separator, text)
+
+
+def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: float) -> ttk.Button:
+    def insert(keep_breaks: bool = False) -> None:
+        value = original if keep_breaks else _join_original(original)
+        # Tk handles selection replacement and scrolling. Keep each insertion
+        # separate from adjacent typing in the editor's undo history.
+        source.edit_separator()
+        source.tk.call("tk::TextInsert", source, value)
+        source.edit_separator()
+        source.focus_set()
+
+    button = ttk.Button(parent, text="原文挿入", style="Small.TButton", command=insert)
+
+    def shift_release(_event) -> str:
+        # Match ttk's release rule: dragging out cancels the click. Consume the
+        # release so the default command cannot insert a second, joined copy.
+        if button.instate(("pressed", "!disabled")):
+            button.state(("!pressed",))
+            insert(keep_breaks=True)
+        return "break"
+
+    button.bind("<Shift-ButtonRelease-1>", shift_release)
+
+    # Use the spare space in the header so the hint never obscures the draft,
+    # takes focus or changes the layout of the resizable panes.
+    hint = ttk.Label(parent.master, text="改行を除去　Shift＋クリックで改行を残す",
+                     foreground=style.TEAL, font=(style.FAMILY, 9))
+
+    def show_hint(_event) -> None:
+        hint.place(in_=parent, anchor="e", x=-round(8 * scale), rely=0.5)
+
+    button.bind("<Enter>", show_hint)
+    button.bind("<Leave>", lambda _event: hint.place_forget())
+    button.bind("<Unmap>", lambda _event: hint.place_forget())
+    return button
 
 
 class _EditorPreview:
@@ -199,17 +252,8 @@ class CommentEditor:
         insert_buttons = ttk.Frame(editor)
         insert_buttons.grid(row=0, column=0, columnspan=2, sticky="e", padx=(4, 2), pady=(2, 4))
         if selection:
-            def insert_original() -> None:
-                # Use the full stored selection, not the abbreviated heading.
-                # Use Tk's typing behavior for replacement and scrolling, with
-                # a separate undo step even when inserted between two edits.
-                text_widget.edit_separator()
-                text_widget.tk.call("tk::TextInsert", text_widget, selection.text)
-                text_widget.edit_separator()
-                text_widget.focus_set()
-
-            ttk.Button(insert_buttons, text="原文挿入", style="Small.TButton",
-                       command=insert_original).pack(side="left", padx=(0, 6))
+            original = _original_button(insert_buttons, text_widget, selection.text, self.UI_SCALE)
+            original.pack(side="left", padx=(0, 6))
         ttk.Button(insert_buttons, text="align*挿入", style="Small.TButton",
                    command=insert_align_template).pack(side="left")
         source_scrollbar = ttk.Scrollbar(editor, orient="vertical", command=text_widget.yview)

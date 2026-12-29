@@ -14,7 +14,7 @@ import fitz
 from PIL import Image
 
 from packages.review import preview, texrender
-from packages.review.editor import CommentEditor
+from packages.review.editor import CommentEditor, _join_original
 from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
@@ -24,6 +24,24 @@ def inline_render(operation, *args):
     # Keep the fake images and the instrumented compiler local in tests of
     # Tk delivery. Real cross-process calls are exercised in test_pdfworker.
     return operation(*args)
+
+
+class OriginalTextTests(unittest.TestCase):
+    def test_join_lines_preserves_characters_and_word_boundaries(self):
+        cases = [
+            ("提案手法の\n有効性を\n検証した．", "提案手法の有効性を検証した．"),
+            ("結果は\nFig. 2.3\nに示す．", "結果はFig. 2.3に示す．"),
+            ("the proposed\nmethod", "the proposed method"),
+            ("Fig.\r\n2 shows A,\nB and C.", "Fig. 2 shows A, B and C."),
+            ("a non-\nnegative\nvalue", "a non-negative value"),
+            ("a  b\n c \nd", "a  b c d"),
+            ("改行なし　a  b 😀", "改行なし　a  b 😀"),
+            ("参考文献\n[1]\nの結果", "参考文献[1]の結果"),
+            ("\n複数\n\n行\r\n", "複数行"),
+        ]
+        for original, expected in cases:
+            with self.subTest(original=original):
+                self.assertEqual(_join_original(original), expected)
 
 
 class PreviewTests(unittest.TestCase):
@@ -193,7 +211,7 @@ class PreviewTests(unittest.TestCase):
         source.mark_set("insert", "1.2")
         buttons["原文挿入"].focus_force()
         buttons["原文挿入"].invoke()
-        expected = "案「" + original + "」です。"
+        expected = "案「" + original.replace("\n", "") + "」です。"
         self.assertEqual(editor.read_input(), (expected, "yellow"))
         self.assertEqual(source.get("insert", "end-1c"), "」です。")
         self.wait_for(lambda: output.get("1.0", "end-1c") == expected)
@@ -206,6 +224,48 @@ class PreviewTests(unittest.TestCase):
         source.edit_redo()
         self.assertEqual(editor.read_input()[0], expected)
         self.assertEqual(selection.text, original)
+
+    def test_shift_click_preserves_lines_once_and_next_click_joins(self):
+        self.first.selection.text = "原文は\nproposed\nmethod"
+        editor, source, output, buttons = self.open_editor(existing=self.first)
+        button = buttons["原文挿入"]
+        button.focus_force()
+        self.root.update()
+        source.tag_add("sel", "1.0", "end-1c")
+        button.event_generate("<Enter>", x=5, y=5)
+        for kind in ("ButtonPress", "ButtonRelease"):
+            button.event_generate(f"<Shift-{kind}-1>", x=5, y=5)
+        self.wait_for(lambda: output.get("1.0", "end-1c") == self.first.selection.text)
+        self.assertEqual(editor.read_input()[0], self.first.selection.text)
+        self.assertFalse(button.instate(("pressed",)))
+        self.assertIs(self.root.focus_get(), source)
+        source.edit_undo()
+        self.assertEqual(editor.read_input()[0], self.first.text)
+        source.mark_set("insert", "end-1c")
+        for kind in ("ButtonPress", "ButtonRelease"):
+            button.event_generate(f"<{kind}-1>", x=5, y=5)
+        self.assertEqual(editor.read_input()[0], self.first.text + "原文はproposed method")
+        self.assertEqual(self.first.selection.text, "原文は\nproposed\nmethod")
+
+    def test_original_hover_and_cancelled_shift_drag_are_non_editing(self):
+        editor, source, _, buttons = self.open_editor(selection=self.first.selection)
+        button = buttons["原文挿入"]
+        hint = next(w for w in source.master.winfo_children()
+                    if isinstance(w, ttk.Label) and "Shift" in w["text"])
+        source.focus_force()
+        button.event_generate("<Enter>", x=5, y=5)
+        self.root.update()
+        self.assertTrue(hint.winfo_ismapped())
+        self.assertIs(self.root.focus_get(), source)
+        self.assertLessEqual(hint.winfo_rootx() + hint.winfo_width(), button.winfo_rootx())
+        button.event_generate("<Shift-ButtonPress-1>", x=5, y=5)
+        button.event_generate("<Leave>", state=0x101)
+        button.event_generate("<Shift-ButtonRelease-1>", x=-5, y=-5)
+        self.root.update()
+        self.assertFalse(hint.winfo_ismapped())
+        self.assertEqual(editor.read_input()[0], "")
+        button.invoke()
+        self.assertEqual(editor.read_input()[0], self.first.selection.text)
 
     def test_insert_original_replaces_selected_comment_text_and_cancel_preserves_pin(self):
         editor, source, _, buttons = self.open_editor(existing=self.first)
