@@ -1,5 +1,6 @@
 """Exercise the hover delay, rich text rendering and cancellation in Tk."""
 
+import gc
 import sys
 from tempfile import TemporaryDirectory
 import threading
@@ -46,6 +47,9 @@ class OriginalTextTests(unittest.TestCase):
 
 class PreviewTests(unittest.TestCase):
     def setUp(self):
+        # A test per Tk root leaves cycles from the last window. Release
+        # them on the UI thread before the preview worker can run GC.
+        gc.collect()
         try:
             root = tk.Tk()
         except tk.TclError as exc:

@@ -4,17 +4,15 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はTeXソースをコピーできます。PDFフォームの保存に対応したビューアーでは、修正済みのチェックも残せます。
 
-[**Windows x64版をダウンロード（v1.0.17・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.17/ReviewPapers-v1.0.17-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.17)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.1.0・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.1.0/ReviewPapers-v1.1.0-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.0)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
 約16秒の操作例です。最後に、返却用PDFの左側にある「予想される」と、右側にある「予想した」への修正案を拡大して見せています。[手順と静止画を見る](#添削する方へ)
 
-※ 操作例の画像や動画には旧版の「編集」メニューが写っています。現在は「元に戻す」「やり直し」を直接押せます。
-
 ## Windowsで使い始める
 
-1. [v1.0.17のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.0.17) の **Assets** から、`ReviewPapers-v1.0.17-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.1.0のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.0) の **Assets** から、`ReviewPapers-v1.1.0-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -28,14 +26,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.0.17-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.1.0-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.0.17の変更点**　プレビューと発行PDFで、インライン数式が日本語の文章の中で浮いて見えないよう、本文と数式の基準線をそろえました。[更新履歴](UPDATE_NOTES.md)
+**v1.1.0の変更点**　起動画面でライトとダークを選べます。原稿の色はそのままに、操作欄をコンパクトにし、文字選択時のボタンやスクロールバーを大きくしました。[更新履歴](UPDATE_NOTES.md)
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
 
@@ -54,9 +52,19 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 **旧版からの移行**　これまでの `.rps` を **途中から再開** で開けます。元のファイルを残すには **Ctrl + Shift + S** で別名保存してください。
 
+### ライトとダークの切り替え
+
+ファイルを開く前に、起動画面で **ライト** または **ダーク** を押します。初回はライトです。次回からはこのPCで前回選んだ配色が使われます。
+
+<img src="docs/images/welcome.png" alt="ライトの起動画面。途中から再開の下で配色を選択。" width="300"> <img src="docs/images/welcome-dark.png" alt="ダークに切り替えた起動画面。" width="300">
+
+**原稿はどちらも元の色で表示します。** コメントの色や学生に渡すPDFも同じです。画面例では、同じ原稿の同じ位置を表示しています。
+
 ### 添削画面の例
 
 ![添削画面。原稿の文字に色と丸数字が付き、上部にコメント一覧、途中保存、コメント付きPDFの発行ボタンが並んでいる。](docs/images/review-workspace.png)
+
+![ダークの添削画面。上下の操作欄とスクロールバーの配色が変わり、原稿と指摘箇所は同じ色で表示される。](docs/images/review-dark.png)
 
 ①の黄色は置き換える語句、③のオレンジは式の位置、④の緑は「分離行列」への指摘です。丸数字にポインタを合わせると、コメントをその場で確認できます。
 
@@ -76,7 +84,7 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 数式を修正するときは、プレビューで式をクリックすると、入力欄の該当するTeX原文が選択されます。式の一部だけを直すには、選択された原文の中で修正したい位置をクリックします。
 
-ひな形の空行に1行目の式を入力し、行末に `\\` を付けて改行します。2行目を入力して少し待つと、プレビューが自動で更新されます。GIFの入力欄では、バックスラッシュ（`\`）が円記号（`¥`）に見えます。
+ひな形の空行に1行目の式を入力し、行末に `\\` を付けて改行します。2行目を入力して少し待つと、プレビューが自動で更新されます。ダークモードの操作例では、入力欄のバックスラッシュ（`\`）が円記号（`¥`）に見えます。
 
 ```tex
 観測ベクトルを $\bm{x}_{ij}=\bm{A}_i\bm{s}_{ij}$ と表します。
@@ -100,13 +108,13 @@ ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShell�
 
 **ReviewPapersのインストールは不要です。** 受け取ったPDFをAdobe Acrobat ReaderやMicrosoft Edgeなどで開きます。
 
-[**GIFと同じ添削結果のサンプルPDFをダウンロード（約4.2 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.0.0/ReviewPapers-sample.pdf)
+[**GIFと同じ添削結果のサンプルPDFをダウンロード（約5.9 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.1.0/ReviewPapers-sample.pdf)
 
-サンプルはv1.0.0の公開時に添付したものです。架空の原稿に6件のコメントを付けた、未チェックのPDFです。ダウンロードしたファイルを **Adobe Acrobat Reader** で開き、下のGIFのように右側のコメント①をクリックしてみてください。
+サンプルはv1.1.0で作成しました。架空の原稿に6件のコメントを付け、修正済みのチェックはすべて外してあります。ダウンロードしたファイルを **Adobe Acrobat Reader** で開き、下のGIFのように右側のコメント①をクリックしてみてください。
 
 ![Adobe Acrobat Readerで右のコメント①をクリックすると、原稿の「予想される」とコメントの①に赤い輪が付く。右端にチェックを入れ、②に移ると①のチェックは残る。](docs/images/reader-review.gif)
 
-Adobe Acrobat Readerでの操作例です。下段は、原稿の該当箇所、コメント、①のチェック欄を拡大しています。
+Adobe Acrobat Readerでの操作例です。下段は原稿の該当箇所、コメントの先頭、①のチェック欄の拡大です。
 
 1. **場所を探す**　右のコメント①をクリックすると、左右の①が赤い輪で囲まれます。Edgeなどで赤い輪が表示されない場合は、同じ番号を目印にしてください。
 2. **原稿を直す**　この例では、自分の原稿の「予想される」を「予想した」に書き換えます。数式はグレーの「TeXソース（コピー用）」欄からコピーできます。組版に必要なパッケージは原稿側でも読み込んでください。

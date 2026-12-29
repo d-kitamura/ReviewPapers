@@ -96,7 +96,8 @@ class ReviewApp:
         self.root = root
         root.title(APP_TITLE)
         self.UI_SCALE = detect_os_scale_factor()
-        style.setup(root, self.UI_SCALE)
+        self.dark = tk.BooleanVar(root, value=recovery.dark_mode(recovery_folder))
+        style.setup(root, self.UI_SCALE, dark=self.dark.get())
         width = min(self.px(1040), int(root.winfo_screenwidth() * 0.92))
         height = min(self.px(800), int(root.winfo_screenheight() * 0.86))
         root.geometry(f"{width}x{height}")
@@ -152,21 +153,37 @@ class ReviewApp:
         return round(value * self.UI_SCALE)
 
     def _welcome(self) -> None:
-        self.home = ttk.Frame(self.root, padding=(self.px(54), self.px(32)))
+        self.home = ttk.Frame(self.root, padding=(self.px(42), self.px(21)))
         self.home.place(relx=0.5, rely=0.5, anchor="center")
         style.paper_icon(self.home, self.UI_SCALE).pack()
-        ttk.Label(self.home, text=APP_NAME, font=("Segoe UI", 24, "bold")).pack(pady=(6, self.px(24)))
+        ttk.Label(self.home, text=APP_NAME, font=("Segoe UI", 24, "bold")).pack(pady=(6, self.px(15)))
         self.open_button = ttk.Button(self.home, text="PDFを開く", width=30,
                                       style="Primary.TButton", command=self._open)
         self.open_button.pack(fill="x")
         self.resume_button = ttk.Button(self.home, text="途中から再開", command=self._resume)
         self.resume_button.pack(fill="x", pady=(self.px(10), 0))
+        modes = ttk.Frame(self.home)
+        modes.pack(fill="x", pady=(self.px(16), 0))
+        for value, label in ((False, "ライト"), (True, "ダーク")):
+            ttk.Radiobutton(modes, text=label, value=value, variable=self.dark,
+                            style="Mode.TRadiobutton", command=self._change_theme,
+                            cursor="hand2").pack(side="left", expand=True, fill="x")
         self.status = ttk.Label(self.home, text=HOME_VERSION, style="Muted.TLabel", anchor="center")
-        self.status.pack(pady=(self.px(16), 0))
+        self.status.pack(pady=(self.px(10), 0))
         self.actions = [self.open_button, self.resume_button]
         self.root.bind("<Control-o>", lambda _: self._open())
         self.drop = WelcomeDrop(self.home, self._drop)
         self.open_button.focus_set()
+
+    def _change_theme(self) -> None:
+        dark = self.dark.get()
+        style.apply_theme(self.root, self.UI_SCALE, dark)
+        if self.backups.folder:
+            try:
+                recovery.set_dark_mode(self.backups.folder, dark)
+            except OSError:
+                messagebox.showwarning("配色の設定", "設定を保存できなかったため、今回だけ配色を変更します。",
+                                       parent=self.root)
 
     def offer_recovery(self) -> None:
         if self.project or self.busy:
@@ -300,7 +317,8 @@ class ReviewApp:
         self._refresh()
 
     def _workspace(self) -> None:
-        top = ttk.Frame(self.root, padding=(self.px(16), self.px(12)))
+        p = style.colors(self.root)
+        top = ttk.Frame(self.root, padding=(self.px(16), self.px(6)))
         top.pack(fill="x")
         top.columnconfigure(0, weight=1)
         title = ttk.Label(top, text=self.record.pdf_relpath, width=1, style="Heading.TLabel")
@@ -325,6 +343,7 @@ class ReviewApp:
         # Keep one-click publication. The adjacent menu changes only this
         # export, not the project or the next click on the primary button.
         options = ttk.Menubutton(toolbar, style="Publish.TMenubutton", width=0, takefocus=True)
+        style.publish_arrow(options, self.UI_SCALE)
         menu = tk.Menu(options, tearoff=False)
         menu.add_command(label="2アップ（左に原稿・右にコメント）", command=self._publish)
         menu.add_command(label="従来形式（原稿の次にコメント）",
@@ -348,14 +367,14 @@ class ReviewApp:
         top.bind("<Configure>", fit_toolbar)
         toolbar.bind("<Configure>", fit_toolbar)
         # Give a failed backup a full row, independent of the normal status.
-        self.backup_warning = tk.Label(top, bg="#FFF0D6", fg="#853500", anchor="w",
+        self.backup_warning = tk.Label(top, bg=p.warning_bg, fg=p.warning, anchor="w",
                                        justify="left", padx=8, pady=4, wraplength=self.px(540))
         self.backup_warning.grid(row=3, column=0, columnspan=2,
                                  sticky="ew", pady=(self.px(6), 0))
         self.backup_warning.bind("<Configure>", lambda e: e.widget.configure(wraplength=max(1, e.width - 24)))
         self.backup_warning.grid_remove()
 
-        footer = ttk.Frame(self.root, padding=(self.px(16), self.px(8)))
+        footer = ttk.Frame(self.root, padding=(self.px(16), self.px(5)))
         footer.pack(side="bottom", fill="x")
         for label, direction in [("‹", -1), ("›", 1)]:
             arrow = ttk.Button(footer, text=label, width=2, style="Small.TButton",
@@ -388,15 +407,16 @@ class ReviewApp:
         self.export_status.grid_remove()
         self._hint()
 
-        body = tk.Frame(self.root, background=style.CANVAS, padx=self.px(16), pady=self.px(10))
+        body = tk.Frame(self.root, background=p.canvas, padx=self.px(16), pady=self.px(10))
         self._body = body
         body.pack(fill="both", expand=True)
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
-        self.canvas = tk.Canvas(body, bg=style.CANVAS, highlightthickness=0, cursor="arrow")
+        self.canvas = tk.Canvas(body, bg=p.canvas, highlightthickness=0, cursor="arrow")
         self._preview = HoverPreview(self.canvas, self.UI_SCALE, self.editor.previews)
         self.root.bind("<FocusOut>", lambda _: self._preview.hide(), add="+")
-        self.vsb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
+        self.vsb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview,
+                                 style="Paper.Vertical.TScrollbar")
         self.hsb = ttk.Scrollbar(body, orient="horizontal", command=self.canvas.xview)
         # Use pixel increments so zooming does not snap to a 20-pixel scroll grid.
         self.canvas.configure(yscrollcommand=self._on_canvas_yscroll,
@@ -430,7 +450,8 @@ class ReviewApp:
         # A native Windows popup can replay the dismissing click to the canvas.
         # Keep this one-action menu inside Tk and own the entire outside press.
         self._selection_menu = ttk.Button(self.canvas, text="コメントをつける",
-                                          cursor="arrow", command=self._comment_selection)
+                                          style="Selection.Primary.TButton",
+                                          cursor="hand2", command=self._comment_selection)
         self._selection_menu.bind("<ButtonPress>", self._on_menu_press)
         self._selection_menu.bind("<Escape>", self._escape)
         self._selection_menu.bind("<Return>", lambda _: self._comment_selection())
@@ -566,8 +587,9 @@ class ReviewApp:
             status = f"保存済み　{self.work_path.name}"
         else:
             status = "新規の添削"
-        self.save_status.configure(text=status, foreground="#A04A0A"
-                                   if self.dirty or self.backups.failed else style.MUTED)
+        p = style.colors(self.root)
+        self.save_status.configure(text=status, foreground=p.warning
+                                   if self.dirty or self.backups.failed else p.muted)
 
     def _flow(self) -> SaveFlow:
         return SaveFlow(self.root, self.project, run=self._run, decide=self._decision,

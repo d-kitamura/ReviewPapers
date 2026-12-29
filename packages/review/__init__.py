@@ -3,7 +3,7 @@
 from pathlib import Path
 
 # Keep the app version independent of the .rps format and TeX cache versions.
-__version__ = "1.0.17"
+__version__ = "1.1.0"
 APP_NAME = "ReviewPapers"
 APP_TITLE = f"{APP_NAME} v{__version__}"
 APP_ICON = Path(__file__).with_name(f"{APP_NAME}.ico")

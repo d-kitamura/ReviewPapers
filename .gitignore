@@ -26,6 +26,9 @@ review_results/
 !/docs/images/review-editor.png
 !/docs/images/review-example.png
 !/docs/images/welcome.png
+!/docs/images/welcome-dark.png
+!/docs/images/review-dark.png
+!/docs/images/list-dark.png
 !/docs/images/search.png
 .review_root
 fixtures/dev_root/

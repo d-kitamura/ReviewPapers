@@ -12,7 +12,7 @@ from packages.review.reportpdf import FormulaIssue, number_label
 def _show(dialog: tk.Toplevel, focus: tk.Widget) -> None:
     parent = dialog.master
     dialog.transient(parent)
-    dialog.configure(bg=style.PAPER)
+    dialog.configure(bg=style.colors(dialog).panel)
     dialog.bind("<Escape>", lambda _: dialog.destroy())
     modal_while_visible(dialog, focus)
     dialog.update_idletasks()
@@ -129,7 +129,7 @@ def check_math(root: tk.Tk, issues: list[FormulaIssue]) -> tuple[str, str | None
     panel = ttk.Frame(frame)
     panel.grid(row=3, column=0, columnspan=2, sticky="ew", pady=12)
     detail = tk.Text(panel, wrap="char", width=56, height=4, relief="flat", padx=7, pady=5,
-                     background=style.DESK, foreground=style.INK, font=(style.FAMILY, 10))
+                     background=style.colors(panel).desk, foreground=style.colors(panel).ink, font=(style.FAMILY, 10))
     bar = ttk.Scrollbar(panel, command=detail.yview)
     bar.pack(side="right", fill="y")
     detail.configure(yscrollcommand=bar.set)

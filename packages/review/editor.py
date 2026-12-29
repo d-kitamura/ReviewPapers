@@ -56,7 +56,7 @@ def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: f
     # Use the spare space in the header so the hint never obscures the draft,
     # takes focus or changes the layout of the resizable panes.
     hint = ttk.Label(parent.master, text="改行を除去　Shift＋クリックで改行を残す",
-                     foreground=style.TEAL, font=(style.FAMILY, 9))
+                     foreground=style.colors(parent).accent, font=(style.FAMILY, 9))
 
     def show_hint(_event) -> None:
         hint.place(in_=parent, anchor="e", x=-round(8 * scale), rely=0.5)
@@ -195,7 +195,8 @@ class CommentEditor:
         if self.resume_if_open():
             return
         dialog = tk.Toplevel(self.root)
-        dialog.configure(bg=style.PAPER)
+        p = style.colors(dialog)
+        dialog.configure(bg=p.panel)
         dialog.title("コメントを追加" if existing is None else "コメント編集")
         dialog.transient(self.root)
         dialog.resizable(True, True)
@@ -229,8 +230,8 @@ class CommentEditor:
         ttk.Label(editor, text="入力", font=(style.FAMILY, 10, "bold")).grid(
             row=0, column=0, sticky="w")
         text_options = dict(wrap="word", padx=12, pady=10, height=6, bd=0,
-                            font=(style.FAMILY, COMMENT_SIZE), foreground=style.INK, highlightthickness=1,
-                            highlightbackground=style.LINE, highlightcolor=style.TEAL)
+                            font=(style.FAMILY, COMMENT_SIZE), background=p.field, foreground=p.ink, highlightthickness=1,
+                            highlightbackground=p.line, highlightcolor=p.accent)
         editor.rowconfigure(1, weight=1)
         editor.columnconfigure(0, weight=1)
         text_widget = tk.Text(editor, undo=True, **text_options)
@@ -267,7 +268,7 @@ class CommentEditor:
         ttk.Label(preview_frame, text="プレビュー", font=(style.FAMILY, 10, "bold")).grid(
             row=0, column=0, sticky="w", pady=(0, 6))
         preview_widget = tk.Text(preview_frame, state="disabled", cursor="arrow", **text_options)
-        preview_widget.tag_configure("error", foreground="#b00020")
+        preview_widget.tag_configure("error", foreground=p.error)
         preview_scrollbar = ttk.Scrollbar(
             preview_frame, orient="vertical", command=preview_widget.yview)
         preview_widget.configure(yscrollcommand=preview_scrollbar.set)
@@ -294,7 +295,7 @@ class CommentEditor:
         preview_status = ttk.Label(
             dialog,
             text="$...$、\\begin{align}...\\end{align}、align* に対応します。",
-            foreground="#555555",
+            foreground=p.muted,
         )
         preview_status.grid(row=3, column=0, sticky="w", padx=pad, pady=(4, 0))
         buttons = ttk.Frame(dialog)

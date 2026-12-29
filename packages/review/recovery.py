@@ -27,6 +27,22 @@ def local_folder() -> Path:
     return (Path(base) if base else Path.home() / ".cache") / "ReviewPapers" / "recovery"
 
 
+def dark_mode(folder: Path | None) -> bool:
+    """Local preference only. Never include display settings in a work file."""
+    if folder is None:
+        return False
+    try:
+        return (folder / "appearance.txt").read_bytes() == b"dark"
+    except OSError:
+        return False
+
+
+def set_dark_mode(folder: Path, dark: bool) -> None:
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with _atomic_output(folder / "appearance.txt") as tmp:
+        tmp.write_bytes(b"dark" if dark else b"light")
+
+
 def minutes(folder: Path) -> int:
     try:
         value = int((folder / "interval.txt").read_text(encoding="ascii"))

@@ -19,7 +19,7 @@ class CommentList:
         self.window = window = tk.Toplevel(root)
         self.window.withdraw()
         window.transient(root)
-        window.configure(bg=style.PAPER)
+        window.configure(bg=style.colors(window).panel)
         window.title("コメント一覧")
         window.geometry(f"{int(650 * scale)}x{int(480 * scale)}")
         window.protocol("WM_DELETE_WINDOW", window.withdraw)

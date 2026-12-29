@@ -15,7 +15,7 @@ from packages.review.tkinput import bind_ime_text
 from packages.review.search import Match, Source, find_all
 
 
-SCOPES = ("本文とコメント", "PDF本文", "コメント")
+SCOPES = ("本文とコメント", "本文", "コメント")
 
 
 @dataclass(frozen=True)
@@ -72,10 +72,11 @@ class SearchBar(ttk.Frame):
         detail = ttk.Frame(self)
         detail.grid(row=1, column=0, columnspan=6, sticky="ew", pady=(px(4), 0))
         detail.columnconfigure(1, weight=1)
-        self.location = ttk.Label(detail, foreground=style.TEAL)
+        p = style.colors(detail)
+        self.location = ttk.Label(detail, foreground=p.accent)
         self.location.grid(row=0, column=0, sticky="w")
         self.snippet = tk.Text(detail, height=1, width=1, borderwidth=0, highlightthickness=0,
-                               wrap="none", bg=style.PAPER, fg=style.INK, state="disabled",
+                               wrap="none", bg=p.panel, fg=p.ink, state="disabled",
                                font=(style.FAMILY, 10), takefocus=False, exportselection=False)
         self.snippet.tag_configure("match", foreground="#103D63", background="#A8DEFF")
         self.snippet.grid(row=0, column=1, sticky="ew", padx=px(8))
@@ -236,7 +237,7 @@ class SearchBar(ttk.Frame):
         source = hit.source
         self.count.configure(text=f"{self.index + 1} / {len(self.hits)}")
         if source.pin_id is None:
-            kind = "PDF本文"
+            kind = "本文"
             self.edit.grid_remove()
         else:
             kind = f"コメント {source.number}"

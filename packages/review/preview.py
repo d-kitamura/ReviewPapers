@@ -9,7 +9,7 @@ import threading
 import tkinter as tk
 from tkinter import font
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageOps, ImageTk
 
 from packages.review import pdfworker, style, texrender
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
@@ -108,6 +108,11 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
                 baseline = round(part.baseline * image.height / part.image.height)
                 image = _shift_inline(image, body_baseline - baseline,
                                       metrics["linespace"] - 2 * _IMAGE_PAD_Y)
+            # Only the preview copy is recolored. Never change cached TeX,
+            # manuscript pixels, or the vector formulas sent to the PDF.
+            palette = style.colors(widget)
+            if palette is style.DARK:
+                image = ImageOps.colorize(image.convert("L"), palette.ink, palette.field)
             photo = ImageTk.PhotoImage(image, master=widget)
             photos.append(photo)
             if segment.kind == "display_math":
@@ -280,8 +285,9 @@ class HoverPreview:
         if room < px(68) or cw < px(130):
             self.hide()
             return
-        box = self._box = tk.Frame(canvas, bg="white", highlightthickness=1,
-                                   highlightbackground="#AABBC2", takefocus=False)
+        p = style.colors(canvas)
+        box = self._box = tk.Frame(canvas, bg=p.field, highlightthickness=1,
+                                   highlightbackground=p.line, takefocus=False)
         accent = COLORS[self.pin.color][1]
         tk.Frame(box, bg=accent, width=px(4)).pack(side="left", fill="y")
         hint = "クリックで編集"
@@ -290,14 +296,14 @@ class HoverPreview:
         elif canvas.find_withtag("grip"):
             hint += "　青いつまみで範囲を調整"
         caption = tk.Label(box, text="数式を準備中…" if pending else hint,
-                           bg="white", fg=style.MUTED, anchor="w",
+                           bg=p.field, fg=p.muted, anchor="w",
                            font=(style.FAMILY, 9), padx=0, pady=0)
         caption.pack(side="bottom", fill="x", padx=pad, pady=(0, pad))
         face = font.Font(root=canvas, family=style.FAMILY, size=COMMENT_SIZE)
         width = min(cw - 10, px(430), max(caption.winfo_reqwidth() + 3 * pad, px(170), max(
             (face.measure(line[:80]) for line in text.splitlines()[:12]), default=0
         ) + 3 * pad, px(340) if parts or pending else 0))
-        body = tk.Text(box, bg="white", fg=style.INK, bd=0, highlightthickness=0,
+        body = tk.Text(box, bg=p.field, fg=p.ink, bd=0, highlightthickness=0,
                        wrap="char", takefocus=False, font=(style.FAMILY, COMMENT_SIZE), width=1, height=1,
                        padx=0, pady=0, spacing3=px(2))
         body.pack(fill="both", expand=True, padx=pad, pady=(pad, px(5)))
