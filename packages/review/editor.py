@@ -6,11 +6,10 @@ from collections.abc import Callable
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from PIL import ImageTk
-
 from packages.review import style
 from packages.review.originalview import OriginalText
-from packages.review.preview import COMMENT_SIZE, Part, PreviewRunner, insert_parts
+from packages.review.editorpreview import EditorPreview
+from packages.review.preview import COMMENT_SIZE, PreviewRunner
 from packages.review.record import CommentPin, TextSelection
 from packages.review.selection import join_original
 from packages.review.tkinput import bind_ime_text, modal_while_visible
@@ -63,142 +62,18 @@ def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: f
     return button
 
 
-class _EditorPreview:
-    """One editor's visible content, scroll anchor and active formula links."""
-
-    def __init__(self, source: tk.Text, view: tk.Text, status: ttk.Label):
-        self.source = source
-        self.view = view
-        self.status = status
-        self.photos: list[ImageTk.PhotoImage] = []
-        self.ranges: dict[str, tuple[int, int]] = {}
-        self.has_content = False
-        self._parts: list[Part] = []
-        self._width = 0
-        self._widest = 0
-        self._resize_id: str | None = None
-        view.bind("<Configure>", self._resize)
-        view.bind("<Destroy>", self._cancel_resize)
-        view.bind("<Enter>", self._hover)
-        view.bind("<Motion>", self._hover)
-        view.bind("<Button-1>", self._select_formula)
-
-    def _cancel_resize(self, _event=None) -> None:
-        if self._resize_id is not None:
-            self.view.after_cancel(self._resize_id)
-            self._resize_id = None
-
-    def _resize(self, event: tk.Event) -> None:
-        if not self._parts or event.width <= 1:
-            return
-        self._cancel_resize()
-        # Rescale only when the fitted image size changes. A sash drag or
-        # a wider pane containing only short equations needs no redraw.
-        width = max(1, event.width - 36)
-        if min(width, self._widest) != min(self._width, self._widest):
-            self._resize_id = self.view.after(60, self._refit)
-
-    def _refit(self) -> None:
-        self._resize_id = None
-        if self._parts and self.view.winfo_width() > 1:
-            self.show(self._parts, None)
-
-    def updating(self) -> None:
-        # Keep the old images visible, but never use their stale source offsets.
-        self._cancel_resize()
-        self._parts = []
-        self.ranges.clear()
-        self.view.configure(cursor="arrow")
-        self.status.configure(text="プレビューを更新中…")
-
-    def _formula_at(self, event: tk.Event) -> tuple[int, int] | None:
-        if not self.ranges or self.source.edit_modified():
-            return None
-        index = self.view.index(f"@{event.x},{event.y}")
-        span = self.ranges.get(index)
-        # Tk returns the nearest index even beyond the end of a short line.
-        box = self.view.bbox(index) if span else None
-        if box:
-            x, y, width, height = box
-            if x <= event.x < x + width and y <= event.y < y + height:
-                return span
-        return None
-
-    def _hover(self, event: tk.Event) -> None:
-        cursor = "hand2" if self._formula_at(event) else "arrow"
-        if self.view["cursor"] != cursor:
-            self.view.configure(cursor=cursor)
-
-    def _select_formula(self, event: tk.Event) -> str | None:
-        span = self._formula_at(event)
-        if span is None:
-            return None
-        # Use character motion, not a column number: Tk 8.6 column numbers
-        # can count a non-BMP character twice. Include the TeX delimiters.
-        first, last = (self.source.index(f"1.0+{offset}c") for offset in span)
-        self.source.tag_remove("sel", "1.0", "end")
-        self.source.tag_add("sel", first, last)
-        self.source.mark_set("insert", last)
-        self.source.see(f"{last}-1c")
-        self.source.see(first)
-        self.source.focus_set()
-        return "break"
-
-    def show(self, parts: list[Part], error: str | None) -> None:
-        if self.source.edit_modified():
-            return  # The edit notification may still be waiting in Tk's queue.
-        self._cancel_resize()
-        view = self.view
-        # Retain the original PIL images only while these links are valid.
-        # Never resample a previously reduced bitmap or submit TeX on resize.
-        self._widest = max((p.image.width for p in parts if p.image is not None), default=0)
-        self._parts = parts if self._widest and not error else []
-        self._width = max(1, view.winfo_width() - 36)
-        # Sample just before replacing the content. The user may scroll
-        # during typesetting. A fraction would drift when more lines arrive.
-        follow_end = False
-        if self.has_content and view.dlineinfo("end-1c"):
-            # Tk estimates wrapped heights lazily. Only synchronise if the
-            # last line is visible and could be at the bottom of the pane.
-            view.tk.call(view, "count", "-update", "-ypixels", "1.0", "end")
-            follow_end = view.yview()[1] == 1.0
-        top = view.index("@0,0")
-        line = view.dlineinfo(top)
-        inset = sum(view.winfo_pixels(view[key]) for key in ("pady", "bd", "highlightthickness"))
-        clipped = max(0, inset - line[1]) if line else 0
-
-        view.configure(state="normal")
-        view.delete("1.0", "end")
-        self.photos.clear()
-        self.ranges.clear()
-        if error:
-            view.insert("end", "TeXエラー:\n" + error, "error")
-            self.status.configure(text="TeXエラーがあります。原文はそのまま保存できます。")
-        elif not parts:
-            view.insert("end", "コメントを入力すると、ここに表示結果が出ます。")
-            self.status.configure(text="数式は $...$、align、align* に対応しています。")
-        else:
-            self.photos = insert_parts(view, parts, self._width,
-                                       source_ranges=self.ranges)
-            errors = sum(part.error is not None for part in parts)
-            if any(part.environment_error for part in parts):
-                self.status.configure(text="数式の処理環境をご確認ください。原文はそのまま保存できます。")
-            elif errors:
-                self.status.configure(text=f"TeXエラー {errors}件（原文は保存可能）")
-            elif self.photos:
-                self.status.configure(text=f"プレビュー更新済み（数式 {len(self.photos)}件）　数式をクリックして原文を選択")
-            else:
-                self.status.configure(text="数式は $...$、align、align* に対応しています。")
-        view.configure(state="disabled")
-        if self.has_content and parts:
-            if follow_end:
-                view.yview("end")
-                view.tk.call(view, "count", "-update", "-ypixels", "1.0", "end")
-            else:
-                view.yview(top)
-                if clipped:
-                    view.yview_scroll(clipped, "pixels")
-        self.has_content = bool(parts)
+def _insert_align(text_widget: tk.Text, schedule_preview: Callable) -> None:
+    prefix = "\\begin{align*}\n"
+    template = prefix + "\n\\end{align*}"
+    insertion_index = text_widget.index("insert")
+    text_widget.edit_separator()
+    text_widget.insert(insertion_index, template)
+    text_widget.edit_separator()
+    text_widget.mark_set(
+        "insert", f"{insertion_index}+{len(prefix)}c")
+    text_widget.see("insert")
+    text_widget.focus_set()
+    schedule_preview()
 
 
 class CommentEditor:
@@ -221,16 +96,11 @@ class CommentEditor:
         self._active.lift()
         return True
 
-    def open(self, page: int, existing: CommentPin | None, selection: TextSelection | None,
-             color: str, commit: Callable[[str, str], None], remove: Callable[[], None], *,
-             draft: CommentPin | None = None, on_close: Callable[[], None] | None = None,
-             on_color: Callable[[str], None] | None = None) -> None:
-        if self.resume_if_open():
-            return
+    def _window(self, *, editing: bool) -> tk.Toplevel:
         dialog = tk.Toplevel(self.root)
         p = style.colors(dialog)
         dialog.configure(bg=p.panel)
-        dialog.title("コメントを追加" if existing is None else "コメント編集")
+        dialog.title("コメントを追加" if not editing else "コメント編集")
         dialog.transient(self.root)
         dialog.resizable(True, True)
         dialog.minsize(int(560 * self.UI_SCALE), int(420 * self.UI_SCALE))
@@ -243,9 +113,10 @@ class CommentEditor:
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(2, weight=1)
 
-        if existing:
-            selection = existing.selection
-        pad = round(18 * self.UI_SCALE)
+        return dialog
+
+    def _heading(self, dialog: tk.Toplevel, page: int, selection: TextSelection | None,
+                 color: str, pad: int) -> tk.StringVar:
         if selection:
             heading = OriginalText(dialog, self.UI_SCALE)
             heading.set_text(selection.text, f"{page + 1} ページ　指摘箇所")
@@ -253,10 +124,15 @@ class CommentEditor:
             heading = ttk.Label(dialog, text=f"{page + 1} ページ　・　位置へのコメント",
                                 width=1, style="Heading.TLabel")
         heading.grid(row=0, column=0, sticky="ew", padx=pad, pady=(pad, 8))
-        initial = draft or existing
-        selected = tk.StringVar(dialog, value=initial.color if initial else color)
+        selected = tk.StringVar(dialog, value=color)
         style.color_picker(dialog, selected, self.UI_SCALE).grid(
             row=1, column=0, sticky="w", padx=pad, pady=(0, 8))
+        return selected
+
+    def _panes(self, dialog: tk.Toplevel, selection: TextSelection | None,
+               initial: CommentPin | None, pad: int) -> tuple[ttk.Panedwindow, tk.Text, ttk.Label]:
+        """Keep source, wrap mode and preview tied to this one dialog."""
+        p = style.colors(dialog)
         panes = ttk.Panedwindow(dialog, orient="vertical")
         panes.grid(row=2, column=0, sticky="nsew", padx=pad)
 
@@ -271,19 +147,6 @@ class CommentEditor:
         text_widget = tk.Text(editor, undo=True, **text_options)
         bind_ime_text(text_widget)
 
-        def insert_align_template() -> None:
-            prefix = "\\begin{align*}\n"
-            template = prefix + "\n\\end{align*}"
-            insertion_index = text_widget.index("insert")
-            text_widget.edit_separator()
-            text_widget.insert(insertion_index, template)
-            text_widget.edit_separator()
-            text_widget.mark_set(
-                "insert", f"{insertion_index}+{len(prefix)}c")
-            text_widget.see("insert")
-            text_widget.focus_set()
-            schedule_preview()
-
         insert_buttons = ttk.Frame(editor)
         insert_buttons.grid(row=0, column=0, columnspan=2, sticky="e", padx=(4, 2), pady=(2, 4))
         wrap = ttk.Combobox(insert_buttons, state="readonly", values=tuple(_WRAP_MODES),
@@ -293,8 +156,8 @@ class CommentEditor:
         if selection:
             original = _original_button(insert_buttons, text_widget, selection.text, self.UI_SCALE)
             original.pack(side="left", padx=(0, 6))
-        ttk.Button(insert_buttons, text="align*挿入", style="Small.TButton",
-                   command=insert_align_template).pack(side="left")
+        align = ttk.Button(insert_buttons, text="align*挿入", style="Small.TButton")
+        align.pack(side="left")
         source_scrollbar = ttk.Scrollbar(editor, orient="vertical", command=text_widget.yview)
         text_widget.configure(yscrollcommand=source_scrollbar.set)
         text_widget.grid(row=1, column=0, sticky="nsew")
@@ -328,7 +191,6 @@ class CommentEditor:
             text_widget.insert("1.0", initial.text)
             # Undo in this window must stop at the initial or recovered text.
             text_widget.edit_reset()
-        self.read_input = lambda: (text_widget.get("1.0", "end-1c"), selected.get())
 
         preview_status = ttk.Label(
             dialog,
@@ -336,10 +198,7 @@ class CommentEditor:
             foreground=p.muted,
         )
         preview_status.grid(row=3, column=0, sticky="w", padx=pad, pady=(4, 0))
-        buttons = ttk.Frame(dialog)
-        buttons.grid(row=4, column=0, sticky="ew", padx=pad, pady=(8, pad))
-
-        preview = _EditorPreview(text_widget, preview_widget, preview_status)
+        preview = EditorPreview(text_widget, preview_widget, preview_status)
 
         def schedule_preview(event=None, *, delay: int = 450) -> None:
             if event is not None and not text_widget.edit_modified():
@@ -348,6 +207,43 @@ class CommentEditor:
             source = text_widget.get("1.0", "end-1c")
             preview.updating()
             self.previews.request(dialog, source, 2.5 * self.UI_SCALE, preview.show, delay=delay)
+
+        def change_wrap(_event) -> None:
+            # Reflow in place. Reinserting the draft or rebuilding the preview
+            # would disturb undo, the current selection and formula links.
+            self._wrap_label = wrap.get()
+            for pane in (text_widget, preview_widget):
+                pane.configure(wrap=_WRAP_MODES[self._wrap_label])
+            wrap.selection_clear()
+            text_widget.see("insert")
+            text_widget.focus_set()
+
+        align.configure(command=lambda: _insert_align(text_widget, schedule_preview))
+        wrap.bind("<<ComboboxSelected>>", change_wrap)
+        ttk.Button(preview_frame, text="再表示", command=lambda: schedule_preview(delay=0),
+                   style="Small.TButton").grid(row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
+        text_widget.bind("<<Modified>>", schedule_preview)
+        dialog.bind("<Destroy>", lambda e: self.previews.cancel(dialog) if e.widget is dialog else None)
+        schedule_preview(delay=100)
+        return panes, text_widget, preview_status
+
+    def open(self, page: int, existing: CommentPin | None, selection: TextSelection | None,
+             color: str, commit: Callable[[str, str], None], remove: Callable[[], None], *,
+             draft: CommentPin | None = None, on_close: Callable[[], None] | None = None,
+             on_color: Callable[[str], None] | None = None) -> None:
+        """Own the draft until confirmation, deletion or explicit cancellation."""
+        if self.resume_if_open():
+            return
+        dialog = self._window(editing=existing is not None)
+        selection = existing.selection if existing else selection
+        initial = draft or existing
+        pad = round(18 * self.UI_SCALE)
+        selected = self._heading(dialog, page, selection, initial.color if initial else color, pad)
+        panes, text_widget, preview_status = self._panes(dialog, selection, initial, pad)
+        self.read_input = lambda: (text_widget.get("1.0", "end-1c"), selected.get())
+
+        buttons = ttk.Frame(dialog)
+        buttons.grid(row=4, column=0, sticky="ew", padx=pad, pady=(8, pad))
 
         # The canvas follows the radio variable for mouse and keyboard changes.
         # Never commit a color until the user confirms the comment.
@@ -393,26 +289,10 @@ class CommentEditor:
         ttk.Label(buttons, text="Ctrl + Enter で確定", style="Muted.TLabel").pack(
             side="right", padx=6)
 
-        def change_wrap(_event) -> None:
-            # Reflow in place. Reinserting the draft or rebuilding the preview
-            # would disturb undo, the current selection and formula links.
-            self._wrap_label = wrap.get()
-            for pane in (text_widget, preview_widget):
-                pane.configure(wrap=_WRAP_MODES[self._wrap_label])
-            wrap.selection_clear()
-            text_widget.see("insert")
-            text_widget.focus_set()
-
-        wrap.bind("<<ComboboxSelected>>", change_wrap)
-        ttk.Button(preview_frame, text="再表示", command=lambda: schedule_preview(delay=0),
-                   style="Small.TButton").grid(row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
         dialog.protocol("WM_DELETE_WINDOW", close_dialog)
         # Esc is next to the Japanese IME toggle. Never discard a draft
         # on that keystroke, regardless of which editor control has focus.
         dialog.bind("<Escape>", lambda _event: "break")
         text_widget.bind("<Control-Return>", lambda _event: (save(), "break")[1])
-        text_widget.bind("<<Modified>>", schedule_preview)
-        dialog.bind("<Destroy>", lambda e: self.previews.cancel(dialog) if e.widget is dialog else None)
-        schedule_preview(delay=100)
         self._active = dialog
         modal_while_visible(dialog, text_widget)
