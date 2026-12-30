@@ -130,6 +130,16 @@ class FindBarTests(unittest.TestCase):
             time.sleep(0.01)
         self.fail("search or layout did not finish")
 
+    def test_search_failure_keeps_private_diagnostics_out_of_the_bar(self):
+        with patch("packages.review.searchbar.find_all", side_effect=RuntimeError("PRIVATE")):
+            self.bar.query.set("信号")
+            self.bar.step(1)
+            self.wait(lambda: self.bar._timer is None)
+        self.assertIn("検索できません", self.bar.location["text"])
+        self.assertNotIn("PRIVATE", self.bar.snippet.get("1.0", "end"))
+        self.run_query("比較")
+        self.assertTrue(self.bar.hits)
+
     def run_query(self, query, scope=0):
         bar = self.bar
         bar.scope.current(scope)

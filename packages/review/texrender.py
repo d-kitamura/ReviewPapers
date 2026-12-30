@@ -29,7 +29,7 @@ from typing import Literal
 import fitz
 from PIL import Image
 
-from packages.review.cancellation import checkpoint
+from packages.review.cancellation import ExportCancelled, checkpoint
 from packages.review.errors import UserError, space_error
 
 SegmentKind = Literal["text", "inline_math", "display_math"]
@@ -324,41 +324,59 @@ def _run_compiler(command: list[str], environment: dict[str, str] | None, tex_pa
         if re.search(r"permission denied|access is denied|os error (?:5|13)\b|アクセスが拒否",
                      diagnostics, re.I):
             raise TeXEnvironmentError("数式処理に必要なファイルの読み書き権限をご確認ください。")
-        details = (completed.stderr or completed.stdout or "不明なTeXエラー").strip()
-        details = "\n".join(details.splitlines()[-8:])
-        raise TeXRenderError(details)
+        if re.search(r"(?:find|locate|determine) standard directories|standard directories for platform",
+                     diagnostics, re.I):
+            raise TeXEnvironmentError(
+                "数式処理に必要な標準フォルダーが見つかりません。"
+                "ユーザーの保存先設定とアクセス権を確認し、もう一度お試しください。")
+        if completed.returncode <= 0 or not diagnostics.strip():
+            raise TeXEnvironmentError("数式処理が完了しませんでした。もう一度お試しください。")
+        # Do not expose raw compiler output, which can include local paths.
+        for diagnostic, hint in (("undefined control sequence", "未定義のTeXコマンドがあります。"),
+                                 ("missing }", "閉じ波括弧 } が不足しています。"),
+                                 ("missing $", "数式の開始と終了を確認してください。"),
+                                 ("double subscript", "下付き文字が重複しています。"),
+                                 ("double superscript", "上付き文字が重複しています。")):
+            if diagnostic in diagnostics.lower():
+                raise TeXRenderError(hint)
+        raise TeXRenderError("数式を組版できません。コマンドと括弧の対応を確認してください。")
     # A successful process exit does not guarantee a complete formula.
     diagnostics = (completed.stderr or "") + "\n" + (completed.stdout or "")
     if re.search(r"missing character:|there is no .+ in font ", diagnostics, re.I):
         raise TeXRenderError("数式に表示できない文字があります。TeXコマンドに置き換えてください。")
 
 
-def _required_width(path: Path, display: bool) -> int | None:
-    """Check paint commands, including glyphs outside the visible page.
-
-    Numbered align may retain the default text width even when its row is
-    wider. Leave room on both sides for the tag and let amsmath place it.
-    A second failure goes through the normal edit / show source decision.
-    """
-    with fitz.open(path) as doc:
-        if len(doc) != 1:
-            raise TeXRenderError("数式レンダラーが複数ページを生成しました。")
-        if not display:
-            return None
-        page = doc[0]
-        ink = fitz.Rect()
-        for kind, bounds in page.get_bboxlog():
-            if kind != "ignore-text":
-                ink |= fitz.Rect(bounds)
-        if ink.is_empty:
-            raise TeXRenderError("数式の表示内容が空です。")
-        # The bbox log adds a 1pt text margin. Keep the standalone border
-        # as a guard against ink crossing the edge after rounding.
-        if ink.x0 < 0 or ink.y0 < 0 or ink.y1 > page.rect.height:
-            raise TeXRenderError("数式の一部が表示範囲を超えています。式を分割してください。")
-        if ink.x1 > page.rect.width:
-            return int(ink.x1) + 60
+def _required_width(page: fitz.Page, ink: fitz.Rect) -> int | None:
+    # Numbered align can retain the default width even with longer rows.
+    # Keep room for the number when amsmath lays out the second pass.
+    if ink.x0 < 0 or ink.y0 < 0 or ink.y1 > page.rect.height:
+        raise TeXRenderError("数式の一部が表示範囲を超えています。式を分割してください。")
+    if ink.x1 > page.rect.width:
+        return int(ink.x1) + 60
     return None
+
+
+def _inspect_formula(path: Path, display: bool) -> tuple[float, float, int | None]:
+    """Apply the same acceptance criteria to compiler output and older cache hits."""
+    try:
+        with fitz.open(path) as doc:
+            if not doc.is_pdf or doc.needs_pass or doc.is_repaired or len(doc) != 1:
+                raise TeXEnvironmentError("数式の出力が正常な1ページのPDFではありません。再度お試しください。")
+            page = doc[0]
+            rect = page.rect
+            if rect.is_empty or rect.is_infinite or not all(map(math.isfinite, rect)):
+                raise TeXEnvironmentError("数式の用紙サイズが不正です。もう一度お試しください。")
+            ink = fitz.Rect()
+            for kind, bounds in page.get_bboxlog():
+                if kind != "ignore-text":
+                    ink |= fitz.Rect(bounds)
+            if ink.is_empty:
+                raise TeXRenderError("数式の表示内容が空です。")
+            return rect.width, rect.height, _required_width(page, ink) if display else None
+    except (TeXRenderError, OSError, MemoryError, ExportCancelled):
+        raise
+    except Exception as exc:
+        raise TeXEnvironmentError("数式の出力を読み取れません。もう一度お試しください。") from exc
 
 
 def render_formula(source: str, cache_dir: str | None = None,
@@ -376,50 +394,44 @@ def render_formula(source: str, cache_dir: str | None = None,
     digest = hashlib.sha256((version + "\0" + source).encode("utf-8")).hexdigest()
     cached_pdf = cache / f"{digest}.pdf"
 
-    if not cached_pdf.exists():
-        with tempfile.TemporaryDirectory(prefix="reviewpapers-tex-") as temporary:
-            temporary_path = Path(temporary)
-            tex_path = temporary_path / "formula.tex"
-            output_dir = temporary_path / "out"
-            output_dir.mkdir()
-            generated_pdf = output_dir / "formula.pdf"
-            command, environment = _compiler(cache)
-            width = None
-            for _ in range(2):
-                generated_pdf.unlink(missing_ok=True)
-                tex_path.write_text(_document_source(source, width), encoding="utf-8")
-                _run_compiler(command, environment, tex_path, output_dir, timeout_seconds)
-                width = _required_width(generated_pdf, display)
-                if width is None:
-                    break
-            else:
-                raise TeXRenderError("数式が用紙の幅に収まりません。行を分けてください。")
-            descriptor, temporary_cache_name = tempfile.mkstemp(
-                prefix=f"{digest}.", suffix=".tmp.pdf", dir=cache)
-            os.close(descriptor)
-            temporary_cache = Path(temporary_cache_name)
-            try:
-                shutil.copy2(generated_pdf, temporary_cache)
-                os.replace(temporary_cache, cached_pdf)
-            finally:
-                temporary_cache.unlink(missing_ok=True)
+    if cached_pdf.exists():
+        try:
+            width, height, retry_width = _inspect_formula(cached_pdf, display)
+        except (TeXRenderError, FileNotFoundError, fitz.FileNotFoundError):
+            # Rebuild in this call. Never unlink a file another window may
+            # have already replaced with a newly validated copy.
+            pass
+        else:
+            if retry_width is None:
+                return FormulaArtifact(source, str(cached_pdf), width, height)
 
-    try:
-        with fitz.open(cached_pdf) as document:
-            if len(document) != 1:
-                raise TeXRenderError("数式レンダラーが複数ページを生成しました。")
-            rect = document[0].rect
-            if rect.width <= 0 or rect.height <= 0:
-                raise TeXRenderError("数式レンダラーが空のページを生成しました。")
-            width, height = float(rect.width), float(rect.height)
-    except TeXRenderError:
-        raise
-    except Exception as exc:
-        cached_pdf.unlink(missing_ok=True)
-        if isinstance(exc, OSError):
-            raise
-        raise TeXEnvironmentError("数式キャッシュを開けません。もう一度お試しください。") from exc
-    return FormulaArtifact(source, str(cached_pdf), width, height)
+    with tempfile.TemporaryDirectory(prefix="reviewpapers-tex-") as temporary:
+        temporary_path = Path(temporary)
+        tex_path = temporary_path / "formula.tex"
+        output_dir = temporary_path / "out"
+        output_dir.mkdir()
+        generated_pdf = output_dir / "formula.pdf"
+        command, environment = _compiler(cache)
+        width = None
+        for _ in range(2):
+            generated_pdf.unlink(missing_ok=True)
+            tex_path.write_text(_document_source(source, width), encoding="utf-8")
+            _run_compiler(command, environment, tex_path, output_dir, timeout_seconds)
+            page_width, page_height, width = _inspect_formula(generated_pdf, display)
+            if width is None:
+                break
+        else:
+            raise TeXRenderError("数式が用紙の幅に収まりません。行を分けてください。")
+        descriptor, temporary_cache_name = tempfile.mkstemp(
+            prefix=f"{digest}.", suffix=".tmp.pdf", dir=cache)
+        os.close(descriptor)
+        temporary_cache = Path(temporary_cache_name)
+        try:
+            shutil.copy2(generated_pdf, temporary_cache)
+            os.replace(temporary_cache, cached_pdf)
+        finally:
+            temporary_cache.unlink(missing_ok=True)
+    return FormulaArtifact(source, str(cached_pdf), page_width, page_height)
 
 
 def render_formula_image(source: str, cache_dir: str | None = None,

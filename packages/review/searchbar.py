@@ -231,7 +231,9 @@ class SearchBar(ttk.Frame):
             self._stop()
             self._reset()
             self.location.configure(text="検索できませんでした")
-            self._snippet(("", "", str(exc)))
+            hint = ("メモリが不足しています。他のアプリケーションを閉じてください。"
+                    if isinstance(exc, MemoryError) else "検索範囲や検索語を変えて、もう一度お試しください。")
+            self._snippet(("", "", hint))
 
     def step(self, direction: int) -> str:
         if not self.winfo_manager():

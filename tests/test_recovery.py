@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import gc
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -91,10 +92,46 @@ class RecoveryTests(RecoveryFixture):
             restored.project.save(copy)
         self.assertEqual(copy.read_bytes(), before)
 
+    def test_original_mixup_stops_even_with_a_newer_legacy_draft(self):
+        session = self.backup(self.draft)
+        before = session.state.read_bytes()
+        old = json.loads(before)
+        old.pop("pdf_sha256")
+        old["version"] = 1
+        pending = session.path / "rp_pending_12345678.json"
+        pending.write_text(json.dumps(old), encoding="utf-8")
+        with fitz.open() as other:
+            other.new_page().insert_text((55, 100), "Unrelated paper")
+            swapped = other.tobytes()
+        session.original.write_bytes(swapped)
+        with self.assertRaisesRegex(ValueError, "取り違え"):
+            session.read()
+        self.assertEqual(session.original.read_bytes(), swapped)
+        self.assertEqual(session.state.read_bytes(), before)
+        self.assertTrue(pending.exists())
+        session.original.write_bytes(self.project.pdf)
+        self.assertEqual(session.read().draft, self.draft)
+
+    def test_legacy_draft_upgrades_only_on_new_checkpoint(self):
+        session = self.backup(self.draft)
+        data = json.loads(session.state.read_bytes())
+        data.pop("pdf_sha256")
+        session.state.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "対応を確認"):
+            session.read()
+        data["version"] = 1
+        session.state.write_text(json.dumps(data), encoding="utf-8")
+        snapshot = session.read()
+        self.assertEqual(snapshot.draft, self.draft)
+        self.assertEqual(json.loads(session.state.read_bytes()), data)
+        session.write(snapshot)
+        self.assertIn("pdf_sha256", json.loads(session.state.read_bytes()))
+        self.assertEqual(session.read().draft, self.draft)
+
     def test_other_windows_cannot_recover_or_clear_active_session(self):
         session = self.backup(self.draft)
         other = recovery.Session(recovery.candidates(self.folder)[0])
-        with self.assertRaises(OSError):
+        with self.assertRaises(recovery.SessionBusy):
             other.acquire()
         other.discard()
         self.assertTrue(session.state.exists())
@@ -360,6 +397,58 @@ class RecoveryGuiTests(RecoveryFixture):
         with patch("packages.review.app.messagebox.askyesnocancel", return_value=False):
             app._close()
         self.assertFalse(recovery.candidates(self.folder))
+
+    def test_busy_session_is_quiet_but_denied_lock_can_retry_or_postpone(self):
+        session = self.backup(self.draft)
+        with patch("tkinter.messagebox.askretrycancel") as retry, \
+                patch("tkinter.messagebox.askyesnocancel", return_value=True) as offer:
+            self.assertIsNone(self.app.backups.choose())
+            retry.assert_not_called()
+            offer.assert_not_called()
+            session.release()
+            original = recovery._lock_session
+            attempts = [PermissionError("PRIVATE"), PermissionError("PRIVATE")]
+
+            def lock(handle):
+                if attempts:
+                    raise attempts.pop()
+                original(handle)
+
+            retry.side_effect = [False, True]
+            with patch.object(recovery, "_lock_session", side_effect=lock):
+                self.assertIsNone(self.app.backups.choose())
+                self.assertTrue(session.state.exists())
+                choice = self.app.backups.choose()
+            self.assertEqual(retry.call_count, 2)
+            self.assertIn("アクセス", retry.call_args.args[1])
+            self.assertNotIn("PRIVATE", retry.call_args.args[1])
+            offer.assert_called_once()
+            self.addCleanup(choice.release)
+            self.assertEqual(choice.read().draft, self.draft)
+
+    def test_mismatch_releases_lock_without_creating_an_edit_session(self):
+        session = self.backup(self.draft)
+        session.release()
+        session.original.write_bytes(self.project.pdf + b"\n% changed")
+        with patch("tkinter.messagebox.askyesnocancel", return_value=True), \
+                patch("tkinter.messagebox.showerror") as error:
+            self.app.offer_recovery()
+            self.wait()
+        self.assertIn("復元", error.call_args.args[0])
+        self.assertIn("取り違え", error.call_args.args[1])
+        self.assertIsNone(self.app.project)
+        session.acquire()
+        self.assertTrue(session.state.exists())
+
+    def test_read_failure_reports_work_file_without_diagnostics(self):
+        with patch.object(Project, "load", side_effect=MemoryError("PRIVATE")), \
+                patch("tkinter.messagebox.showerror") as error:
+            self.app._read_work(self.folder / "bad.rps")
+            self.wait()
+        title, message = error.call_args.args
+        self.assertIn("作業ファイルを開けません", title)
+        self.assertIn("メモリ", message)
+        self.assertNotIn("PRIVATE", message)
 
     def test_postpone_failed_restore_and_confirmed_discard(self):
         session = self.backup(None)

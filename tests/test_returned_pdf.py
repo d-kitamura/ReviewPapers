@@ -11,6 +11,7 @@ import fitz
 
 from packages.review import decisions, messages, pdfchecks, pdftext, preview, reportpdf, texrender
 from review_support import review_window
+from packages.review.errors import UserError
 from packages.review.project import CheckedOutput, Project
 from packages.review.record import new_comment_pin
 from packages.review.revisions import SaveConflict
@@ -275,6 +276,56 @@ class ReturnTests(unittest.TestCase):
                 texrender.render_formula("$x$", str(self.base))
             if expected is OSError:
                 self.assertTrue(messages.space_error(caught.exception))
+
+    def test_missing_standard_folders_never_offer_to_print_literal_math(self):
+        failure = Mock(returncode=1, stderr="Unable to find standard directories for platform\n"
+                       + "PRIVATE\n" * 20, stdout="")
+        self.pins[0].text = "$x$"
+        with patch.object(texrender, "_compile", return_value=failure), \
+                patch.object(texrender, "_compiler", return_value=(["test"], None)), \
+                patch.object(texrender, "default_cache_dir", return_value=str(self.base)):
+            parts = preview.render_parts("$x$", 1)
+            self.assertIn("標準フォルダー", parts[0].error)
+            self.assertNotIn("PRIVATE", parts[0].error)
+            self.assertTrue(parts[0].environment_error)
+            with self.assertRaisesRegex(UserError, "コメント1.*標準フォルダー") as failure_notice:
+                reportpdf.prepare_comments(self.project.record)
+            self.assertIsInstance(failure_notice.exception.__cause__, texrender.TeXEnvironmentError)
+            failure.stderr = "formula.tex: Undefined control sequence. PRIVATE"
+            plan = reportpdf.prepare_comments(self.project.record)
+            self.assertEqual(len(plan.issues), 1)
+            self.assertIn("未定義", plan.issues[0].detail)
+            self.assertNotIn("PRIVATE", plan.issues[0].detail)
+
+    def test_reject_bad_formula_before_commit_and_rebuild_old_cache(self):
+        def result(pages):
+            with fitz.open() as doc:
+                for i in range(pages):
+                    doc.new_page().insert_text((25, 40), "x")
+                return doc.tobytes()
+
+        good, bad = result(1), result(2)
+        generated = [bad, bad, good, good, good]
+
+        def compile_pdf(command, environment, tex, folder, timeout):
+            (folder / "formula.pdf").write_bytes(generated.pop(0))
+
+        cache = self.base / "cache"
+        with patch.object(texrender, "_compiler", return_value=(["test"], None)), \
+                patch.object(texrender, "_run_compiler", side_effect=compile_pdf) as compile_job:
+            for attempt in (1, 2):
+                with self.assertRaises(texrender.TeXEnvironmentError):
+                    texrender.render_formula("$x$", str(cache))
+                self.assertFalse(list(cache.rglob("*.pdf")))
+                self.assertEqual(compile_job.call_count, attempt)
+            artifact = texrender.render_formula("$x$", str(cache))
+            saved = Path(artifact.pdf_path)
+            for invalid in (bad, b"broken"):
+                saved.write_bytes(invalid)
+                self.assertEqual(texrender.render_formula("$x$", str(cache)), artifact)
+                self.assertEqual(saved.read_bytes(), good)
+            self.assertEqual(texrender.render_formula("$x$", str(cache)), artifact)
+            self.assertEqual(compile_job.call_count, 5)
 
     def test_unreadable_destination_remains_untouched(self):
         self.out.write_bytes(b"%PDF-1.7 damaged")

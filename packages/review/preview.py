@@ -13,7 +13,7 @@ from PIL import Image, ImageOps, ImageTk
 
 from packages.review import pdfworker, style, texrender
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
-from packages.review.errors import space_error
+from packages.review.errors import UserError, space_error
 from packages.review.record import COLORS, CommentPin
 
 HOVER_MS = 250
@@ -28,6 +28,15 @@ class Part:
     error: str | None = None
     # Physical pixels below the image center, before fitting to the widget.
     baseline: int | None = None
+    environment_error: bool = False
+
+
+def _preview_error(exc: Exception) -> str:
+    if isinstance(exc, (UserError, texrender.TeXSyntaxError, texrender.TeXRenderError)):
+        return str(exc)
+    if isinstance(exc, MemoryError):
+        return "メモリが不足しています。他のアプリケーションを閉じて再表示してください。"
+    return "プレビューを作成できませんでした。もう一度「再表示」をお試しください。"
 
 
 def render_parts(text: str, scale: float, inline_scale: float | None = None) -> list[Part]:
@@ -45,10 +54,12 @@ def render_parts(text: str, scale: float, inline_scale: float | None = None) -> 
             except ExportCancelled:
                 raise
             except OSError as exc:
+                part.environment_error = True
                 part.error = ("数式用の一時フォルダの空き容量が不足しています。" if space_error(exc)
                               else "数式のプレビューを作成できません。一時フォルダの書き込み権限をご確認ください。")
             except Exception as exc:
-                part.error = str(exc)
+                part.environment_error = isinstance(exc, (texrender.TeXEnvironmentError, MemoryError))
+                part.error = _preview_error(exc)
         parts.append(part)
     return parts
 
@@ -92,7 +103,8 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
         if segment.kind == "text":
             widget.insert("end", segment.source.replace(r"\$", "$"))
         elif part.image is None:
-            message = segment.source if show_source_on_error else f"[TeXエラー: {part.error}]"
+            label = "数式処理の環境エラー" if part.environment_error else "TeXエラー"
+            message = segment.source if show_source_on_error else f"[{label}: {part.error}]"
             widget.insert("end", message, "error")
         else:
             image = part.image
@@ -173,7 +185,7 @@ class PreviewRunner:
             except ExportCancelled:
                 return
             except Exception as exc:
-                result.put(([], str(exc)))
+                result.put(([], _preview_error(exc)))
 
         def poll() -> None:
             if control is not self._control:

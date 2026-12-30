@@ -6,10 +6,12 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import asdict, dataclass, replace
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 from uuid import uuid4
 
 from packages.review import pdfworker
@@ -83,9 +85,18 @@ def _linked(path: Path) -> bool:
 _STAGED = re.compile(r"(?:rp_pending_|tmp)[a-z0-9_]{8}\.(?:json|pdf)")
 
 
+def _is_type(path: Path, check) -> bool:
+    # Path.is_file/is_dir can hide permission errors, making an inaccessible
+    # checkpoint look like an empty directory eligible for cleanup.
+    try:
+        return check(path.stat(follow_symlinks=False).st_mode)
+    except FileNotFoundError:
+        return False
+
+
 def _temporary(path: Path) -> list[Path]:
     return [p for p in path.iterdir()
-            if _STAGED.fullmatch(p.name) and not _linked(p) and p.is_file()]
+            if _STAGED.fullmatch(p.name) and not _linked(p) and _is_type(p, stat.S_ISREG)]
 
 
 def _states(path: Path) -> list[Path]:
@@ -93,9 +104,9 @@ def _states(path: Path) -> list[Path]:
     # session is discarded, unrelated tmp*.json files must stay invisible.
     original = path / "original.pdf"
     states = ([p for p in _temporary(path) if p.suffix == ".json"]
-              if not _linked(original) and original.is_file() else [])
+              if not _linked(original) and _is_type(original, stat.S_ISREG) else [])
     committed = path / "review.json"
-    if not _linked(committed) and committed.is_file():
+    if not _linked(committed) and _is_type(committed, stat.S_ISREG):
         states.append(committed)
     return sorted(states, key=lambda p: (p.stat().st_mtime_ns, p != committed), reverse=True)
 
@@ -103,9 +114,9 @@ def _states(path: Path) -> list[Path]:
 def candidates(folder: Path) -> list[Path]:
     """Discovery is advisory. Always recheck after claiming the OS lock."""
     found = []
-    if folder.is_dir() and not _linked(folder):
+    if _is_type(folder, stat.S_ISDIR) and not _linked(folder):
         for path in folder.iterdir():
-            if not re.fullmatch("[0-9a-f]{32}", path.name) or _linked(path) or not path.is_dir():
+            if not re.fullmatch("[0-9a-f]{32}", path.name) or _linked(path) or not _is_type(path, stat.S_ISDIR):
                 continue
             try:
                 states = _states(path)
@@ -128,6 +139,33 @@ def candidates(folder: Path) -> list[Path]:
     return [path for _, path in sorted(found, reverse=True)]
 
 
+class SessionBusy(BlockingIOError):
+    """A different window already holds this particular byte lock."""
+
+
+def _lock_session(handle) -> None:
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        import msvcrt
+        # msvcrt.locking collapses a collision and access denial into EACCES.
+        # Lock the same first byte as older releases, retaining the OS reason.
+        lock = ctypes.WinDLL("kernel32", use_last_error=True).LockFile
+        lock.argtypes = (wintypes.HANDLE,) + (wintypes.DWORD,) * 4
+        lock.restype = wintypes.BOOL
+        if not lock(msvcrt.get_osfhandle(handle.fileno()), 0, 0, 1, 0):
+            code = ctypes.get_last_error()
+            if code == 33:  # ERROR_LOCK_VIOLATION
+                raise SessionBusy()
+            raise ctypes.WinError(code)
+    else:
+        import fcntl
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise SessionBusy() from exc
+
+
 class Session:
     """One recovery directory per window. OS locks survive minimization, not a crash."""
 
@@ -137,6 +175,16 @@ class Session:
         self.original = path / "original.pdf"
         self.lock = None
         self.fell_back = False
+        self._pdf: bytes | None = None
+        self._digest: str | None = None
+
+    def _identify(self, pdf: bytes) -> str:
+        # Each new checkpoint identifies the immutable in-memory manuscript.
+        # Restore independently hashes the bytes read back from disk.
+        if self._pdf is not pdf or self._digest is None:
+            self._digest = hashlib.sha256(pdf).hexdigest()
+            self._pdf = pdf
+        return self._digest
 
     def acquire(self) -> None:
         if self.lock is not None:
@@ -145,13 +193,7 @@ class Session:
             raise UserError("復元用フォルダーがリンクになっています。")
         handle = (self.path / "active.lock").open("a+b")
         try:
-            if os.name == "nt":
-                import msvcrt
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock_session(handle)
         except Exception:
             handle.close()
             raise
@@ -207,7 +249,9 @@ class Session:
         draft = asdict(snapshot.draft) if snapshot.draft else None
         if draft is not None:
             draft.pop("created_at")
-        data = {"version": 1, **encode_record(project.record), "display_points": True,
+        # This version belongs only to private recovery, not portable .rps.
+        data = {"version": 2, "pdf_sha256": self._identify(project.pdf),
+                **encode_record(project.record), "display_points": True,
                 "view": asdict(project.view) if project.view else None, "draft": draft}
         if project.repaired:
             data["repaired"] = True
@@ -235,11 +279,23 @@ class Session:
         # Keep the committed file unchanged until the next successful write.
         # Validate against the actual PDF before preferring a pending draft.
         pdf = self.original.read_bytes()
+        digest = self._identify(pdf)
+        records = []
         for index, path in enumerate(_states(self.path)):
             try:
                 data = load_json(path.read_bytes())
-                if path != self.state and "draft" not in data:
-                    continue  # Not a checkpoint written by this application.
+            except (ValueError, RecursionError):
+                continue
+            if path != self.state and "draft" not in data:
+                continue  # Not a checkpoint written by this application.
+            # Check the entire set before using even a legacy draft. Unlike
+            # an interrupted JSON write, a mismatched PDF affects every state.
+            if (data.get("version") == 2 or "pdf_sha256" in data) and data.get("pdf_sha256") != digest:
+                raise UserError("バックアップの原稿とコメントの対応を確認できません。"
+                                "取り違えを防ぐため復元を中止し、原稿と記録を両方残しました。")
+            records.append((index, data))
+        for index, data in records:
+            try:
                 record, draft, repaired = pdfworker.run(self._decode, data, pdf)
                 project = Project(pdf, record, view=ViewState.decode(data.get("view")))
                 project.recovered = True
@@ -255,7 +311,7 @@ class Session:
 
     @staticmethod
     def _decode(data: dict, pdf: bytes) -> tuple[ReviewRecord, CommentPin | None, bool]:
-        if (type(data.get("version")) is not int or data["version"] != 1
+        if (type(data.get("version")) is not int or data["version"] not in (1, 2)
                 or type(data.get("display_points", False)) is not bool):
             raise UserError("このバージョンのバックアップには対応していません。")
         record = decode_record(data.get("record"), created_at=data.get("comment_created_at"))

@@ -47,15 +47,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v1.1.7 では短縮名・復元・保存先の競合による上書きを防ぎ、非表示の注釈と修正済み欄の保護、長い数式の組版を改善しました。
 - v1.1.8 では原稿内リンクの移動先と原稿名の見出しを修正し、画面と印刷の両方で非表示の注釈がある原稿も2アップで発行できるようにしました。
 - v1.1.9 では通常コメントのコピー時の文字対応を修正し、再発行時のチェック欄と同名の改訂稿に関する確認を改善しました。
+- v1.1.10 では自動バックアップの原稿照合、選択範囲の検証、保存結果の通知、数式処理のエラー判定とキャッシュの再生成を改善しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v1.1.9 のソースコード
+## v1.1.10 のソースコード
 
-[ReviewPapers v1.1.9 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.1.9.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.1.9/docs/windows_portable.md)を公開しています。
+[ReviewPapers v1.1.10 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.1.10.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.1.10/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

@@ -4,7 +4,7 @@
 
 ## 使い方
 
-1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.9) から `ReviewPapers-v1.1.9-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
+1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.10) から `ReviewPapers-v1.1.10-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
 3. 起動画面で配色（初回はライト）を選び、「PDFを開く」または「途中から再開」で開始する。起動画面へのPDFまたは `.rps` 1件のドロップにも対応。発行を中止するには下部の「キャンセル」またはEscを押す。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) と[操作ガイド](user_guide.md)を参照。
 

@@ -65,7 +65,7 @@ class PreviewTests(unittest.TestCase):
             doc.new_page(width=600, height=800)
             pdf = doc.tobytes()
         self.first = new_comment_pin(0, 80, 90, "変更する", TextSelection(
-            "対象", [(80, 100, 180, 115), (80, 130, 120, 145)]))
+            "対\n象", [(80, 100, 180, 115), (80, 130, 120, 145)]))
         self.second = new_comment_pin(0, 250, 190, "別のコメント", color="pink")
         record = ReviewRecord("paper", "paper", "paper.pdf", comments=[self.first, self.second])
         app._start(Project(pdf, record))
@@ -338,6 +338,7 @@ class PreviewTests(unittest.TestCase):
 
     def test_shift_click_preserves_lines_once_and_next_click_joins(self):
         self.first.selection.text = "原文は\nproposed\nmethod"
+        self.first.selection.rects.append((80, 160, 165, 175))
         editor, source, output, buttons = self.open_editor(existing=self.first)
         button = buttons["原文挿入"]
         button.focus_force()
@@ -376,7 +377,7 @@ class PreviewTests(unittest.TestCase):
         self.assertFalse(hint.winfo_ismapped())
         self.assertEqual(editor.read_input()[0], "")
         button.invoke()
-        self.assertEqual(editor.read_input()[0], self.first.selection.text)
+        self.assertEqual(editor.read_input()[0], "対象")
 
     def test_insert_original_replaces_selected_comment_text_and_cancel_preserves_pin(self):
         editor, source, _, buttons = self.open_editor(existing=self.first)
@@ -392,7 +393,7 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(editor.read_input()[0], "対象する")
         buttons["キャンセル"].invoke()
         self.assertEqual(self.first.text, "変更する")
-        self.assertEqual(self.first.selection.text, "対象")
+        self.assertEqual(self.first.selection.text, "対\n象")
 
     def test_original_is_available_for_recovered_ranges_only_and_align_still_works(self):
         for pin in (self.second, None):

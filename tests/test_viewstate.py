@@ -157,7 +157,7 @@ class ViewStateTests(unittest.TestCase):
         for old, new in zip(before, app._page_point(x, y, 0)):
             self.assertAlmostEqual(old, new, delta=1)
         app.canvas.event_generate("<MouseWheel>", x=x, y=y, state=4, delta=-120)
-        with patch.object(app, "_run", side_effect=lambda _, fn, done: done(fn())):
+        with patch.object(app, "_run", side_effect=lambda _, fn, done, **kw: done(fn())):
             app._save()
         self.assertIsNone(app._zoom_after_id)
         self.assertEqual(Project.load(self.path).view.zoom, 125)
@@ -186,7 +186,7 @@ class ViewStateTests(unittest.TestCase):
         app.canvas.yview_moveto(0.45)
         current = app._current_view()
         self.assertEqual(current.page, 2)
-        with patch.object(app, "_run", side_effect=lambda _, fn, done: done(fn())):
+        with patch.object(app, "_run", side_effect=lambda _, fn, done, **kw: done(fn())):
             app._save()
         self.assertEqual(Project.load(self.path).view, current)
         self.assertFalse(app.dirty)

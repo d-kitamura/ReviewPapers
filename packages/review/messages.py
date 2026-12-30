@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import errno
+from typing import Literal
 from zipfile import BadZipFile
 
 import fitz
@@ -38,6 +39,8 @@ def save_notice(error: Exception, *, pdf: bool) -> Notice:
     title = f"{target}を保存できませんでした"
     if isinstance(error, UserError):
         message = str(error)
+    elif isinstance(error, MemoryError):
+        message = "メモリが不足しています。他のアプリケーションを閉じてから、もう一度保存してください。"
     elif isinstance(error, UnreadableOutput):
         message = ("保存先のPDFの修正済みチェックを確認できません。"
                    "パスワードやファイルの状態を確認するか、別名で保存してください。")
@@ -91,3 +94,26 @@ def publish_notice(error: Exception) -> Notice:
     else:
         message = "原稿とコメントを確認し、途中保存してから再度発行してください。"
     return Notice("PDFを発行できませんでした", message)
+
+
+Task = Literal["open", "work", "recover", "save", "publish"]
+
+
+def task_notice(task: Task, error: Exception, *, completed: bool) -> Notice:
+    """A failed callback cannot undo a replacement already committed on disk."""
+    if task in ("save", "publish"):
+        if completed:
+            title = "作業ファイルは保存済みです" if task == "save" else "PDFは発行済みです"
+            return Notice(title, "処理後に画面を更新できませんでした。保存先でファイルをご確認ください。")
+        return publish_notice(error) if task == "publish" else save_notice(error, pdf=False)
+    if task == "recover":
+        if isinstance(error, UserError):
+            message = str(error)
+        elif isinstance(error, PermissionError):
+            message = "バックアップの読み取り権限を確認してから、再起動してください。"
+        elif isinstance(error, MemoryError):
+            message = read_notice(error).message
+        else:
+            message = "原稿と記録を読み取れません。バックアップを残しました。"
+        return Notice("バックアップを復元できません", message)
+    return read_notice(error, work=task == "work")

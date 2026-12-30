@@ -164,6 +164,38 @@ class IntegrityTests(unittest.TestCase):
         self.assertIsNone(decode_record(dict(raw, comments=[pin])).comments[0].selection)
         self.assertEqual(decode_record(dict(raw, comments=[])).comments, [])
 
+    def test_contradictory_ranges_cannot_be_resaved_or_published(self):
+        work = self.base / "bad.rps"
+        target = self.base / "copy.pdf"
+        for bad in (TextSelection("A\nB", [(10, 10, 30, 40)]),
+                    TextSelection("A", [(10, 20, 24, 40), (10, 50, 24, 70)]),
+                    TextSelection("A", [(-500, 10, 1, 25)]),
+                    TextSelection("A", [(18, 840, 24, 999)])):
+            self.pin.selection = bad
+            with ZipFile(work, "w") as z:
+                z.writestr("original.pdf", self.project.pdf)
+                z.writestr("review.json", json.dumps({"version": 1, "record": asdict(self.project.record)}))
+            original = work.read_bytes()
+            with self.subTest(bad=bad):
+                with self.assertRaises(UserError):
+                    Project.load(work).save(work)
+                with self.assertRaises(UserError):
+                    Project.load(work).publish(target)
+                self.assertEqual(work.read_bytes(), original)
+                self.assertFalse(target.exists())
+
+    def test_legacy_edge_and_duplicate_layers_do_not_require_unique_text(self):
+        work = self.base / "edge.rps"
+        rect = (-1.5, 10, 30, 25)
+        self.pin.selection = TextSelection("A\nA", [rect, rect])
+        self.project.save(work)
+        loaded = Project.load(work)
+        with loaded.open_document():
+            self.assertFalse(loaded.repaired)
+            self.assertEqual(loaded.record.comments[0].selection, self.pin.selection)
+        loaded.save(work)
+        self.assertEqual(Project.load(work).record, self.project.record)
+
     def test_duplicate_members_json_keys_and_boolean_version_rejected_without_writing(self):
         raw = json.dumps({"version": 1, "record": asdict(self.project.record)})
         duplicate = raw.replace('"comments":', '"comments": [], "comments":')

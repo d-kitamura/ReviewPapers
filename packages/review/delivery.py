@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tkinter import font, messagebox, ttk
 
+from packages.review.messages import read_notice
 from packages.review.reportpdf import ExportProgress
 
 
@@ -81,7 +82,7 @@ class ExportStatus(ttk.Frame):
             open_output(self.pdf, folder=folder)
         except OSError as exc:
             messagebox.showerror("保存先を開けません" if folder else "PDFを開けません",
-                                 str(exc), parent=self.winfo_toplevel())
+                                 read_notice(exc).message, parent=self.winfo_toplevel())
 
     def clear(self) -> None:
         self.pdf = None

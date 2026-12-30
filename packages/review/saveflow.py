@@ -78,7 +78,7 @@ class SaveFlow:
             if isinstance(conflict, OSError):
                 choice = self.decide(decisions.save_problem, messages.save_notice(conflict, pdf=False))
                 if choice == "retry":
-                    self.run("作業ファイルを保存中…", write, saved)
+                    self.run("作業ファイルを保存中…", write, saved, task="save")
                 elif choice == "copy":
                     self.save(None, close_after=close_after, copy_of=path)
                 return
@@ -88,7 +88,7 @@ class SaveFlow:
                 return
             self.on_saved(path, close_after)
 
-        self.run("作業ファイルを保存中…", write, saved)
+        self.run("作業ファイルを保存中…", write, saved, task="save")
 
     def publish(self, *, two_up: bool, copy_of: Path | None = None,
                 prepared: PreparedComments | None = None) -> None:
@@ -133,7 +133,7 @@ class SaveFlow:
                     raise
 
             self.run("PDFを発行中…", publish, lambda result: finish(result, approved),
-                      progress=events, control=control)
+                      task="publish", progress=events, control=control)
 
         def finish(result, approved):
             if isinstance(result, CheckedOutput):

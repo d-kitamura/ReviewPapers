@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from packages.review import recovery
+from packages.review.errors import UserError
 
 
 class BackupController:
@@ -43,8 +44,8 @@ class BackupController:
             if self.folder:
                 try:
                     recovery.set_minutes(self.folder, value)
-                except OSError as exc:
-                    messagebox.showwarning("自動バックアップ", f"今回のみ設定を変更します。\n{exc}",
+                except OSError:
+                    messagebox.showwarning("自動バックアップ", "設定を保存できなかったため、今回のみ変更します。",
                                            parent=self.root)
             self.schedule()
 
@@ -57,46 +58,70 @@ class BackupController:
         """Transfer a held lock only for the backup the user accepted."""
         if not self.folder:
             return None
-        try:
-            paths = recovery.candidates(self.folder)
-        except OSError as exc:
-            messagebox.showwarning("バックアップを確認できません", str(exc), parent=self.root)
-            return
+        while True:
+            try:
+                paths = recovery.candidates(self.folder)
+                break
+            except OSError as exc:
+                if not self._retry(exc):
+                    return None
         for path in paths:
-            session = recovery.Session(path)
+            while True:
+                try:
+                    selected = self._offer(path)
+                except recovery.SessionBusy:
+                    break  # An active editor owns it. Never prompt for its draft.
+                except (OSError, ValueError) as exc:
+                    if self._retry(exc):
+                        continue
+                    break
+                if selected:
+                    return selected
+                break
+        return None
+
+    def _retry(self, error: Exception) -> bool:
+        if isinstance(error, PermissionError):
+            detail = "復元用フォルダーへのアクセスが拒否されました。読み書きの権限をご確認ください。"
+        elif isinstance(error, UserError):
+            detail = str(error)
+        else:
+            detail = "復元用ファイルにアクセスできません。保存場所と空き容量をご確認ください。"
+        return messagebox.askretrycancel(
+            "バックアップを確認できません", detail + "\nキャンセルすると次回起動時まで保留します。",
+            parent=self.root)
+
+    def _offer(self, path: Path) -> recovery.Session | None:
+        session = recovery.Session(path)
+        keep_lock = False
+        try:
             try:
                 session.acquire()
-            except (OSError, ValueError):
-                continue  # Another instance is still using this manuscript.
-            keep_lock = False
-            try:
-                latest = session.latest()
-                if latest is None:
-                    continue
-                stamp = datetime.fromtimestamp(latest.stat().st_mtime)
-                hint = "書き込み中に中断されました。復元できる最新の記録を確認します。\n" if latest != session.state else ""
-                choice = messagebox.askyesnocancel(
-                    "自動バックアップから復元",
-                    f"{session.title()}　{stamp:%Y/%m/%d %H:%M}\n{hint}前回の添削を復元しますか？\n\n"
-                    "はい　原稿とコメント、入力中の下書きを開く\n"
-                    "いいえ　このバックアップを破棄する\n"
-                    "キャンセル　次回起動時まで保留する", parent=self.root)
-                if choice is False:
-                    if messagebox.askyesno("バックアップの破棄", "このバックアップを削除しますか？",
-                                           parent=self.root, default="no"):
-                        session.discard()
-                    continue
-                if choice is None:
-                    continue
-                keep_lock = True
-            except (OSError, ValueError) as exc:
-                messagebox.showwarning("バックアップを確認できません", str(exc), parent=self.root)
-                continue
-            finally:
-                if not keep_lock:
-                    session.release()
+            except FileNotFoundError:
+                return None  # Another window completed its save since discovery.
+            latest = session.latest()
+            if latest is None:
+                return None
+            stamp = datetime.fromtimestamp(latest.stat().st_mtime)
+            hint = "書き込み中に中断されました。復元できる最新の記録を確認します。\n" if latest != session.state else ""
+            choice = messagebox.askyesnocancel(
+                "自動バックアップから復元",
+                f"{session.title()}　{stamp:%Y/%m/%d %H:%M}\n{hint}前回の添削を復元しますか？\n\n"
+                "はい　原稿とコメント、入力中の下書きを開く\n"
+                "いいえ　このバックアップを破棄する\n"
+                "キャンセル　次回起動時まで保留する", parent=self.root)
+            if choice is False:
+                if messagebox.askyesno("バックアップの破棄", "このバックアップを削除しますか？",
+                                       parent=self.root, default="no"):
+                    session.discard()
+                return None
+            if choice is None:
+                return None
+            keep_lock = True
             return session
-        return None
+        finally:
+            if not keep_lock:
+                session.release()
 
     def schedule(self) -> None:
         if self.writer is None:
@@ -137,6 +162,7 @@ class BackupController:
         if self.writer:
             try:
                 self.writer.close()
-            except OSError as exc:
-                messagebox.showwarning("自動バックアップを削除できません", str(exc), parent=self.root)
+            except OSError:
+                messagebox.showwarning("自動バックアップを削除できません",
+                                       "記録が残っている場合は、次回起動時に内容をご確認ください。", parent=self.root)
             self.writer = None

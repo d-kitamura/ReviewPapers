@@ -147,7 +147,9 @@ class _EditorPreview:
             self.photos = insert_parts(view, parts, max(120, view.winfo_width() - 36),
                                        source_ranges=self.ranges)
             errors = sum(part.error is not None for part in parts)
-            if errors:
+            if any(part.environment_error for part in parts):
+                self.status.configure(text="数式の処理環境をご確認ください。原文はそのまま保存できます。")
+            elif errors:
                 self.status.configure(text=f"TeXエラー {errors}件（原文は保存可能）")
             elif self.photos:
                 self.status.configure(text=f"プレビュー更新済み（数式 {len(self.photos)}件）　数式をクリックして原文を選択")

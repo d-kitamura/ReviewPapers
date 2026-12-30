@@ -212,7 +212,7 @@ class ReviewApp:
                 self._open_comment_dialog(draft.page, draft.pdf_x, draft.pdf_y, pin,
                                           selection=draft.selection, draft=draft)
 
-        self._run("バックアップを復元中…", session.read, restore, on_error=session.release)
+        self._run("バックアップを復元中…", session.read, restore, task="recover", on_error=session.release)
 
     def _periodic_backup(self) -> None:
         if not self.busy:
@@ -291,7 +291,7 @@ class ReviewApp:
 
     def _read_work(self, path: Path) -> None:
         self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
-                  lambda project: self._start(project, project.work_path), reading_work=True)
+                  lambda project: self._start(project, project.work_path), task="work")
 
     def _start(self, project: Project, path: Path | None = None, *,
                recovered: recovery.Session | None = None) -> None:
@@ -679,8 +679,8 @@ class ReviewApp:
 
     def _saved(self, path: Path, close_after: bool) -> None:
         self.work_path = path
-        self._view_cache = cache_path(path)
         self.history.mark_saved()
+        self._view_cache = cache_path(path)
         self._checkpoint()
         self._refresh()
         if close_after:
@@ -741,7 +741,7 @@ class ReviewApp:
         self.root.destroy()
 
     def _run(self, message: str, operation: Callable, on_success: Callable,
-             *, on_error: Callable | None = None, reading_work: bool = False,
+             *, on_error: Callable | None = None, task: messages.Task = "open",
              progress: queue.SimpleQueue[ExportProgress] | None = None,
              control: ExportControl | None = None) -> None:
         """Pause edits while a worker owns the project. Only Tk polls the queue."""
@@ -822,8 +822,9 @@ class ReviewApp:
             except Exception as exc:
                 if on_error:
                     on_error()
-                notice = (messages.publish_notice(exc) if progress is not None
-                          else messages.read_notice(exc, work=reading_work))
+                # SaveFlow returns None only after a successful replacement.
+                # A pending decision or a caught I/O error is not a commit.
+                notice = messages.task_notice(task, exc, completed=error is None and result is None)
                 messagebox.showerror(notice.title, notice.message, parent=self.root)
 
         threading.Thread(target=worker, daemon=True).start()

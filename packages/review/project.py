@@ -78,15 +78,16 @@ def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None,
         if not pin.selection:
             continue
         selection = pin.selection
-        if not isinstance(selection.text, str) or not selection.rects:
-            raise UserError("選択した文字列が不正です。")
+        selection.validate_lines()
         oversized = False
         for x0, y0, x1, y1 in selection.rects:
             if not (all(math.isfinite(v) for v in (x0, y0, x1, y1))
                     and x0 < x1 and y0 < y1 and x0 < width and y0 < height and x1 > 0 and y1 > 0):
                 raise UserError("選択範囲が原稿と一致しません。")
-            # Preserve v1's tolerance for previously accepted work files.
-            oversized |= x1 - x0 > width + 2 or y1 - y0 > height + 2
+            # Keep the 2pt legacy tolerance, but check each edge as well.
+            # A very distant box may touch the page by just one point.
+            oversized |= (x1 - x0 > width + 2 or y1 - y0 > height + 2
+                          or x0 < -2 or y0 < -2 or x1 > width + 2 or y1 > height + 2)
         # A pre-1.0.2 selection may be on the page yet offset by a whole
         # CropBox translation. Never infer a correction from the text alone.
         if pin.page in legacy_pages:
@@ -293,8 +294,10 @@ class Project:
             raise SaveConflict("保存先が確認時から変更されました。")
         # Non-GUI callers may publish a loaded work file before opening a
         # viewer. Perform the same legacy range verification in that case.
-        if self._revision and not self._sizes:
+        if not self._sizes and (self._revision or any(pin.selection for pin in self.record.comments)):
             self._validate_unopened()
+        if self._sizes:
+            _check_annotations(self._sizes, self.record)
         # The child sees the existing output only to read check marks. It
         # writes exclusively to our staging file and never authorizes a save.
         with _staging_file(path) as temporary:

@@ -29,6 +29,14 @@ class TextSelection:
     text: str
     rects: list[tuple[float, float, float, float]]
 
+    def validate_lines(self) -> None:
+        # PageText.select emits one non-empty line per rectangle, even
+        # when different text layers occupy exactly the same coordinates.
+        if (not isinstance(self.text, str) or not self.rects
+                or self.text.count("\n") + 1 != len(self.rects)
+                or any(not line.strip() for line in self.text.split("\n"))):
+            raise UserError("選択文字列の行と範囲が一致しません。元の作業ファイルを保管してください。")
+
 
 @dataclass
 class CommentPin:
@@ -184,7 +192,9 @@ def _parse_pin(raw: dict) -> CommentPin:
                     or rect[0] >= rect[2] or rect[1] >= rect[3]):
                 raise UserError("選択範囲の座標が不正です。")
             rects.append(tuple(rect))
-        comment["selection"] = TextSelection(selection["text"], rects)
+        parsed = TextSelection(selection["text"], rects)
+        parsed.validate_lines()
+        comment["selection"] = parsed
     try:
         pin = CommentPin(**comment)
     except TypeError as exc:

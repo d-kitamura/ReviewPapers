@@ -283,6 +283,45 @@ class FooterTests(ExportTests):
         self.assertTrue(app.export_status.open_folder.winfo_ismapped())
         self.assertEqual(app.export_status.pdf, self.out)
 
+    def test_save_failure_and_gui_failure_after_real_save_are_distinct(self):
+        work = self.base / "draft.rps"
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(work)), \
+                patch("tkinter.messagebox.showerror") as error:
+            with patch.object(self.project, "save", side_effect=MemoryError("PRIVATE")):
+                self.app._save()
+                self.wait(lambda: not self.app.busy)
+            title, message = error.call_args.args
+            self.assertIn("保存できません", title)
+            self.assertIn("メモリ", message)
+            self.assertNotIn("PRIVATE", message)
+            self.assertFalse(work.exists())
+            with patch.object(self.app, "_saved", side_effect=RuntimeError("PRIVATE")):
+                self.app._save()
+                self.wait(lambda: not self.app.busy)
+            self.assertEqual(error.call_count, 2)
+            title, message = error.call_args.args
+            self.assertIn("保存済み", title)
+            self.assertNotIn("再試行", message)
+            self.assertNotIn("PRIVATE", message)
+            self.assertEqual(Project.load(work).record, self.project.record)
+
+    def test_export_failure_and_gui_failure_after_real_export_are_distinct(self):
+        with patch("tkinter.filedialog.asksaveasfilename", return_value=str(self.out)), \
+                patch("tkinter.messagebox.showerror") as error:
+            with patch.object(self.project, "publish", side_effect=MemoryError("PRIVATE")):
+                self.app._publish()
+                self.wait(lambda: not self.app.busy)
+            self.assertFalse(self.out.exists())
+            self.assertIn("発行できません", error.call_args.args[0])
+            with patch.object(self.app, "_published", side_effect=RuntimeError("PRIVATE")):
+                self.app._publish()
+                self.wait(lambda: not self.app.busy)
+            self.assertEqual(error.call_count, 2)
+            self.assertIn("発行済み", error.call_args.args[0])
+            self.assertNotIn("PRIVATE", error.call_args.args[1])
+            with fitz.open(self.out) as doc:
+                self.assertGreater(len(doc), 0)
+
     def test_missing_export_error_and_editing_hide_stale_actions(self):
         app = self.app
         view = app.export_status
