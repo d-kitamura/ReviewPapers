@@ -52,7 +52,7 @@ def _draw_formula(page: fitz.Page, x: float, y: float, run: FormulaRun) -> None:
 
 
 def _draw_blocks(page: fitz.Page, x: float, y: float,
-                 maximum_width: float, blocks: list[Block]) -> None:
+                 maximum_width: float, blocks: list[Block], fonts: pdftext.CommentFonts) -> None:
     for block in blocks:
         if block["kind"] == "line":
             line_height = block["height"]
@@ -63,8 +63,7 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
                     if block["literal"] or run["kind"] == "literal":
                         literal_line(page, cursor_x, baseline, run["value"], FONT_SIZE, run["width"])
                     else:
-                        draw_text(page, cursor_x, baseline, run["value"],
-                              color=_C_BLACK)
+                        fonts.draw(page, cursor_x, baseline, run["value"])
                 else:
                     formula_y = y + (line_height - run["height"]) / 2 + run["offset"]
                     _draw_formula(page, cursor_x, formula_y, run)
@@ -243,7 +242,7 @@ def draw_listing(page: fitz.Page, listing: list[Entry], offset: float,
                   paper_number: int, paper_matrix: fitz.Matrix,
                   positions: dict[str, tuple[float, float]],
                   targets: dict[str, tuple[int, fitz.Point]],
-                  layers: dict[int, int]) -> dict[int, LocalComment]:
+                  layers: dict[int, int], fonts: pdftext.CommentFonts) -> dict[int, LocalComment]:
     """Save the first destination and the exact bounds of each visible part."""
     local = {}
     left, right = offset + MARGIN, offset + A4_W - MARGIN
@@ -258,7 +257,7 @@ def draw_listing(page: fitz.Page, listing: list[Entry], offset: float,
         targets.setdefault(pin.id, (page.number, fitz.Point(left, y - LINK_VIEW_PADDING)))
         radius = pin_radius_pt(entry.number)
         circle = _draw_number(page, (left + radius, y + radius), entry.number, pin)
-        _draw_blocks(page, left + TEXT_INSET, y, LIST_WIDTH, entry.blocks)
+        _draw_blocks(page, left + TEXT_INSET, y, LIST_WIDTH, entry.blocks, fonts)
         if not entry.first_part:
             draw_text(page, right + pdfchecks.CENTER - 8, y + 11, "続き", 8, _C_MUTED)
         elif pin.created_at:

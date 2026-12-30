@@ -103,6 +103,85 @@ def _mono_font() -> fitz.Font:
     return fitz.Font("cour")
 
 
+class CommentFonts:
+    """Give comment text an exact Unicode mapping without changing its glyphs.
+
+    Identity-H uses a glyph ID as a character code. Several Unicode characters
+    can share that ID, so a single inverse map cannot distinguish e.g. '-' and
+    '‑'. Use a second Type0 dictionary only on collisions. The descendant font,
+    glyph program and widths stay shared. Never edit an imported paper font.
+    """
+
+    def __init__(self, doc: fitz.Document):
+        self.doc = doc
+        self.maps: list[dict[int, str]] = []
+        self.refs: list[int] = []
+        self._page = None
+        self._installed = set()
+
+    def _index(self, char: str) -> int:
+        glyph = _font_metrics(FONT_FILE).has_glyph(ord(char))
+        for index, mapping in enumerate(self.maps):
+            if mapping.setdefault(glyph, char) == char:
+                return index
+        self.maps.append({glyph: char})
+        return len(self.maps) - 1
+
+    def _install(self, page: fitz.Page, index: int) -> str:
+        name = f"RPText{index}"
+        if self._page != page.xref:
+            self._page = page.xref
+            self._installed.clear()
+        if index not in self._installed:
+            base = page.insert_font(fontname=FONT_NAME, fontfile=FONT_FILE)
+            if index == len(self.refs):
+                ref = self.doc.get_new_xref()
+                self.doc.update_object(ref, self.doc.xref_object(base))
+                self.refs.append(ref)
+            # A second review may already contain RPText in an imported form.
+            # Install our reference in the listing page's own resource scope.
+            m = fitz.mupdf
+            pdf = m.pdf_document_from_fz_document(self.doc.this)
+            resources = m.pdf_page_resources(m.pdf_page_from_fz_page(page.this))
+            fonts = m.pdf_dict_gets(resources, "Font")
+            m.pdf_dict_puts(fonts, name, m.pdf_new_indirect(pdf, self.refs[index], 0))
+            self._installed.add(index)
+        return name
+
+    def draw(self, page: fitz.Page, x: float, y: float, text: str) -> None:
+        # Keep the existing fallback for symbols outside the Japanese font.
+        def face(char):
+            if not FONT_FILE or _needs_fallback(char, FONT_FILE):
+                return None
+            return self._index(char)
+
+        for index, group in groupby(text, face):
+            run = "".join(group)
+            if index is None:
+                draw_text(page, x, y, run)
+            else:
+                page.insert_text((x, y), run, fontsize=FONT_SIZE, color=_C_BLACK,
+                                 fontname=self._install(page, index))
+            x += text_width(run, FONT_SIZE)
+
+    def finish(self) -> None:
+        """Write only the codes actually used, once per resource per export."""
+        for index, ref in enumerate(self.refs):
+            entries = [f"<{cid:04X}> <{ord(char):04X}>" for cid, char in sorted(self.maps[index].items())]
+            lines = ["/CIDInit /ProcSet findresource begin", "12 dict begin", "begincmap",
+                     "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+                     f"/CMapName /RPText{index}-UCS def", "/CMapType 2 def",
+                     "1 begincodespacerange", "<0000> <FFFF>", "endcodespacerange"]
+            for start in range(0, len(entries), 100):
+                batch = entries[start:start + 100]
+                lines.extend([f"{len(batch)} beginbfchar", *batch, "endbfchar"])
+            lines.extend(["endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end", ""])
+            cmap = self.doc.get_new_xref()
+            self.doc.update_object(cmap, "<<>>")
+            self.doc.update_stream(cmap, "\n".join(lines).encode("ascii"))
+            self.doc.xref_set_key(ref, "ToUnicode", f"{cmap} 0 R")
+
+
 def _literal_font(char: str) -> fitz.Font:
     # The built-in one-byte Courier encoding turns non-Latin text into dots.
     # Keep ASCII (including backslashes, spaces and _) in the monospace font.

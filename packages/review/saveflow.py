@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 import queue
 import tkinter as tk
@@ -136,7 +137,8 @@ class SaveFlow:
 
         def finish(result, approved):
             if isinstance(result, CheckedOutput):
-                choice = self.decide(decisions.checked_pdf, result.count)
+                confirm = partial(decisions.checked_pdf, two_up=two_up, same_name=result.same_name)
+                choice = self.decide(confirm, result.count)
                 if choice == "copy":
                     self.publish(two_up=two_up, copy_of=path, prepared=result.prepared)
                 elif choice == "overwrite":

@@ -9,7 +9,7 @@ from zipfile import BadZipFile
 
 import fitz
 
-from packages.review import messages, pdfchecks, preview, reportpdf, texrender
+from packages.review import decisions, messages, pdfchecks, pdftext, preview, reportpdf, texrender
 from review_support import review_window
 from packages.review.project import CheckedOutput, Project
 from packages.review.record import new_comment_pin
@@ -44,6 +44,119 @@ class ReturnTests(unittest.TestCase):
 
     def app(self):
         return review_window(self.project)
+
+    def test_comment_copy_preserves_punctuation_spaces_and_compatibility_characters(self):
+        lines = ["paper_data-v1.csv x_i", "https://example.org/a_b-c?x=1&y=2#fig_3",
+                 "a  b -5 dB", "ASCII ~ _ -"]
+        if pdftext.FONT_FILE:
+            # These include pairs sharing glyphs in Meiryo or Harano Aji.
+            lines += ["-5 dB と −5 dB と －5 dB", "測定速度 髙﨑 崎 塚塚 神神",
+                      "−－ ‐‑‒- –‒ _x ~∼"]
+        self.pins[:] = [new_comment_pin(0, 80, 65, "\n".join(lines) + "\n" + r"$x_i-1$")]
+        for mode in (True, False):
+            with self.subTest(two_up=mode):
+                self.assertIsNone(self.project.publish(self.out, two_up=mode))
+                with fitz.open(self.out) as doc:
+                    listing = doc[0 if mode else 1]
+                    left = 595 if mode else 0
+                    body = listing.get_text(clip=(left + 60, 95, left + 547, 440))
+                    self.assertEqual(body.splitlines()[:len(lines)], lines)
+                    self.assertIn("$x_i-1$", body)
+                    self.assertEqual(len(doc), 1 if mode else 2)
+
+    def test_repeated_manuscript_and_comment_fonts_are_independent(self):
+        self.pins[:] = [new_comment_pin(0, 80, 65, "old_file-1.csv")]
+        self.project.publish(self.other)
+        p = Project.from_pdf(self.other)
+        p.record.comments = [new_comment_pin(0, 60, 110, "new_file-2.csv\n" * 55)]
+        for mode in (True, False):
+            self.assertIsNone(p.publish(self.out, two_up=mode))
+            with fitz.open(self.out) as doc:
+                text = "".join(pg.get_text() for pg in doc)
+                self.assertEqual(text.count("new_file-2.csv"), 55)
+                self.assertEqual(text.count("old_file-1.csv"), len(doc) if mode else 1)
+                self.assertGreater(len(doc), 1)
+
+    def test_rechecking_preserves_source_checks_only_in_original_form(self):
+        source = self.student_copy()
+        p = Project.from_pdf(self.out)
+        p.record.comments = [new_comment_pin(0, 55, 160, "New")]
+        for mode in (True, False):
+            with self.subTest(two_up=mode):
+                self.assertIsNone(p.publish(self.other, two_up=mode))
+                with fitz.open(self.other) as doc:
+                    listing = doc[0 if mode else 1]
+                    box, = list(listing.widgets())
+                    for key in ("V", "AS"):
+                        doc.xref_set_key(box.xref, key, "/Yes")
+                    doc.saveIncr()
+                plan = p.publish(self.other, two_up=mode)
+                self.assertIsInstance(plan, CheckedOutput)
+                self.assertEqual(plan.count, 1 if mode else 3)
+                with patch.object(decisions, "file_choice", return_value="overwrite") as ask:
+                    decisions.checked_pdf(None, plan.count, two_up=mode, same_name=False)
+                    notice = ask.call_args.args[1]
+                    self.assertIn(f"{plan.count}件検出", notice.message)
+                    self.assertIn("固定" if mode else "操作できます", notice.message)
+                    self.assertIn("未チェック", notice.message)
+                    self.assertNotIn("失われます", notice.message)
+                    self.assertTrue(ask.call_args.kwargs["prefer_copy"])
+                self.assertIsNone(p.publish(self.other, two_up=mode, approved=plan.prepared,
+                                            overwrite=plan.revision))
+                self.assertEqual(pdfchecks.checked_count(self.other), 0 if mode else 2)
+                with fitz.open(self.other) as result:
+                    self.assertEqual(result.is_form_pdf, 1 if mode else 4)
+                    self.assertEqual(result[0 if mode else 1].first_widget.field_value, "Off")
+                self.assertEqual(self.out.read_bytes(), source)
+
+    @patch("packages.review.decisions.file_choice")
+    @patch("packages.review.app.filedialog.asksaveasfilename")
+    def test_same_name_checked_revision_prefers_copy_and_preserves_original(self, choose, confirm):
+        work = self.base / "review.rps"
+        self.project.save(work)
+        original = self.student_copy()
+        target = self.base / "new" / "DRAFT.PDF"
+        target.parent.mkdir()
+        target.write_bytes(original)
+        app = review_window(Project.load(work), work)
+        choose.side_effect = [str(target), str(target), str(self.other)]
+        confirm.side_effect = ["cancel", "copy"]
+        app._publish()
+        self.assertEqual(target.read_bytes(), original)
+        app._publish(two_up=False)
+        self.assertEqual(confirm.call_count, 2)
+        self.assertEqual(target.read_bytes(), original)
+        for call in confirm.call_args_list:
+            notice = call.args[1]
+            self.assertIn("原稿と同じ名前", notice.title)
+            self.assertIn("改訂", notice.message)
+            self.assertIn("2件検出", notice.message)
+            self.assertTrue(call.kwargs["prefer_copy"])
+        self.assertIn("_別名", choose.call_args.kwargs["initialfile"])
+        with fitz.open(self.other) as result:
+            self.assertEqual(len(result), 2)
+
+    def test_same_name_retry_does_not_reuse_permission_or_skip_math(self):
+        work = self.base / "review.rps"
+        self.pins[0].text = "bad $"
+        self.project.save(work)
+        with fitz.open() as doc:
+            doc.new_page().insert_text((80, 100), "Revised")
+            revised = doc.tobytes()
+        self.input.write_bytes(revised)
+        app = review_window(Project.load(work), work)
+        with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(self.input)), \
+                patch.object(decisions, "check_math", return_value=("publish", None)) as math, \
+                patch.object(decisions, "checked_pdf", side_effect=["overwrite", "cancel"]) as ask, \
+                patch.object(decisions, "save_problem", return_value="retry"), \
+                patch("os.replace", side_effect=PermissionError("busy")):
+            app._publish()
+        math.assert_called_once()
+        self.assertEqual(ask.call_count, 2)
+        for call in ask.call_args_list:
+            self.assertEqual(call.args[1], 0)
+            self.assertTrue(call.kwargs["same_name"])
+        self.assertEqual(self.input.read_bytes(), revised)
 
     def test_warn_before_both_layouts_and_bind_approval_to_one_revision(self):
         for mode in (True, False):

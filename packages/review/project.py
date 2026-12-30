@@ -117,6 +117,7 @@ class CheckedOutput:
     revision: WorkRevision
     count: int
     prepared: reportpdf.PreparedComments
+    same_name: bool = False
 
 
 @dataclass
@@ -336,8 +337,12 @@ def _render_export(record: ReviewRecord, pdf: bytes, temporary: Path, two_up: bo
         if progress:
             progress(reportpdf.ExportProgress("保存先のチェックを確認中…"))
         count = pdfchecks.checked_count(existing)
-        if count:
-            return CheckedOutput(revision, count, prepared)
+        # A portable .rps cannot identify a revised manuscript by absolute
+        # path. An existing file with the original name merits its own warning.
+        # Combine both risks so one choice is bound to this exact revision.
+        same_name = existing.name.casefold() == record.pdf_relpath.casefold()
+        if count or same_name:
+            return CheckedOutput(revision, count, prepared, same_name)
     checkpoint()
     reportpdf.generate_comment_pdf(
         record, pdf, str(temporary), title=f"添削コメント　{record.target_name}",

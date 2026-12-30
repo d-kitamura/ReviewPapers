@@ -86,10 +86,23 @@ def file_choice(root: tk.Tk, notice: Notice, *, action: str, button: str,
     return choice
 
 
-def checked_pdf(root: tk.Tk, count: int) -> str:
-    notice = Notice("修正済みの記録が含まれています",
-                    f"保存先のPDFには、修正済みのチェックが{count}件あります。\n"
-                    "上書きすると、これらのチェックは失われます。")
+def checked_pdf(root: tk.Tk, count: int, *, two_up: bool, same_name: bool) -> str:
+    # Destination checks and fields carried by the source are independent.
+    # Their numbers are local to each review and cannot measure lost progress.
+    title = "原稿と同じ名前のPDFです" if same_name else "修正済みの記録が含まれています"
+    lines = []
+    if same_name:
+        lines.append("保存先のPDFは原稿と同じファイル名です。改訂した原稿の可能性があります。"
+                     "上書きすると、保存先のPDFが添削結果に置き換わります。")
+    if count:
+        lines.append(f"保存先のPDFで修正済みのチェックを{count}件検出しました。"
+                     "今回のコメントのチェック欄はすべて未チェックで発行します。")
+        if two_up:
+            lines.append("原稿に含まれる以前のチェック欄は、原稿を開いたときの状態で固定されます。")
+        else:
+            lines.append("原稿に含まれる以前のチェック欄は、原稿を開いたときの状態で残り、操作できます。")
+    lines.append("保存先のPDFを残すには「別名で保存」を選んでください。")
+    notice = Notice(title, "\n\n".join(lines))
     return file_choice(root, notice, action="overwrite", button="上書きする", prefer_copy=True)
 
 

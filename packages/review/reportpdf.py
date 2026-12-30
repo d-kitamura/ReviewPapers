@@ -7,7 +7,7 @@ import os
 
 import fitz
 
-from packages.review import paperlinks, pdfchecks, pdfdraw, pdfhighlight, pdflayers, pdfview
+from packages.review import paperlinks, pdfchecks, pdfdraw, pdfhighlight, pdflayers, pdftext, pdfview
 from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError
 from packages.review.geometry import drawing_space
@@ -60,6 +60,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
     with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
         layered = pdflayers.check_source(source, two_up=two_up)
         links = paperlinks.collect(source, two_up=two_up)
+        fonts = pdftext.CommentFonts(doc)
         groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
         for original, group in groupby(numbered, key=lambda entry: entry[1].page):
@@ -116,7 +117,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
                 # Use the same drawing space for both directions of the jump.
                 with drawing_space(page if two_up else doc[original], placement, two_up=two_up) as target:
                     local_by_sheet[page.number] = pdfdraw.draw_listing(
-                        page, listing, offset, original, target.matrix, positions, targets, layers)
+                        page, listing, offset, original, target.matrix, positions, targets, layers, fonts)
                 # A long comment has a single completion state on its first sheet.
                 rows = [(entry.number, entry.y) for entry in listing if entry.first_part]
                 if rows:
@@ -140,6 +141,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         if progress:
             progress(ExportProgress("リンクとチェック欄を作成中…"))
         checkpoint()
+        fonts.finish()
         if not two_up and record.comments:
             pdfchecks.interleave(doc, [index for section in sections for index in section])
         paperlinks.restore(links, source, doc, sections, placements, two_up=two_up)

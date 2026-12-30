@@ -185,6 +185,35 @@ class ProcessTests(unittest.TestCase):
         self.assertEqual(result.project.pdf, self.source.read_bytes())
         self.assertEqual(staged.read_text(), '{"version":1,"draft":{},"record":{}}')
 
+    def test_revised_manuscript_after_resume_requires_its_own_approval(self):
+        work = self.folder / "review.rps"
+        self.project.save(work)
+        resumed = Project.load(work)
+        with self.assertRaisesRegex(ValueError, "原稿"):
+            self.background(resumed.publish, self.source)
+        with fitz.open() as doc:
+            doc.new_page().insert_text((70, 75), "Revision")
+            revised = doc.tobytes()
+        self.source.write_bytes(revised)
+        plan = self.background(resumed.publish, self.source)
+        self.assertIsInstance(plan, CheckedOutput)
+        self.assertTrue(plan.same_name)
+        self.assertEqual(plan.count, 0)
+        self.assertEqual(self.source.read_bytes(), revised)
+        newer = revised + b"\n% second revision"
+        self.source.write_bytes(newer)
+        for path in (self.source, self.output):
+            with self.assertRaises(SaveConflict):
+                self.background(resumed.publish, path, approved=plan.prepared, overwrite=plan.revision)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.source.read_bytes(), newer)
+        new_plan = self.background(resumed.publish, self.source)
+        self.assertIsNone(self.background(resumed.publish, self.source, overwrite=new_plan.revision,
+                                          approved=new_plan.prepared))
+        with fitz.open(self.source) as doc:
+            self.assertIn("Original", doc[0].get_text())
+        self.assertEqual(Project.load(work).pdf, self.project.pdf)
+
     def test_formula_decision_checked_destination_and_last_moment_change(self):
         self.project.publish(self.output)
         with fitz.open(self.output) as doc:
