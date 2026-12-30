@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+import re
 
 import fitz
 
@@ -11,6 +12,22 @@ from packages.review.errors import UserError
 from packages.review.geometry import display_matrix
 from packages.review.markers import pin_radius_pt
 from packages.review.record import CommentPin, TextSelection
+
+
+def join_original(text: str) -> str:
+    """Join PDF lines for insertion and copying. The stored line/rectangle pairs must stay intact."""
+    # A line end can hide a word space ("proposed\nmethod", "Fig.\n2").
+    # Keep existing spaces and hyphens, and never add spaces around Japanese.
+    def separator(match: re.Match[str]) -> str:
+        before = text[match.start() - 1] if match.start() else ""
+        after = text[match.end():match.end() + 1]
+        if not before or not after or not (before + after).isascii():
+            return ""
+        if (before.isalnum() or before in ".,:;!?%)]") and (after.isalnum() or after in "(["):
+            return " "
+        return ""
+
+    return re.sub(r"[\r\n]+", separator, text)
 
 
 @dataclass

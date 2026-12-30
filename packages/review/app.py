@@ -9,7 +9,7 @@ import queue
 import sys
 import threading
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, font, messagebox, ttk
 
 from PIL import Image, ImageTk
 
@@ -36,7 +36,7 @@ from packages.review.record import CommentPin, ReviewRecord, TextSelection
 from packages.review.search import Match, comment_sources, match_rects, page_source, selection_query
 from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import (
-    PageText, PageTextCache, Position, pin_positions, selection_anchor,
+    PageText, PageTextCache, Position, join_original, pin_positions, selection_anchor,
 )
 from packages.review.viewport import PageBox, arrange, crop
 from packages.review.viewstate import ZOOM_LEVELS, ViewState, Visit, cache_path, load_local, remember_local
@@ -93,6 +93,10 @@ class ReviewApp:
     _zoom_after_id: str | None = None
     export_status: ExportStatus | None = None
     _export: ExportControl | None = None
+    _marks_hidden = False
+    _hover_action = ""
+    _copy_feedback = ""
+    _hint_after_id: str | None = None
 
     def __init__(self, root: tk.Tk, *, recovery_folder: Path | None = None):
         self.root = root
@@ -405,11 +409,11 @@ class ReviewApp:
         slot.rowconfigure(0, weight=1)
         self.status = ttk.Label(slot, style="Muted.TLabel", width=1, anchor="e")
         self.status.grid(row=0, column=0, sticky="ew")
+        self._hint_font = font.Font(root=self.root, font=ttk.Style(self.root).lookup("Muted.TLabel", "font"))
         slot.bind("<Configure>", self._fit_hint)
         self.export_status = ExportStatus(slot, self.UI_SCALE, self._cancel_export)
         self.export_status.grid(row=0, column=0, sticky="ew")
         self.export_status.grid_remove()
-        self._hint()
 
         body = tk.Frame(self.root, background=p.canvas, padx=self.px(16), pady=self.px(10))
         self._body = body
@@ -445,6 +449,10 @@ class ReviewApp:
         self.root.bind("<Shift-F3>", lambda e: None if e.char else self._step_search(-1))
         self.root.bind("<Escape>", self._escape, add="+")
         self.canvas.bind("<FocusOut>", self._cancel_gesture, add="+")
+        self.canvas.bind("<KeyPress-space>", self._hide_marks)
+        self.canvas.bind("<KeyRelease-space>", self._restore_marks)
+        for event in ("<FocusOut>", "<Unmap>"):
+            self.canvas.bind(event, self._restore_marks, add="+")
         self.root.bind("<Control-0>", lambda _: self._zoom_center(100))
         for key in ("plus", "equal", "KP_Add"):
             self.root.bind(f"<Control-{key}>", lambda _: self._zoom_center(self._next_zoom(1)))
@@ -459,11 +467,14 @@ class ReviewApp:
         self._selection_menu.bind("<ButtonPress>", self._on_menu_press)
         self._selection_menu.bind("<Escape>", self._escape)
         self._selection_menu.bind("<Return>", lambda _: self._comment_selection())
+        self._selection_menu.bind("<Control-c>", self._copy_selection)
         self._selection_menu.bind("<Shift-Left>", lambda _: self._step_selection(-1))
         self._selection_menu.bind("<Shift-Right>", lambda _: self._step_selection(1))
         self._selection_menu.bind("<FocusOut>", lambda _: self._clear_selection())
         if self.root.tk.call("tk", "windowingsystem") == "win32":
             self.root.bind("<Unmap>", self._on_workspace_hidden, add="+")
+        self.canvas.focus_set()
+        self._hint()
 
     def _can_search(self) -> bool:
         return not (self.busy or self.editor.resume_if_open() or self._gesture)
@@ -514,7 +525,8 @@ class ReviewApp:
             y = layout["y0"] + center[1] * self.zoom
             radius = self._pin_radius(hit.source.number) + self.px(4)
             self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                    outline=color, width=width, tags="search")
+                                    outline=color, width=width, tags=("search", "comment-ring"),
+                                    state=self._mark_state())
         else:
             rects = match_rects(self.doc[page], hit)
             if not rects:
@@ -535,6 +547,7 @@ class ReviewApp:
             self._preview.hide()
             self._scroll_to_point(x, y)
             self.session.navigation.record(origin, self._visit(), "search")
+            self._hint()
 
     def _scroll_to_point(self, x: float, y: float, *, margin: int | None = None) -> None:
         width = self.canvas.winfo_width()
@@ -552,6 +565,7 @@ class ReviewApp:
         # A temporary selection button also uses a local grab. Dismiss it
         # when Windows minimizes the manuscript, even if FocusOut was missed.
         if event.widget is self.root:
+            self._restore_marks()
             if self._selection_menu.winfo_manager():
                 self._clear_selection()
             elif self._gesture is not None:
@@ -563,18 +577,69 @@ class ReviewApp:
         self.status.configure(text=text)
 
     def _fit_hint(self, _event=None) -> None:
-        if (not self.busy and not self._selection and not self._pin_drag
-                and not self.export_status.winfo_manager()):
+        if not self._pin_drag:
             self._hint()
 
+    def _guide_parts(self) -> list[str]:
+        if self._pending_range:
+            return [self._copy_feedback or "Ctrl＋C でコピー", "Enter でコメント",
+                    "Ctrl＋F で検索", "Shift＋←／→ で範囲調整", "Esc で解除"]
+        if self._marks_hidden:
+            return ["Space を離して指摘を表示"]
+        if self._hover_action:
+            return [*self._hover_action.split("　"), "Space 長押しで指摘を隠す"]
+
+        parts = []
+        # Reading the history must not flush a coalesced wheel zoom or
+        # consume a visit. A short final page may have a distinct page label.
+        if self.page_layout and self._zoom_after_id is None:
+            here = self._visit()
+            for forward, keys, verb in ((True, "Alt＋→", "に進む"), (False, "Alt＋←", "に戻る")):
+                target = self.session.navigation.next_visit(here, forward=forward)
+                if target is not None:
+                    page = target.display_page if target.display_page is not None else target.view.page
+                    parts.append(f"{keys} で p. {page + 1} {verb}")
+        if self.zoom_percent != 100:
+            parts.append("Ctrl＋0 で幅に合わせる")
+        if not parts:
+            parts.extend(("クリックで追加", "ドラッグで選択"))
+        if self.record.comments:
+            parts.append("Space 長押しで指摘を隠す")
+        if self.zoom_percent == 100:
+            parts.append("Ctrl＋ホイールでズーム")
+        return parts
+
     def _hint(self) -> None:
-        if self.export_status and self.export_status.pdf:
+        if self.busy or not self.export_status or self._hint_after_id is not None:
+            return
+        if self.export_status.pdf:
             self.export_status.grid()
             return
-        hint = "クリックで追加　ドラッグで選択"
-        if self.export_status and self.status.master.winfo_width() >= self.px(515):
-            hint += "　丸数字・色付き範囲で編集　Ctrl＋ホイールでズーム"
-        self._message(hint)
+        # clear() resets the export buttons but their enclosing frame may
+        # still cover this slot after an edit or a cancelled save dialog.
+        if self.export_status.winfo_manager():
+            self.export_status.grid_remove()
+        width = self.status.master.winfo_width() - self.px(4)
+        text = ""
+        for part in self._guide_parts():
+            candidate = f"{text}　{part}" if text else part
+            if text and self._hint_font.measure(candidate) > width:
+                continue
+            text = candidate
+        if self.status["text"] != text:
+            self.status.configure(text=text)
+
+    def _notice(self, message: str) -> None:
+        """Keep a transient result visible across mouse and resize events."""
+        if self._hint_after_id is not None:
+            self.root.after_cancel(self._hint_after_id)
+        self._message(message)
+
+        def expire() -> None:
+            self._hint_after_id = None
+            self._fit_hint()
+
+        self._hint_after_id = self.root.after(3000, expire)
 
     def _refresh(self) -> None:
         self._update_history_buttons()
@@ -683,9 +748,13 @@ class ReviewApp:
         if self.busy:
             return
         if self.project is not None:
+            self._restore_marks()
             self._flush_wheel_zoom()
             self._cancel_gesture()
             self.picker.cancel()
+        if self._hint_after_id is not None:
+            self.root.after_cancel(self._hint_after_id)
+            self._hint_after_id = None
         self.busy = True
         for button in self.actions:
             button.state(["disabled"])
@@ -744,7 +813,7 @@ class ReviewApp:
             # Only restore editing once the worker has released the document
             # and its temporary file. A queued confirmation may now be stale.
             if control and control.cancelled:
-                self._message("PDFの発行をキャンセルしました")
+                self._notice("PDFの発行をキャンセルしました")
                 return
             try:
                 if error:
@@ -785,7 +854,8 @@ class ReviewApp:
         assert view is not None
         requested = self._page_request
         page = requested[1] if requested and requested[0] == self.canvas.canvasy(0) else None
-        return Visit(view, page if page is not None and page != view.page else None)
+        label = page if page is not None else self._center_page(self.canvas.canvasy(0))
+        return Visit(view, page if page is not None and page != view.page else None, label)
 
     def _move_view(self, *, forward: bool) -> str:
         if not self._can_zoom() or self.editor.resume_if_open():
@@ -810,6 +880,7 @@ class ReviewApp:
         if target.requested_page is not None:
             self._page_request = (self.canvas.canvasy(0), target.requested_page)
             self._update_current_page_label(self.canvas.yview()[0])
+        self._hint()
         return "break"
 
     def _can_zoom(self) -> bool:
@@ -899,6 +970,7 @@ class ReviewApp:
             self.canvas.yview_moveto((box["y0"] + pdf_y * self.zoom - y) / total_height)
         self._render_visible_pages(layout_changed=True)
         self._update_current_page_label(self.canvas.yview()[0])
+        self._hint()
 
     def _render_visible_pages(self, *, layout_changed: bool = False) -> None:
         if self._export is not None:
@@ -1024,7 +1096,7 @@ class ReviewApp:
         color = draft.color if draft and draft.id == pin.id else pin.color
         pixels = marker_image(number, color, radius, BLUE if preview else None)
         photo = ImageTk.PhotoImage(pixels, master=self.canvas)
-        item = self.canvas.create_image(x, y, image=photo, tags=tag)
+        item = self.canvas.create_image(x, y, image=photo, tags=tag, state=self._mark_state())
         if preview:
             self._selection_photos.append(photo)
         else:
@@ -1064,7 +1136,7 @@ class ReviewApp:
             photos.append(photo)
             item = self.canvas.create_image(self.page_layout[page]["x0"] + x0,
                                             self.page_layout[page]["y0"] + y0,
-                                            anchor="nw", image=photo, tags=(tag,))
+                                            anchor="nw", image=photo, tags=(tag,), state=self._mark_state())
             if pin is not None:
                 if pin is not self._edit_preview:
                     self._comment_items[item] = pin
@@ -1083,7 +1155,26 @@ class ReviewApp:
         if menu.grab_current() != menu:
             menu.grab_set()
             menu.focus_set()
-            self._message("Ctrl＋F で検索　Shift＋←／→ で範囲調整　Enter でコメント　Esc で解除")
+        self._copy_feedback = ""
+        self._hint()
+
+    def _copy_selection(self, _event=None) -> str:
+        # This binding belongs to the focused selection button only. Leave
+        # the grab and range intact for Shift+arrows, Enter, Ctrl+F or Esc.
+        selection = self._selection
+        if self.busy or not self._pending_range or not selection:
+            return "break"
+        text = join_original(selection.text)
+        if text:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(text)
+            except tk.TclError:
+                self._copy_feedback = "コピーできませんでした"
+            else:
+                self._copy_feedback = "コピーしました"
+            self._hint()
+        return "break"
 
     def _on_menu_press(self, event) -> str | None:
         # A local grab redirects presses outside the button to this widget.
@@ -1096,15 +1187,18 @@ class ReviewApp:
 
     def _clear_selection(self) -> None:
         menu = self._selection_menu
-        if menu.winfo_manager():
+        was_open = menu.winfo_manager()
+        if was_open:
             menu.grab_release()
             menu.place_forget()
-            self._hint()
             if menu.focus_get() == menu:
                 self.canvas.focus_set()
         self.canvas.delete("selection")
         self._selection_photos.clear()
         self._pending_range = None
+        if was_open:
+            self._copy_feedback = ""
+            self._hint()
 
     @property
     def _selection(self) -> TextSelection | None:
@@ -1159,6 +1253,7 @@ class ReviewApp:
         self._page_request = (self.canvas.canvasy(0), target)
         self._update_current_page_label(self.canvas.yview()[0])
         self.session.navigation.record(origin, self._visit())
+        self._hint()
 
     def _on_canvas_xscroll(self, first: str, last: str) -> None:
         self.hsb.set(first, last)
@@ -1178,11 +1273,7 @@ class ReviewApp:
             self.page_label.configure(text="- / -")
             return
         total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
-        center_y = top_fraction * total_height + self.canvas.winfo_height() / 2
-        page = self._page_at_canvas_y(center_y)
-        if page is None:
-            page = next((i for i, box in enumerate(self.page_layout)
-                         if box["y0"] > center_y), len(self.page_layout) - 1)
+        page = self._center_page(top_fraction * total_height)
         if self._page_request and self._page_request[0] == self.canvas.canvasy(0):
             page = self._page_request[1]
         else:
@@ -1190,9 +1281,41 @@ class ReviewApp:
         self.page_index = page
         self.page_label.configure(text=f"{page + 1} / {len(self.page_layout)}")
 
+    def _center_page(self, top: float) -> int:
+        center = top + self.canvas.winfo_height() / 2
+        # When the centre is in a gap, use the following page.
+        return next((i for i, box in enumerate(self.page_layout)
+                     if box["y0"] + box["height"] > center), len(self.page_layout) - 1)
+
+    def _mark_state(self) -> str:
+        return "hidden" if self._marks_hidden else "normal"
+
+    def _set_marks_hidden(self, hidden: bool) -> None:
+        # Reuse the current bitmaps and hit targets. Newly scrolled pages
+        # inherit the same state when their canvas items are created.
+        self._marks_hidden = hidden
+        for tag in ("pin", "highlight", "listed", "comment-ring"):
+            self.canvas.itemconfigure(tag, state=self._mark_state())
+        self._update_cursor()
+        self._hint()
+
+    def _hide_marks(self, event: tk.Event) -> str | None:
+        if (event.state & CONTROL_MASK or self.busy or self._gesture or self._selection
+                or self.editor.read_input is not None):
+            return None
+        if not self._marks_hidden:
+            self._preview.hide()
+            self._hide_handles()
+            self._set_marks_hidden(True)
+        return "break"
+
+    def _restore_marks(self, _event=None) -> None:
+        if self._marks_hidden:
+            self._set_marks_hidden(False)
+
     def _on_canvas_button_press(self, event) -> None:
         self._preview.hide()
-        if self.busy:
+        if self.busy or self._marks_hidden:
             return
         if self._selection:
             # Also handle a press already queued before the popup took the grab.
@@ -1232,6 +1355,13 @@ class ReviewApp:
         if self._gesture is None:
             self._hide_handles()
             self.canvas.configure(cursor="arrow")
+            self._set_hover_action("")
+
+    def _set_hover_action(self, action: str) -> None:
+        # Motion events are frequent. Measure the footer only on transitions.
+        if action != self._hover_action:
+            self._hover_action = action
+            self._hint()
 
     def _update_cursor(self) -> CommentPin | None:
         # A drag owns its starting page until selection or panning ends.
@@ -1255,11 +1385,20 @@ class ReviewApp:
                 cursor = "xterm" if self._text_at(*self._pointer) is not None else "arrow"
         if self.canvas.cget("cursor") != cursor:
             self.canvas.configure(cursor=cursor)
+        if cursor == "sb_h_double_arrow":
+            action = "ドラッグで選択範囲を調整"
+        elif pin is not None and pin.selection:
+            action = "クリックで編集　両端をドラッグで範囲調整" if self._handles.ends else "クリックで編集"
+        elif pin is not None:
+            action = "クリックで編集　ドラッグで移動"
+        else:
+            action = ""
+        self._set_hover_action(action)
         return pin
 
     def _comment_at(self, x: int, y: int) -> CommentPin | None:
         """Pick the topmost mark at a viewport point, using its drawn geometry."""
-        if not self._comment_items:
+        if self._marks_hidden or not self._comment_items:
             return None
         cx, cy = self.canvas.canvasx(x), self.canvas.canvasy(y)
         # Tk returns items from back to front. Circles sit above highlights,
@@ -1523,6 +1662,7 @@ class ReviewApp:
         if self.busy or self.editor.resume_if_open():
             return
 
+        self._restore_marks()
         # A pending hover timer must not supersede the editor preview.
         self._preview.hide()
         edit = self.session.begin(page, pdf_x, pdf_y, existing, selection)
@@ -1601,7 +1741,8 @@ class ReviewApp:
         x, y = box["x0"] + cx * self.zoom, box["y0"] + cy * self.zoom
         radius = self._pin_radius(self._pin_layout.number_for(pin)) + self.px(5)
         self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                outline=BLUE, width=max(2, self.px(2)), tags="listed")
+                                outline=BLUE, width=max(2, self.px(2)), tags="listed",
+                                state=self._mark_state())
         return x, y
 
     def _locate_comment(self, pin: CommentPin | None) -> None:
@@ -1623,6 +1764,7 @@ class ReviewApp:
         if point:
             self._scroll_to_point(*point, margin=self.comment_list.preview_margin(self.canvas))
             self.session.navigation.record(origin, self._visit(), "list")
+            self._hint()
 
     def _edit_pin(self, pin_id: str, after_edit: Callable[[], None] | None = None) -> None:
         pin = next((pin for pin in self.record.comments if pin.id == pin_id), None)

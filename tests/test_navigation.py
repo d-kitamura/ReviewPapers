@@ -50,6 +50,8 @@ class NavigationTests(unittest.TestCase):
         self.assertIsNone(h.move(b, forward=True))
         h.record(b, d, "list")
         h.record(d, b, "list")
+        self.assertEqual(h.next_visit(b, forward=False), c)
+        self.assertEqual(h.next_visit(b, forward=False), c)
         self.assertEqual(h.move(b, forward=False), c)
 
 
@@ -120,6 +122,70 @@ class NavigationWindowTests(unittest.TestCase):
         self.key(app._selection_menu, "<Shift-Right>")
         self.assertEqual(app._selection.text, "分離行列")
 
+    def test_space_is_local_to_the_canvas_and_survives_new_page_items(self):
+        app = self.app
+        c = app.canvas
+        self.key(c, "<KeyPress-space>")
+        self.assertTrue(app._marks_hidden)
+        app._go_to_page(2)
+        app._zoom_center(125)
+        self.root.update()
+        pins = c.find_withtag("pin")
+        self.assertTrue(pins)
+        self.assertTrue(all(c.itemcget(i, "state") == "hidden" for i in pins))
+        app._open_search()
+        self.root.update()
+        self.assertFalse(app._marks_hidden)
+        self.assertTrue(all(c.itemcget(i, "state") == "normal" for i in c.find_withtag("pin")))
+        self.key(app.search.entry, "<KeyPress-space>")
+        self.assertFalse(app._marks_hidden)
+        self.key(app.search.entry, "<Escape>")
+        self.key(c, "<KeyPress-space>")
+        app._on_workspace_hidden(type("Unmap", (), {"widget": self.root})())
+        self.assertFalse(app._marks_hidden)
+        self.assertFalse(app.dirty)
+
+    def test_footer_shows_actual_jumps_and_defers_to_saving_and_export(self):
+        app = self.app
+        app._on_leave(None)
+        self.assertIn("クリックで追加", app.status["text"])
+        app._go_to_page(3)
+        self.root.update()
+        self.assertIn("Alt＋← で p. 1 に戻る", app.status["text"])
+        app._go_to_page(5)
+        self.root.update()
+        self.key(app.canvas, "<Alt-Left>")
+        self.assertIn("Alt＋→ で p. 6 に進む", app.status["text"])
+        self.key(app.canvas, "<Alt-Right>")
+        self.assertEqual(app.page_index, 5)
+        app._zoom_center(150)
+        self.assertIn("Ctrl＋0", app.status["text"])
+        app.busy = True
+        app._message("保存中")
+        app._hint()
+        self.assertEqual(app.status["text"], "保存中")
+        app.busy = False
+        app._published(Path("sample.pdf"))
+        app._on_leave(None)
+        app._hint()
+        self.assertTrue(app.export_status.winfo_manager())
+        app._changed()
+        self.root.update()
+        self.assertFalse(app.export_status.winfo_ismapped())
+        self.assertIn("Ctrl＋0", app.status["text"])
+
+    def test_back_hint_matches_page_label_when_two_sheets_are_visible(self):
+        app = self.app
+        box = app.page_layout[0]
+        app.canvas.yview_scroll(round(box["height"] - 80), "units")
+        self.root.update()
+        self.assertEqual(app._current_view().page, 0)
+        self.assertEqual(app.page_index, 1)
+        app._go_to_page(3)
+        self.assertIn("p. 2 に戻る", app.status["text"])
+        self.key(app.canvas, "<Alt-Left>")
+        self.assertEqual(app.page_index, 1)
+
     def test_selection_and_search_group_restore_origin_without_editing(self):
         app = self.app
         app._go_to_page(3)
@@ -133,6 +199,7 @@ class NavigationWindowTests(unittest.TestCase):
         self.assertEqual(bar.query.get(), "分離行列")
         self.wait(lambda: len(bar.hits) == 5)
         self.assertEqual(bar.active.source.page, 0)
+        self.assertIn("Alt＋← で p. 4 に戻る", app.status["text"])
         self.key(bar.entry, "<Return>")
         self.key(bar.entry, "<F3>")
         self.assertEqual(bar.active.source.page, 2)

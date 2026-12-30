@@ -15,7 +15,8 @@ import fitz
 from PIL import Image
 
 from packages.review import preview, texrender
-from packages.review.editor import CommentEditor, _join_original
+from packages.review.editor import CommentEditor
+from packages.review.selection import join_original
 from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
@@ -42,7 +43,7 @@ class OriginalTextTests(unittest.TestCase):
         ]
         for original, expected in cases:
             with self.subTest(original=original):
-                self.assertEqual(_join_original(original), expected)
+                self.assertEqual(join_original(original), expected)
 
 
 class PreviewTests(unittest.TestCase):
@@ -228,14 +229,33 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(editor.read_input()[0], text)
 
     @staticmethod
-    def wrap_picker(output):
-        return next(child for frame in output.master.winfo_children()
+    def wrap_picker(source):
+        return next(child for frame in source.master.winfo_children()
                     for child in frame.winfo_children() if isinstance(child, ttk.Combobox))
+
+    def test_wrap_picker_precedes_original_or_align_and_fits_the_minimum_width(self):
+        for pin in (self.first, self.second):
+            editor, source, _, buttons = self.open_editor(existing=pin)
+            dialog = editor._active
+            dialog.geometry("560x570")
+            self.root.update()
+            wrap = self.wrap_picker(source)
+            right = buttons.get("原文挿入", buttons["align*挿入"])
+            self.assertEqual(wrap["values"], ("文字折り返し", "単語折り返し"))
+            self.assertLessEqual(wrap.winfo_rootx() + wrap.winfo_width(), right.winfo_rootx())
+            self.assertLess(abs(wrap.winfo_rooty() - right.winfo_rooty()), 14)
+            if pin.selection:
+                right.event_generate("<Enter>")
+                self.root.update()
+                hint = next(w for w in source.master.winfo_children()
+                            if isinstance(w, ttk.Label) and "Shift" in w["text"])
+                self.assertLessEqual(hint.winfo_rootx() + hint.winfo_width(), wrap.winfo_rootx())
+            buttons["キャンセル"].invoke()
 
     def test_wrap_switch_is_shared_and_lasts_for_this_editor_session(self):
         editor, source, output, actions = self.open_editor()
-        wrap = self.wrap_picker(output)
-        self.assertEqual(wrap.get(), "日本語（文字単位）")
+        wrap = self.wrap_picker(source)
+        self.assertEqual(wrap.get(), "文字折り返し")
         text = "English " + "W" * 180 + "\n改行あり"
         source.insert("1.0", text)
         self.wait_for(lambda: output.get("1.0", "end-1c") == text)
@@ -246,7 +266,7 @@ class PreviewTests(unittest.TestCase):
         wrap.current(1)
         wrap.event_generate("<<ComboboxSelected>>")
         self.root.update()
-        self.assertEqual(wrap.get(), "英語（単語単位）")
+        self.assertEqual(wrap.get(), "単語折り返し")
         for pane in (source, output):
             self.assertEqual(pane.index("1.0 +1 display lines"), "1.8")
             self.assertEqual(pane.get("1.0", "end-1c"), text)
@@ -261,8 +281,8 @@ class PreviewTests(unittest.TestCase):
         actions["キャンセル"].invoke()
 
         _, source, output, _ = self.open_editor(editor, existing=self.first)
-        wrap = self.wrap_picker(output)
-        self.assertEqual(wrap.get(), "英語（単語単位）")
+        wrap = self.wrap_picker(source)
+        self.assertEqual(wrap.get(), "単語折り返し")
         self.assertEqual([str(p["wrap"]) for p in (source, output)], ["word"] * 2)
         wrap.current(0)
         wrap.event_generate("<<ComboboxSelected>>")
@@ -274,7 +294,7 @@ class PreviewTests(unittest.TestCase):
     def test_wrap_switch_keeps_the_rendered_formula_and_source_link(self, render):
         render.return_value = Image.new("RGB", (42, 19))
         editor, source, output, buttons = self.open_editor()
-        wrap = self.wrap_picker(output)
+        wrap = self.wrap_picker(source)
         before = "条件は-5 dB以降の傾きを確認し、" + "測定結果" * 9
         text = before + "$T_{20}$ を示します。"
         source.insert("1.0", text)

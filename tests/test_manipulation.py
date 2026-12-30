@@ -358,6 +358,72 @@ class GestureTests(unittest.TestCase):
             self.assertLessEqual(toolbar.winfo_x() + toolbar.winfo_width(), toolbar.master.winfo_width())
             self.assertGreater(app.save_status.winfo_width(), app.px(160))
 
+    def test_space_temporarily_hides_annotations_without_rerender_or_edit(self):
+        app = self.app
+        center = self.point(*app._pin_layout.centers[self.pin.id])
+        app._on_hover(center)
+        self.assertIn("ドラッグで移動", app.status["text"])
+        app._on_hover(self.char(7))
+        self.assertIn("範囲調整", app.status["text"])
+        self.assertIsNotNone(app._handles)
+        ids = app.canvas.find_withtag("pin") + app.canvas.find_withtag("highlight")
+        self.assertGreaterEqual(len(ids), 3)
+        original = dict(app._photos)
+        for _ in range(2):
+            app.canvas.event_generate("<KeyPress-space>")
+            self.root.update()
+        self.assertIn("離して", app.status["text"])
+        self.assertIsNone(app._handles)
+        self.assertIsNone(app._preview.pin)
+        self.assertTrue(all(app.canvas.itemcget(item, "state") == "hidden" for item in ids))
+        self.assertIsNone(app._comment_at(center.x, center.y))
+        self.drag(center, center)
+        app.editor.open.assert_not_called()
+        app.canvas.event_generate("<KeyRelease-space>")
+        self.root.update()
+        self.assertTrue(all(app.canvas.itemcget(item, "state") == "normal" for item in ids))
+        self.assertIs(app._comment_at(center.x, center.y), self.pin)
+        self.assertEqual(app._photos, original)
+        self.assertFalse(app.dirty)
+        self.assertFalse(app.history.available(False))
+
+    def test_copy_adjusted_range_keeps_selection_and_original_text(self):
+        app = self.app
+        self.drag(self.char(10), self.char(11))
+        self.press_key("<Shift-Right>")
+        self.assertIn("Ctrl＋C", app.status["text"])
+        # Never modify the developer's actual clipboard in automated tests.
+        with patch.object(self.root, "clipboard_clear") as clear, \
+                patch.object(self.root, "clipboard_append") as append:
+            self.press_key("<Control-c>")
+            clear.assert_called_once_with()
+            append.assert_called_once_with("る．次")
+            self.assertIn("コピーしました", app.status["text"])
+            self.assertEqual(app._selection.text, "る．\n次")
+            self.assertIs(self.root.grab_current(), app._selection_menu)
+            self.press_key("<Shift-Left>")
+            self.assertIn("Ctrl＋C", app.status["text"])
+            self.press_key("<Control-c>")
+            self.assertEqual(append.call_args.args, ("る．",))
+            self.press_key("<Return>")
+        self.assertIsNone(self.root.grab_current())
+        self.assertEqual(app.editor.open.call_args.args[2].text, "る．")
+        self.assertFalse(app.dirty)
+
+    def test_copy_failure_can_retry_or_escape_without_losing_selection(self):
+        app = self.app
+        self.drag(self.char(6), self.char(10))
+        with patch.object(self.root, "clipboard_clear", side_effect=tk.TclError("busy")), \
+                patch.object(self.root, "clipboard_append") as append:
+            self.press_key("<Control-c>")
+            append.assert_not_called()
+        self.assertIn("コピーできません", app.status["text"])
+        self.assertEqual(app._selection.text, "予想される")
+        self.press_key("<Escape>")
+        self.assertIsNone(app._selection)
+        self.assertIsNone(self.root.grab_current())
+        self.assertFalse(app.dirty)
+
     def test_shift_arrows_and_enter_on_actual_button(self):
         app = self.app
         self.drag(self.char(6), self.char(11))

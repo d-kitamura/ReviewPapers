@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 import math
@@ -43,6 +43,9 @@ class Visit:
     """Session-only destination, including the page chosen on a short last sheet."""
     view: ViewState
     requested_page: int | None = None
+    # The page label follows the viewport centre; scroll restoration uses
+    # the top edge. A resize alone must not create an extra history step.
+    display_page: int | None = field(default=None, compare=False)
 
 
 class ViewHistory:
@@ -65,6 +68,11 @@ class ViewHistory:
     def finish(self, group: str) -> None:
         if self._group == group:
             self._group = None
+
+    def next_visit(self, current: Visit, *, forward: bool) -> Visit | None:
+        """Look ahead without consuming history, even if search wrapped around."""
+        source = self._forward if forward else self._back
+        return next((visit for visit in reversed(source) if visit != current), None)
 
     def move(self, current: Visit, *, forward: bool) -> Visit | None:
         source, other = (self._forward, self._back) if forward else (self._back, self._forward)
