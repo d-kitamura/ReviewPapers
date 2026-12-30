@@ -37,6 +37,12 @@ GUI変更では、実際に `pixi run gui` を起動して原稿を開く操作�
 PDF生成変更では、生成PDFを再度開いてリンク矩形・移動先・透明度・選択可能なTeX文字列を検査し、
 Poppler等で全ページを画像化して目視確認する。
 
+## 変更箇所とテストの選び方
+
+- [実装とテストの対応表](docs/implementation_handoff.md#refactor-120)から対象を確認する。
+- 保存先の照合と再試行は `test_saveflow.py`、ワーカーの完了と例外は `test_background.py` で個別に試す。実際の保存・発行とプロセスの試験も残す。
+- Tkを使うテストは `tests/review_support.py` の `ReviewWindowMixin` を利用できる。フォーカスが競合するため、開発版の全件試験、GUI操作確認、配布版の画面テストは順番に実行する。
+
 ## データとGit
 
 - `.review_root`、`.pixi/`、対象PDF、生成PDF、`.rps`、実レビューJSONはコミットしない。
