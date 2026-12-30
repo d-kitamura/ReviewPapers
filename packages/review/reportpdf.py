@@ -7,7 +7,7 @@ import os
 
 import fitz
 
-from packages.review import pdfchecks, pdfdraw, pdfhighlight, pdflayers, pdfview
+from packages.review import paperlinks, pdfchecks, pdfdraw, pdfhighlight, pdflayers, pdfview
 from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError
 from packages.review.geometry import drawing_space
@@ -47,31 +47,6 @@ def _fit_left(bounds: fitz.Rect) -> fitz.Matrix:
                        (A4_H - bounds.height * scale) / 2)
 
 
-def _copy_paper_links(source: fitz.Document, doc: fitz.Document,
-                      sections: list[list[int]], placements: list[fitz.Matrix]) -> None:
-    """Form XObjects do not carry links. Remap after every sheet is known."""
-    for original, sheets in enumerate(sections):
-        checkpoint()
-        for link in source[original].get_links():
-            if "from" not in link:
-                continue
-            rect = (link["from"] & source[original].rect) * placements[original]
-            if rect.is_empty:
-                continue
-            if link["kind"] == fitz.LINK_URI:
-                action = {"kind": fitz.LINK_URI, "uri": link["uri"]}
-            elif (link["kind"] in (fitz.LINK_GOTO, fitz.LINK_NAMED)
-                  and 0 <= link.get("page", -1) < len(sections)):
-                dest = link["page"]
-                point = link.get("to", fitz.Point()) * placements[dest]
-                action = {"kind": fitz.LINK_GOTO, "page": sections[dest][0], "to": point,
-                          "zoom": link.get("zoom", 0)}
-            else:
-                continue
-            for index in sheets:
-                doc[index].insert_link({"from": rect, **action})
-
-
 def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_path: str,
                          title: str, comment_title: str = "コメント一覧", *,
                          two_up: bool = True, prepared: PreparedComments | None = None,
@@ -84,6 +59,7 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
     checkpoint()
     with pdfview.open_pdf(pdf_path) as source, fitz.open() as doc:
         layered = pdflayers.check_source(source, two_up=two_up)
+        links = paperlinks.collect(source, two_up=two_up)
         groups = {}
         numbered = enumerate(sorted_pins(record.comments), 1)
         for original, group in groupby(numbered, key=lambda entry: entry[1].page):
@@ -164,10 +140,9 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         if progress:
             progress(ExportProgress("リンクとチェック欄を作成中…"))
         checkpoint()
-        if two_up:
-            _copy_paper_links(source, doc, sections, placements)
-        elif record.comments:
+        if not two_up and record.comments:
             pdfchecks.interleave(doc, [index for section in sections for index in section])
+        paperlinks.restore(links, source, doc, sections, placements, two_up=two_up)
         if layered:
             pdflayers.transfer(source, doc)
         # Both layout modes now use final page numbers for links and form fields.

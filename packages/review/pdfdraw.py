@@ -8,6 +8,7 @@ import fitz
 
 from packages.review import pdfchecks, pdfhighlight, pdftext
 from packages.review.cancellation import checkpoint
+from packages.review.errors import UserError
 from packages.review.geometry import PaperTransform
 from packages.review.markers import INK, digit_scale, pin_radius_pt
 from packages.review.pdfcompose import (
@@ -100,6 +101,13 @@ def draw_heading(page: fitz.Page, offset: float, title: str, comment_title: str,
             if available < 0:
                 short_title = title[:i] + "…"
                 break
+    # A legacy title can contain invisible marks unsupported by the
+    # bundled font. Check only what remains after truncation, before drawing
+    # anything. Validation of the actual comments remains strict.
+    try:
+        pdftext.check_glyphs(short_title)
+    except UserError:
+        short_title = "添削コメント"
     draw_text(page, left, 29, short_title, SMALL_FONT_SIZE, _C_MUTED)
     if not total:
         draw_text(page, left, 56, page_label, TITLE_FONT_SIZE, _C_INK, bold=True)

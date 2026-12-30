@@ -18,6 +18,20 @@ from packages.review.search import Match, match_rects, page_source
 from packages.review.selection import PageText, selection_anchor
 
 
+def printed_area(page, area):
+    """Use MuPDF's print intent. get_pixmap() alone uses screen visibility."""
+    m = fitz.mupdf
+    bitmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(area), 0)
+    bitmap.clear_with(255)
+    identity = m.FzMatrix(1, 0, 0, 1, 0, 0)
+    device = m.fz_new_draw_device(identity, bitmap.this)
+    try:
+        m.pdf_run_page_with_usage(m.pdf_page_from_fz_page(page.this), device, identity, "Print", m.FzCookie())
+    finally:
+        m.fz_close_device(device)
+    return bitmap.samples
+
+
 class FidelityTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
@@ -216,7 +230,7 @@ class FidelityTests(unittest.TestCase):
         self.assertEqual(before, self.out.read_bytes())
 
     def test_no_view_notes_and_widgets_never_become_page_content(self):
-        for flags in (32, 36):
+        for flags in (32, 36, 32 | 256):
             for form in (False, True):
                 def add(doc, page):
                     if form:
@@ -245,10 +259,22 @@ class FidelityTests(unittest.TestCase):
                         pdf = m.pdf_document_from_fz_document(doc.this)
                         self.assertTrue(any(m.pdf_to_int(m.pdf_dict_gets(
                             m.pdf_load_object(pdf, x), "F")) == flags for x, *_ in doc[0].annot_xrefs()))
+                        clip = (60, 240, 180, 270)
+                        self.assertEqual(min(doc[0].get_pixmap(clip=clip).samples), 255)
+                        self.assertEqual(min(printed_area(doc[0], clip)) < 255, flags == 36)
                     before = self.out.read_bytes()
-                    with self.assertRaisesRegex(ValueError, "非表示"):
-                        project.publish(self.out)
-                    self.assertEqual(self.out.read_bytes(), before)
+                    if flags == 32:
+                        original = project.pdf
+                        self.assertIsNone(project.publish(self.out))
+                        self.assertEqual(project.pdf, original)
+                        with fitz.open(self.out) as result:
+                            self.assertNotIn("PRIVATE", result[0].get_text())
+                            self.assertEqual(min(result[0].get_pixmap(clip=clip).samples), 255)
+                            self.assertEqual(min(printed_area(result[0], clip)), 255)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "非表示"):
+                            project.publish(self.out)
+                        self.assertEqual(self.out.read_bytes(), before)
 
     def test_visible_and_hidden_appearances_in_two_up(self):
         def add(doc, page):
