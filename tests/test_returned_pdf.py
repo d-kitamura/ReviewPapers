@@ -20,7 +20,7 @@ class ReturnTests(unittest.TestCase):
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.base = Path(folder.name)
+        self.base = Path(folder.name).resolve()
         self.input = self.base / "draft.pdf"
         self.out = self.base / "学生の返答.pdf"
         self.other = self.base / "別名.pdf"
@@ -264,6 +264,62 @@ class ReturnTests(unittest.TestCase):
         self.assertIn("バックアップ", notice.message)
         self.assertNotIn("zip", notice.message)
         self.assertIn("破損", messages.read_notice(fitz.FileDataError("broken")).message)
+
+    def test_cropped_rewritten_progress_box_blocks_silent_overwrite(self):
+        for mode in (True, False):
+            self.project.publish(self.other, two_up=mode)
+            for changes in range(4):
+                with fitz.open(self.other) as doc:
+                    page = doc[0 if mode else 1]
+                    xref = page.first_widget.xref
+                    doc.xref_set_key(xref, "AS", "/Yes")
+                    doc.xref_set_key(xref, "V", "/Yes")
+                    if changes >= 1:
+                        doc.xref_set_key(xref, "TU", "null")
+                    if changes >= 2:
+                        ref = int(doc.xref_get_key(xref, "AP/N/Yes")[1].split()[0])
+                        doc.update_stream(ref, doc.xref_stream(ref) + b"\n ")
+                    if changes >= 3:
+                        crop = page.cropbox
+                        crop.x1 -= 5
+                        page.set_cropbox(crop)
+                    doc.save(self.out)
+                if changes < 3:
+                    self.assertEqual(pdfchecks.checked_count(self.out), 1)
+                else:
+                    before = self.out.read_bytes()
+                    with self.assertRaises(pdfchecks.AmbiguousChecks):
+                        self.project.publish(self.out, two_up=mode)
+                    self.assertEqual(before, self.out.read_bytes())
+
+    def test_numbered_equation_ink_tail_and_tag_survive_cache_and_both_layouts(self):
+        for count in (16, 17, 20):
+            body = "y&=" + "x+" * count + "12345"
+            source = r"\begin{align}" + "\n" + body + "\n" + r"\end{align}"
+            artifact = texrender.render_formula(source, str(self.base))
+            with patch.object(texrender, "_compile", side_effect=AssertionError("cache miss")):
+                self.assertEqual(texrender.render_formula(source, str(self.base)), artifact)
+            with fitz.open(artifact.pdf_path) as doc:
+                page = doc[0]
+                self.assertIn("12345", page.get_text())
+                self.assertIn("(1)", page.get_text())
+                self.assertLessEqual(max(r[2] for _, r in page.get_bboxlog()), page.rect.width)
+        self.pins[0].text = source
+        for mode in (True, False):
+            self.assertIsNone(self.project.publish(self.out, two_up=mode))
+            with fitz.open(self.out) as doc:
+                page = doc[0 if mode else 1]
+                # Distinguish the actual math glyphs from the copyable source.
+                self.assertIn("(1)", page.get_text())
+                self.assertGreaterEqual(len(page.search_for("12345")), 2)
+
+    def test_failed_reflow_is_not_cached(self):
+        source = r"\begin{align}y&=x\end{align}"
+        with patch.object(texrender, "_required_width", return_value=450) as width:
+            with self.assertRaisesRegex(texrender.TeXRenderError, "幅"):
+                texrender.render_formula(source, str(self.base / "cache"))
+            self.assertEqual(width.call_count, 2)
+        self.assertFalse(list((self.base / "cache").rglob("*.pdf")))
 
     def test_direct_unicode_is_warned_in_preview_before_cache_or_compiler(self):
         with patch.object(texrender, "_compiler") as launch:

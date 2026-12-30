@@ -18,6 +18,7 @@ from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
 from packages.review.viewstate import ViewState
+from packages.review.revisions import SaveConflict
 
 
 class RecoveryFixture(unittest.TestCase):
@@ -64,6 +65,31 @@ class RecoveryTests(RecoveryFixture):
         self.assertEqual(restored.project.record.comments[0].text, "確定")
         self.assertEqual(restored.draft, self.draft)
         self.assertEqual(session.title(), "原稿.pdf")
+
+    def test_restore_requires_fresh_path_then_resumes_ordinary_conflict_checks(self):
+        work = self.folder.parent / "original.rps"
+        copy = self.folder.parent / "new.rps"
+        self.project.save(work)
+        self.pin.text = "recover me"
+        session = self.backup(self.draft)
+        self.assertNotIn(str(work), session.state.read_text(encoding="utf-8"))
+        self.pin.text = "external update"
+        self.project.save(work)
+        before = work.read_bytes()
+        restored = session.read()
+        self.assertEqual(restored.draft, self.draft)
+        with self.assertRaisesRegex(SaveConflict, "未使用"):
+            restored.project.save(work)
+        self.assertEqual(before, work.read_bytes())
+        self.assertTrue(restored.project.recovered)
+        restored.project.save(copy)
+        self.assertFalse(restored.project.recovered)
+        self.assertEqual(Project.load(copy).record.comments[0].text, "recover me")
+        restored.project.save(copy)
+        copy.write_bytes(before)
+        with self.assertRaises(SaveConflict):
+            restored.project.save(copy)
+        self.assertEqual(copy.read_bytes(), before)
 
     def test_other_windows_cannot_recover_or_clear_active_session(self):
         session = self.backup(self.draft)

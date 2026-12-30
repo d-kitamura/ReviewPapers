@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 import time
 from typing import BinaryIO
 
-from packages.review.revisions import SaveConflict, WorkRevision, save_guard
+from packages.review.revisions import SaveConflict, WorkRevision, commit_output, save_guard
 
 if os.name == "nt":
     import ctypes
@@ -125,7 +125,7 @@ class WorkOutput:
                     # Rename preserves attributes. Never commit a hidden .rps.
                     _hidden(temporary, False)
                     try:
-                        os.replace(temporary, path)
+                        commit_output(temporary, path, expected)
                     except OSError:
                         with suppress(OSError, SaveConflict):
                             if stage.unchanged():

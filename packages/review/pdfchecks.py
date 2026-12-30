@@ -44,7 +44,9 @@ def _progress_box(page: fitz.Page, widget: fitz.Widget) -> bool:
         return True
     # Some editors regenerate appearances and strip both names. The
     # printed progress header over the right-hand column then remains.
-    if label or original or (in_margin and (name or page.search_for("修正済"))):
+    # A crop can also move the margin. A surviving name on a page with
+    # our progress header is sufficient to stop, not to claim a count.
+    if label or original or (name and in_margin) or ((name or in_margin) and page.search_for("修正済")):
         raise AmbiguousChecks("修正済みの可能性があるチェック欄を識別できませんでした。")
     return False
 

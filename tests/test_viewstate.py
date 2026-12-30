@@ -89,7 +89,10 @@ class ViewStateTests(unittest.TestCase):
         root.attributes("-alpha", 0.0)
         app = ReviewApp(root)
         root.geometry(f"{width}x680")
-        app._start(Project.load(self.path), self.path)
+        # Follow the real open path so a short TEMP alias and the long
+        # destination after saving share the same local view cache.
+        with patch.object(app, "_run", side_effect=lambda _, fn, done, **kw: done(fn())):
+            app._read_work(self.path)
 
         def cleanup():
             if not app.doc.is_closed:

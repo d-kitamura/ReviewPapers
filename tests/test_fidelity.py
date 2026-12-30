@@ -215,6 +215,52 @@ class FidelityTests(unittest.TestCase):
             review.publish(self.out, two_up=True)
         self.assertEqual(before, self.out.read_bytes())
 
+    def test_no_view_notes_and_widgets_never_become_page_content(self):
+        for flags in (32, 36):
+            for form in (False, True):
+                def add(doc, page):
+                    if form:
+                        field = fitz.Widget()
+                        field.field_type = fitz.PDF_WIDGET_TYPE_TEXT
+                        field.field_name = "hidden"
+                        field.field_value = "PRIVATE"
+                        field.rect = fitz.Rect(60, 240, 180, 270)
+                        ref = page.add_widget(field).xref
+                    else:
+                        ref = page.add_freetext_annot((60, 240, 180, 270), "PRIVATE").xref
+                    value = str(flags)
+                    if form:
+                        indirect = doc.get_new_xref()
+                        doc.update_object(indirect, value)
+                        value = f"{indirect} 0 R"
+                    doc.xref_set_key(ref, "F", value)
+
+                with self.subTest(flags=flags, form=form):
+                    project = self.paper(add)
+                    project.publish(self.out, two_up=False)
+                    # A low-level PDF reference can keep the Windows file
+                    # locked beyond the high-level document context.
+                    with fitz.open(stream=self.out.read_bytes(), filetype="pdf") as doc:
+                        m = fitz.mupdf
+                        pdf = m.pdf_document_from_fz_document(doc.this)
+                        self.assertTrue(any(m.pdf_to_int(m.pdf_dict_gets(
+                            m.pdf_load_object(pdf, x), "F")) == flags for x, *_ in doc[0].annot_xrefs()))
+                    before = self.out.read_bytes()
+                    with self.assertRaisesRegex(ValueError, "非表示"):
+                        project.publish(self.out)
+                    self.assertEqual(self.out.read_bytes(), before)
+
+    def test_visible_and_hidden_appearances_in_two_up(self):
+        def add(doc, page):
+            page.add_freetext_annot((60, 220, 190, 260), "VISIBLE")
+            hidden = page.add_freetext_annot((60, 300, 190, 340), "PRIVATE")
+            hidden.set_flags(fitz.PDF_ANNOT_IS_HIDDEN)
+
+        self.paper(add).publish(self.out)
+        with fitz.open(self.out) as doc:
+            self.assertIn("VISIBLE", doc[0].get_text())
+            self.assertNotIn("PRIVATE", doc[0].get_text())
+
     def test_print_visibility_is_not_screen_visibility(self):
         def setup(doc, page):
             on = doc.add_ocg("Screen", on=True)

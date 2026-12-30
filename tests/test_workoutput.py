@@ -29,7 +29,7 @@ class WorkOutputTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        self.base = Path(temp.name).resolve()
         self.folder = self.base / "手動 保存"
         self.folder.mkdir()
         self.work = self.folder / "添削.rps"
@@ -88,7 +88,8 @@ class WorkOutputTests(unittest.TestCase):
                     else:
                         dst.write_bytes(b"other")
 
-                with patch("os.replace", side_effect=busy()) as move, \
+                operation = ("os.rename" if os.name == "nt" else "os.link") if action == "create" else "os.replace"
+                with patch(operation, side_effect=busy()) as move, \
                         patch.object(workoutput.time, "sleep", change), self.assertRaises(SaveConflict):
                     self.p.save(dst)
                 self.assertEqual(move.call_count, 1)
@@ -212,7 +213,7 @@ class WorkOutputTests(unittest.TestCase):
             with self.subTest(name=name):
                 dst = self.folder / name
                 readers = []
-                replace = os.replace
+                replace = os.replace if dst == self.work else os.rename
 
                 def guarded(src, path):
                     if not readers:
@@ -225,7 +226,7 @@ class WorkOutputTests(unittest.TestCase):
                     self.assertTrue(stage.stat().st_file_attributes & stat.FILE_ATTRIBUTE_HIDDEN)
 
                 try:
-                    with patch("os.replace", guarded), patch.object(workoutput.time, "sleep", release):
+                    with patch.object(os, replace.__name__, guarded), patch.object(workoutput.time, "sleep", release):
                         self.p.save(dst)
                     self.assertTrue(readers[0].closed)
                     self.assert_committed(dst)

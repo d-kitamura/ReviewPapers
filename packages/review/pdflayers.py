@@ -32,8 +32,9 @@ def _array(obj, key: str, *, required=False):
 
 def check_source(source: fitz.Document, *, two_up: bool) -> bool:
     layered = source.xref_get_key(source.pdf_catalog(), "OCProperties")[0] != "null"
+    m = fitz.mupdf
+    pdf = m.pdf_document_from_fz_document(source.this)
     if layered:
-        m = fitz.mupdf
         _, props = _properties(source)
         config = m.pdf_dict_gets(props, "D")
         groups = _array(props, "OCGs", required=True)
@@ -58,11 +59,20 @@ def check_source(source: fitz.Document, *, two_up: bool) -> bool:
     for page in source:
         checkpoint()
         user_unit(page)
-        if layered and two_up:
+        if two_up:
             # bake() turns annotation appearances into page content and
             # cannot keep a visibility condition attached to the annotation.
             for ref, _, _ in page.annot_xrefs():
-                if source.xref_get_key(ref, "OC")[0] != "null":
+                # Includes form widgets. NoView can coexist with Print, so
+                # neither always painting nor dropping the appearance is safe.
+                # /F may be an indirect reference to a number.
+                flags = m.pdf_dict_gets(m.pdf_load_object(pdf, ref), "F")
+                if m.pdf_to_int(flags) & fitz.PDF_ANNOT_IS_NO_VIEW:
+                    raise UserError(
+                        f"原稿の {page.number + 1} ページに画面では非表示の注釈またはフォームがあります。"
+                        "2アップでは表示されるおそれがあるため、発行を中止しました。"
+                        "従来形式でも注釈のデータは残ります。不要な場合は原稿のコピーから削除してください。")
+                if layered and source.xref_get_key(ref, "OC")[0] != "null":
                     raise UserError(_ERROR)
     return layered
 

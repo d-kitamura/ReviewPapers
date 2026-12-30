@@ -291,7 +291,7 @@ class ReviewApp:
 
     def _read_work(self, path: Path) -> None:
         self._run("作業ファイルを読み込み中…", lambda: Project.load(path),
-                  lambda project: self._start(project, path), reading_work=True)
+                  lambda project: self._start(project, project.work_path), reading_work=True)
 
     def _start(self, project: Project, path: Path | None = None, *,
                recovered: recovery.Session | None = None) -> None:

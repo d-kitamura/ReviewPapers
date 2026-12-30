@@ -22,7 +22,7 @@ class ExportTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.base = Path(tmp.name) / "日本語 & spaces"
+        self.base = Path(tmp.name).resolve() / "日本語 & spaces"
         self.base.mkdir()
         self.out = self.base / "添削 (1).pdf"
         self.original = self.base / "原稿.pdf"

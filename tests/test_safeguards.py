@@ -23,7 +23,7 @@ class DocumentTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.folder = Path(temp.name)
+        self.folder = Path(temp.name).resolve()
         profile = patch.dict(os.environ, LOCALAPPDATA=temp.name, XDG_CACHE_HOME=temp.name)
         profile.start()
         self.addCleanup(profile.stop)

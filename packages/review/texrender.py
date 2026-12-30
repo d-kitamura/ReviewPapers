@@ -33,9 +33,9 @@ from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError, space_error
 
 SegmentKind = Literal["text", "inline_math", "display_math"]
-# Display math still uses the original page geometry and cache.
 _RENDERER_VERSION = "2"
-_DISPLAY_RENDERER_VERSION = "1"
+# Do not reuse align PDFs that predate the painted-bounds check.
+_DISPLAY_RENDERER_VERSION = "display-2"
 _TEX_PT_TO_PDF = 72 / 72.27
 # In the fixed 10pt Computer Modern setup, fontdimen22 of the symbol
 # font places the math axis 2.5 TeX points above the baseline.
@@ -180,7 +180,7 @@ def inline_baseline(scale: float) -> float:
     return _AXIS_HEIGHT * scale
 
 
-def _document_source(formula_source: str) -> str:
+def _document_source(formula_source: str, width: int | None = None) -> str:
     if formula_source.startswith("$"):
         # Keep the math axis (the middle of "=") at the center of the PDF.
         # Each consumer can then align the baseline to its own body font.
@@ -203,6 +203,7 @@ def _document_source(formula_source: str) -> str:
         r"\usepackage{amssymb}",
         r"\usepackage{bm}",
         r"\pagestyle{empty}",
+        *([rf"\setlength{{\textwidth}}{{{width}bp}}"] if width else []),
         r"\begin{document}",
         formula_source,
         r"\end{document}",
@@ -296,6 +297,70 @@ def _compile(args: list[str], *, timeout: int, **options) -> subprocess.Complete
         return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
 
+def _run_compiler(command: list[str], environment: dict[str, str] | None, tex_path: Path,
+                  output_dir: Path, timeout_seconds: int) -> None:
+    creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    try:
+        completed = _compile(
+            [*command, "--outdir", str(output_dir), str(tex_path)],
+            cwd=str(tex_path.parent),
+            env=environment,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_seconds,
+            creationflags=creationflags,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise TeXEnvironmentError("数式のコンパイルが時間切れになりました。") from exc
+    except OSError as exc:
+        if space_error(exc):
+            raise
+        raise TeXEnvironmentError("数式処理を起動できませんでした。実行権限とインストール先をご確認ください。") from exc
+    if completed.returncode != 0 or not (output_dir / "formula.pdf").exists():
+        diagnostics = (completed.stderr or "") + "\n" + (completed.stdout or "")
+        if space_error(diagnostics):
+            raise OSError(errno.ENOSPC, "数式用の一時フォルダの空き容量が不足しています。")
+        if re.search(r"permission denied|access is denied|os error (?:5|13)\b|アクセスが拒否",
+                     diagnostics, re.I):
+            raise TeXEnvironmentError("数式処理に必要なファイルの読み書き権限をご確認ください。")
+        details = (completed.stderr or completed.stdout or "不明なTeXエラー").strip()
+        details = "\n".join(details.splitlines()[-8:])
+        raise TeXRenderError(details)
+    # A successful process exit does not guarantee a complete formula.
+    diagnostics = (completed.stderr or "") + "\n" + (completed.stdout or "")
+    if re.search(r"missing character:|there is no .+ in font ", diagnostics, re.I):
+        raise TeXRenderError("数式に表示できない文字があります。TeXコマンドに置き換えてください。")
+
+
+def _required_width(path: Path, display: bool) -> int | None:
+    """Check paint commands, including glyphs outside the visible page.
+
+    Numbered align may retain the default text width even when its row is
+    wider. Leave room on both sides for the tag and let amsmath place it.
+    A second failure goes through the normal edit / show source decision.
+    """
+    with fitz.open(path) as doc:
+        if len(doc) != 1:
+            raise TeXRenderError("数式レンダラーが複数ページを生成しました。")
+        if not display:
+            return None
+        page = doc[0]
+        ink = fitz.Rect()
+        for kind, bounds in page.get_bboxlog():
+            if kind != "ignore-text":
+                ink |= fitz.Rect(bounds)
+        if ink.is_empty:
+            raise TeXRenderError("数式の表示内容が空です。")
+        # The bbox log adds a 1pt text margin. Keep the standalone border
+        # as a guard against ink crossing the edge after rounding.
+        if ink.x0 < 0 or ink.y0 < 0 or ink.y1 > page.rect.height:
+            raise TeXRenderError("数式の一部が表示範囲を超えています。式を分割してください。")
+        if ink.x1 > page.rect.width:
+            return int(ink.x1) + 60
+    return None
+
+
 def render_formula(source: str, cache_dir: str | None = None,
                    timeout_seconds: int = 240) -> FormulaArtifact:
     """Compile one formula to a tightly cropped vector PDF and cache it."""
@@ -317,41 +382,18 @@ def render_formula(source: str, cache_dir: str | None = None,
             tex_path = temporary_path / "formula.tex"
             output_dir = temporary_path / "out"
             output_dir.mkdir()
-            tex_path.write_text(_document_source(source), encoding="utf-8")
-            creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-            command, environment = _compiler(cache)
-            try:
-                completed = _compile(
-                    [*command, "--outdir", str(output_dir), str(tex_path)],
-                    cwd=temporary,
-                    env=environment,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=timeout_seconds,
-                    creationflags=creationflags,
-                )
-            except subprocess.TimeoutExpired as exc:
-                raise TeXEnvironmentError("数式のコンパイルが時間切れになりました。") from exc
-            except OSError as exc:
-                if space_error(exc):
-                    raise
-                raise TeXEnvironmentError("数式処理を起動できませんでした。実行権限とインストール先をご確認ください。") from exc
             generated_pdf = output_dir / "formula.pdf"
-            if completed.returncode != 0 or not generated_pdf.exists():
-                diagnostics = (completed.stderr or "") + "\n" + (completed.stdout or "")
-                if space_error(diagnostics):
-                    raise OSError(errno.ENOSPC, "数式用の一時フォルダの空き容量が不足しています。")
-                if re.search(r"permission denied|access is denied|os error (?:5|13)\b|アクセスが拒否",
-                             diagnostics, re.I):
-                    raise TeXEnvironmentError("数式処理に必要なファイルの読み書き権限をご確認ください。")
-                details = (completed.stderr or completed.stdout or "不明なTeXエラー").strip()
-                details = "\n".join(details.splitlines()[-8:])
-                raise TeXRenderError(details)
-            # A successful process exit does not guarantee a complete formula.
-            diagnostics = (completed.stderr or "") + "\n" + (completed.stdout or "")
-            if re.search(r"missing character:|there is no .+ in font ", diagnostics, re.I):
-                raise TeXRenderError("数式に表示できない文字があります。TeXコマンドに置き換えてください。")
+            command, environment = _compiler(cache)
+            width = None
+            for _ in range(2):
+                generated_pdf.unlink(missing_ok=True)
+                tex_path.write_text(_document_source(source, width), encoding="utf-8")
+                _run_compiler(command, environment, tex_path, output_dir, timeout_seconds)
+                width = _required_width(generated_pdf, display)
+                if width is None:
+                    break
+            else:
+                raise TeXRenderError("数式が用紙の幅に収まりません。行を分けてください。")
             descriptor, temporary_cache_name = tempfile.mkstemp(
                 prefix=f"{digest}.", suffix=".tmp.pdf", dir=cache)
             os.close(descriptor)

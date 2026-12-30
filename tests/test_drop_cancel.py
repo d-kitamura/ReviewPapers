@@ -29,7 +29,7 @@ class ReviewCase(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.folder = Path(tmp.name)
+        self.folder = Path(tmp.name).resolve()
         self.pdf = self.folder / "日本語 {稿} & spaces.PDF"
         self.work = self.folder / "途中 №1.RPS"
         self.out = self.folder / "結果.pdf"

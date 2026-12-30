@@ -4,7 +4,7 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はTeXソースをコピーできます。PDFフォームの保存に対応したビューアーでは、修正済みのチェックも残せます。
 
-[**Windows x64版をダウンロード（v1.1.6・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.1.6/ReviewPapers-v1.1.6-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.6)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.1.7・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.1.7/ReviewPapers-v1.1.7-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.7)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
@@ -12,7 +12,7 @@
 
 ## Windowsで使い始める
 
-1. [v1.1.6のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.6) の **Assets** から、`ReviewPapers-v1.1.6-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.1.7のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.1.7) の **Assets** から、`ReviewPapers-v1.1.7-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -26,14 +26,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.1.6-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.1.7-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.1.6の変更点**　丸数字と色付けの一時非表示と本文のコピーに対応し、画面下部に状況に応じた操作ガイドを追加しました。「原文挿入」の左で、入力とプレビューの「文字折り返し」「単語折り返し」を切り替えられます。[更新履歴](UPDATE_NOTES.md)
+**v1.1.7の変更点**　作業ファイルの保存・復元時の上書き保護を強化しました。返却PDFでは、非表示の注釈が見えてしまう問題、修正済みチェックの見落とし、長い数式の右端の欠けを修正しました。[更新履歴](UPDATE_NOTES.md)
 
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
@@ -162,7 +162,7 @@ Adobe Acrobat Readerでの操作例です。下段は原稿の該当箇所、コ
 
 **添削の途中でアプリが終了したら？**
 
-同じPCで起動し直し、復元の案内を確認してください。入力中の下書きは初期設定で3分ごとにバックアップします。作業を終えるときは **Ctrl + S** で保存してください。
+同じPCで起動し直し、復元の案内を確認してください。入力中の下書きは初期設定で3分ごとにバックアップします。復元後は **Ctrl + S** で未使用の名前を指定してください。その後は同じファイルを更新できます。
 
 **原稿データはどこに残りますか？**
 

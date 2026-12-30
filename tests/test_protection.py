@@ -1,5 +1,6 @@
 """Regression tests for the v1.0.1 save and publication boundaries."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 import ctypes
 import json
@@ -7,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -25,7 +27,7 @@ class ProtectionTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.base = Path(tmp.name) / "学生の課題 Long Folder"
+        self.base = Path(tmp.name).resolve() / "学生の課題 Long Folder"
         self.base.mkdir()
         env = patch.dict(os.environ, LOCALAPPDATA=tmp.name, XDG_CACHE_HOME=tmp.name)
         env.start()
@@ -105,6 +107,15 @@ class ProtectionTests(unittest.TestCase):
                 self.assertEqual(sel.rects[0][0::2], (0, 86))
             with self.assertRaises(SaveConflict):
                 p.save(self.work)
+            session = recovery.Session(self.base / "snapshot")
+            try:
+                session.write(recovery.Snapshot.capture(p, None, None))
+                restored = session.read().project
+                self.assertTrue(restored.repaired)
+                with self.assertRaises(SaveConflict):
+                    restored.save(self.work)
+            finally:
+                session.release()
             copy = self.base / "copy.rps"
             p.save(copy)
             self.assertEqual(self.work.read_bytes(), original)
@@ -234,7 +245,7 @@ class ProtectionTests(unittest.TestCase):
 
     def test_failed_new_save_can_retry_if_unchanged(self):
         app = self.window()
-        original = os.replace
+        original = os.rename if os.name == "nt" else os.link
         attempts = []
 
         def once(src, dst):
@@ -245,7 +256,7 @@ class ProtectionTests(unittest.TestCase):
 
         with patch("packages.review.app.filedialog.asksaveasfilename", return_value=str(self.work)), \
                 patch.object(decisions, "save_problem", return_value="retry"), \
-                patch("os.replace", side_effect=once):
+                patch("os.rename" if os.name == "nt" else "os.link", side_effect=once):
             app._save()
         self.assertEqual(len(attempts), 2)
         self.assertEqual(Project.load(self.work).record, self.project.record)
@@ -321,6 +332,91 @@ class ProtectionTests(unittest.TestCase):
                 with save_guard(src), self.assertRaises(SaveConflict):
                     with save_guard(dst):
                         self.fail("different lock names")
+
+    @unittest.skipUnless(sys.platform == "win32", "8.3 leaf names")
+    def test_short_leaf_stays_bound_after_save_and_reassignment(self):
+        def short(path):
+            buf = ctypes.create_unicode_buffer(32768)
+            self.assertTrue(ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, len(buf)))
+            if Path(buf.value).name == path.name:
+                self.skipTest("Short names disabled on this volume")
+            return Path(buf.value)
+
+        work = self.base / "SAMPLE_001.rps"
+        self.project.save(work)
+        alias = short(work)
+        project = Project.load(alias)
+        self.assertEqual(project.work_path, work)
+        for target in (alias, work, alias):
+            project.record.comments[0].text += "!"
+            project.save(target)
+            self.assertEqual(list(self.base.glob("*.rps")), [work])
+            self.assertEqual(Project.load(work).record, project.record)
+        other = Project.load(work)
+        other.record.comments[0].text = "external"
+        other.save(work)
+        before = work.read_bytes()
+        with self.assertRaises(SaveConflict):
+            project.save(alias)
+        self.assertEqual(work.read_bytes(), before)
+        work.rename(self.work)
+        replacement = self.base / "SAMPLE_002.rps"
+        other.save(replacement)
+        if short(replacement) == alias:
+            before = replacement.read_bytes()
+            with self.assertRaises(SaveConflict):
+                project.save(alias)
+            self.assertEqual(replacement.read_bytes(), before)
+        with self.assertRaises(SaveConflict):
+            project.save(project.work_path)
+        self.assertFalse(work.exists())
+
+    def test_picker_to_worker_gap_preserves_competing_save_and_export(self):
+        for dest in (self.work, self.out):
+            for existing in (False, True):
+                dest.unlink(missing_ok=True)
+                if existing:
+                    dest.write_bytes(self.other)
+                app = self.window()
+                ready, resume = Event(), Event()
+
+                def run(message, operation, done, **options):
+                    def worker():
+                        ready.set()
+                        if not resume.wait(5):
+                            raise TimeoutError()
+                        return operation()
+
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        task = executor.submit(worker)
+                        self.assertTrue(ready.wait(5))
+                        dest.write_bytes(b"competing document")
+                        resume.set()
+                        result = task.result(timeout=10)
+                    self.assertIsInstance(result, SaveConflict)
+                    done(result)
+
+                app._run = run
+                app._decision = Mock(return_value=False)
+                with patch("packages.review.saveflow.filedialog.asksaveasfilename", return_value=str(dest)):
+                    (app._save if dest == self.work else app._publish)()
+                self.assertEqual(dest.read_bytes(), b"competing document")
+                self.assertTrue(app.dirty)
+                app.history.mark_saved.assert_not_called()
+
+    def test_file_created_after_last_check_survives_commit(self):
+        operation = "rename" if os.name == "nt" else "link"
+        move = getattr(os, operation)
+        for dest in (self.work, self.out):
+            def compete(src, dst):
+                if dst == dest:
+                    dest.write_bytes(b"newcomer")
+                move(src, dst)
+
+            with patch.object(os, operation, side_effect=compete), self.assertRaises(SaveConflict):
+                (self.project.save if dest == self.work else self.project.publish)(dest)
+            self.assertEqual(dest.read_bytes(), b"newcomer")
+            self.assertFalse(list(self.base.glob(".~rp-*.tmp")))
 
     def test_invalid_units_never_replace_output(self):
         self.out.write_bytes(self.other)

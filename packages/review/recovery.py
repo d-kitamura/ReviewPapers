@@ -69,7 +69,9 @@ class Snapshot:
     @classmethod
     def capture(cls, project: Project, view: ViewState | None, draft: CommentPin | None):
         # Share only immutable PDF bytes and the frozen view with the worker.
-        return cls(Project(project.pdf, deepcopy(project.record), view=view), deepcopy(draft))
+        copy = Project(project.pdf, deepcopy(project.record), view=view)
+        copy.repaired = project.repaired
+        return cls(copy, deepcopy(draft))
 
 
 def _linked(path: Path) -> bool:
@@ -207,6 +209,8 @@ class Session:
             draft.pop("created_at")
         data = {"version": 1, **encode_record(project.record), "display_points": True,
                 "view": asdict(project.view) if project.view else None, "draft": draft}
+        if project.repaired:
+            data["repaired"] = True
         with _atomic_output(self.state, prefix="rp_pending_") as tmp:
             tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         self._clear_staging()
@@ -238,7 +242,8 @@ class Session:
                     continue  # Not a checkpoint written by this application.
                 record, draft, repaired = pdfworker.run(self._decode, data, pdf)
                 project = Project(pdf, record, view=ViewState.decode(data.get("view")))
-                project.repaired = repaired
+                project.recovered = True
+                project.repaired = repaired or data.get("repaired") is True
             except pdfworker.WorkerError:
                 # Never silently roll back a draft on an infrastructure error.
                 raise

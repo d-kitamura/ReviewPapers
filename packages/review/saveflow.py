@@ -36,7 +36,9 @@ class SaveFlow:
     def save(self, path: Path | None, *, close_after: bool, copy_of: Path | None = None) -> None:
         if not path:
             stem = copy_of.stem + "_別名" if copy_of else Path(self.project.record.pdf_relpath).stem
-            if not copy_of and self.project.repaired:
+            if not copy_of and self.project.recovered:
+                stem += "_復元"
+            elif not copy_of and self.project.repaired:
                 stem += "_補正"
             name = filedialog.asksaveasfilename(
                 parent=self.root, title="原稿とコメントを途中保存", initialfile=stem + EXTENSION,
@@ -44,6 +46,13 @@ class SaveFlow:
             if not name:
                 return
             path = Path(name)
+
+        try:
+            path = self.targets.select(path)
+        except OSError as exc:
+            if self.decide(decisions.save_copy, messages.unreadable_target(exc)):
+                self.save(None, close_after=close_after, copy_of=path)
+            return
 
         # Snapshot the actual Tk viewport here, before the worker starts.
         self.project.view = self.current_view()
@@ -92,6 +101,12 @@ class SaveFlow:
         if not name:
             return
         path = Path(name).absolute()
+        try:
+            path = self.targets.select(path)
+        except OSError as exc:
+            if self.decide(decisions.publish_copy, messages.unreadable_target(exc)):
+                self.publish(two_up=two_up, copy_of=path, prepared=prepared)
+            return
 
         def start(approved=None, overwrite=None):
             # Reuse only an accepted typesetting plan. Permission to replace a

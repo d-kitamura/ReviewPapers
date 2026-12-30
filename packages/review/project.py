@@ -18,7 +18,9 @@ from packages.review.geometry import user_unit
 from packages.review.cancellation import ExportControl, checkpoint, current_export
 from packages.review.record import ReviewRecord, decode_record, encode_record, load_json
 from packages.review.viewstate import ViewState
-from packages.review.revisions import SaveConflict, WorkRevision, same_destination, save_guard
+from packages.review.revisions import (
+    SaveConflict, WorkRevision, commit_output, destination_path, same_destination, save_guard,
+)
 from packages.review.selection import PageText
 from packages.review.workoutput import WorkOutput
 
@@ -43,7 +45,7 @@ def _replace_checked(temporary: Path, path: Path, expected: WorkRevision,
         expected.verify(path)
         if control is not None:
             control.begin_commit()
-        os.replace(temporary, path)
+        commit_output(temporary, path, expected)
 
 
 @contextmanager
@@ -126,6 +128,9 @@ class Project:
     source_path: Path | None = None
     view: ViewState | None = None
     _revision: WorkRevision | None = field(init=False, default=None, repr=False, compare=False)
+    work_path: Path | None = field(init=False, default=None, repr=False, compare=False)
+    _opened_as: Path | None = field(init=False, default=None, repr=False, compare=False)
+    recovered: bool = field(init=False, default=False, compare=False)
     _output: WorkOutput = field(init=False, default_factory=WorkOutput, repr=False, compare=False)
 
     # Only plain dimensions cross the GUI / save-worker boundary.
@@ -144,6 +149,7 @@ class Project:
     def load(cls, path: Path) -> Project:
         # Never extract user-provided paths. This format deliberately only
         # stores uncompressed members, so an archive cannot expand on read.
+        opened_as, path = path, destination_path(path)
         with path.open("rb") as stream, ZipFile(stream) as archive:
             for name in ("review.json", "original.pdf"):
                 if archive.namelist().count(name) != 1:
@@ -161,6 +167,7 @@ class Project:
             project = cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
             project.legacy_units = data.get("display_points") is not True
             project._revision = WorkRevision.loaded(path, stream)
+            project.work_path, project._opened_as = path, opened_as
             return project
 
     def open_document(self):
@@ -206,6 +213,10 @@ class Project:
             legacy_pages=self._unit_pages if legacy_units else frozenset())
 
     def save_baseline(self, path: Path) -> WorkRevision | None:
+        if self.recovered:
+            # Recovery snapshots, including older ones, carry no trusted
+            # destination revision. Only a first save to a fresh path is safe.
+            return WorkRevision.unused(path)
         if self._revision and self._revision.matches_path(path):
             if self.repaired:
                 raise SaveConflict("選択範囲を補正したため元の作業ファイルを保護しました。")
@@ -213,6 +224,9 @@ class Project:
         return None
 
     def save(self, path: Path, *, expected: WorkRevision | None = None) -> None:
+        requested, path = path, destination_path(path)
+        if requested == self._opened_as and path != self.work_path:
+            raise SaveConflict("作業ファイルの短縮名が変更されました。")
         if path.suffix.lower() != EXTENSION:
             raise UserError(f"途中保存の拡張子は {EXTENSION} を指定してください。")
         check_source_name(self.record.pdf_relpath)
@@ -223,7 +237,7 @@ class Project:
         if not self._sizes:
             # Capture a new target before validation. Opening a legacy file
             # may also require protecting its original via save_baseline.
-            expected = expected or WorkRevision.current(path)
+            expected = expected or self.save_baseline(path) or WorkRevision.current(path)
             self._validate_unopened()
         data = {"version": FORMAT_VERSION, **encode_record(self.record)}
         validated = decode_record(data["record"], created_at=data.get("comment_created_at"))
@@ -244,7 +258,10 @@ class Project:
 
         # Commit the new baseline only after the atomic replacement succeeded.
         self._revision = self._output.write(path, baseline, write_zip)
-        self.repaired = False
+        if path != self.work_path or requested != path:
+            self._opened_as = requested
+        self.work_path = path
+        self.repaired = self.recovered = False
 
     def publish(
         self, path: Path, *, two_up: bool = True,
@@ -255,6 +272,7 @@ class Project:
     ) -> reportpdf.PreparedComments | CheckedOutput | None:
         """Return problems for a decision before creating or replacing any PDF."""
         checkpoint()
+        path = destination_path(path)
         if path.suffix.lower() != ".pdf":
             raise UserError("発行先には拡張子 .pdf を指定してください。")
         # After a portable file has moved, the original absolute path may
