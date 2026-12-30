@@ -16,7 +16,7 @@ from packages.review.errors import UserError
 from packages.review.pdfchecks import AmbiguousChecks, UnreadableOutput
 from packages.review.project import EXTENSION, CheckedOutput, Project
 from packages.review.reportpdf import PreparedComments
-from packages.review.revisions import SaveConflict, SaveTargets
+from packages.review.revisions import SaveConflict, SaveTargets, WorkRevision
 from packages.review.viewstate import ViewState
 
 
@@ -33,6 +33,39 @@ class SaveFlow:
     # Remember each destination's original revision across retries and
     # "save a copy" dialogs, but never across independent user commands.
     targets: SaveTargets = field(default_factory=SaveTargets, init=False)
+
+    def _write_work(self, path: Path) -> Exception | None:
+        """Worker half of Save. Only a completed replacement returns None."""
+        try:
+            expected = self.project.save_baseline(path) or self.targets.baseline(path)
+        except SaveConflict as exc:
+            return exc
+        except OSError as exc:
+            return SaveConflict(messages.unreadable_target(exc))
+        try:
+            self.project.save(path, expected=expected)
+        except (OSError, SaveConflict, ValueError) as exc:
+            return exc
+
+    def _write_pdf(self, path: Path, *, two_up: bool, approved: PreparedComments | None,
+                   overwrite: WorkRevision | None, events: queue.SimpleQueue,
+                   control: ExportControl) -> PreparedComments | CheckedOutput | Exception | None:
+        """Worker half of one attempt. No dialogs, retries or Tk calls here."""
+        try:
+            with control.active():
+                try:
+                    expected = self.targets.baseline(path)
+                except OSError as exc:
+                    return SaveConflict(messages.unreadable_target(exc))
+                return self.project.publish(path, two_up=two_up, approved=approved,
+                                            expected=expected, overwrite=overwrite, progress=events.put)
+        except (OSError, SaveConflict, UnreadableOutput, UserError) as exc:
+            return exc
+        except Exception as exc:
+            # Native MuPDF errors are not necessarily Python OSErrors.
+            if messages.space_error(exc):
+                return exc
+            raise
 
     def save(self, path: Path | None, *, close_after: bool, copy_of: Path | None = None) -> None:
         if not path:
@@ -58,17 +91,7 @@ class SaveFlow:
         # Snapshot the actual Tk viewport here, before the worker starts.
         self.project.view = self.current_view()
 
-        def write():
-            try:
-                expected = self.project.save_baseline(path) or self.targets.baseline(path)
-            except SaveConflict as exc:
-                return exc
-            except OSError as exc:
-                return SaveConflict(messages.unreadable_target(exc))
-            try:
-                self.project.save(path, expected=expected)
-            except (OSError, SaveConflict, ValueError) as exc:
-                return exc
+        write = partial(self._write_work, path)
 
         def saved(conflict):
             if isinstance(conflict, ValueError):
@@ -115,23 +138,8 @@ class SaveFlow:
             events = queue.SimpleQueue()
             control = ExportControl()
 
-            def publish():
-                try:
-                    with control.active():
-                        try:
-                            expected = self.targets.baseline(path)
-                        except OSError as exc:
-                            return SaveConflict(messages.unreadable_target(exc))
-                        return self.project.publish(path, two_up=two_up, approved=approved,
-                                                    expected=expected, overwrite=overwrite, progress=events.put)
-                except (OSError, SaveConflict, UnreadableOutput, UserError) as exc:
-                    return exc
-                except Exception as exc:
-                    # Native MuPDF errors are not necessarily Python OSErrors.
-                    if messages.space_error(exc):
-                        return exc
-                    raise
-
+            publish = partial(self._write_pdf, path, two_up=two_up, approved=approved,
+                              overwrite=overwrite, events=events, control=control)
             self.run("PDFを発行中…", publish, lambda result: finish(result, approved),
                       task="publish", progress=events, control=control)
 

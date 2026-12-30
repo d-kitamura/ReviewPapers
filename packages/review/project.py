@@ -108,6 +108,21 @@ def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None,
     return repaired
 
 
+def _export_revision(path: Path, expected: WorkRevision | None,
+                     overwrite: WorkRevision | None, prepared_for: WorkRevision | None) -> WorkRevision:
+    """Verify one PDF target independently of the comments and rendering."""
+    # Reusing typesetting must not authorize replacing a newly arrived
+    # file. A new path, on the other hand, gets its own baseline.
+    if prepared_for and prepared_for.matches_path(path):
+        expected = prepared_for
+    revision = expected or overwrite or WorkRevision.current(path)
+    if expected or overwrite:
+        revision.verify(path)
+    if overwrite and overwrite != revision:
+        raise SaveConflict("保存先が確認時から変更されました。")
+    return revision
+
+
 @dataclass(frozen=True)
 class CheckedOutput:
     """Confirmation is valid only for this exact destination and its contents."""
@@ -286,15 +301,8 @@ class Project:
                 or (path.exists() and path.stat().st_size == len(self.pdf)
                     and path.read_bytes() == self.pdf)):
             raise UserError("原稿の上書きを防ぐため、別の保存先を指定してください。")
-        # Reusing typesetting must not authorize replacing a newly arrived
-        # file. A new path, on the other hand, gets its own baseline.
-        if approved and approved.destination and approved.destination.matches_path(path):
-            expected = approved.destination
-        revision = expected or overwrite or WorkRevision.current(path)
-        if expected or overwrite:
-            revision.verify(path)
-        if overwrite and overwrite != revision:
-            raise SaveConflict("保存先が確認時から変更されました。")
+        revision = _export_revision(path, expected, overwrite,
+                                    approved.destination if approved else None)
         # Non-GUI callers may publish a loaded work file before opening a
         # viewer. Perform the same legacy range verification in that case.
         if not self._sizes:
