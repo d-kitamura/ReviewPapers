@@ -38,8 +38,10 @@ from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import (
     PageText, PageTextCache, Position, join_original, pin_positions, selection_anchor,
 )
-from packages.review.viewport import PageBox, arrange, crop
-from packages.review.viewstate import ZOOM_LEVELS, ViewState, Visit, cache_path, load_local, remember_local
+from packages.review import viewport
+from packages.review.pagecanvas import PageCanvas
+from packages.review.viewport import PageBox, arrange
+from packages.review.viewstate import ViewState, Visit, cache_path, load_local, remember_local
 
 PAGE_GAP_PX = 16
 RESIZE_DEBOUNCE_MS = 150
@@ -122,8 +124,6 @@ class ReviewApp:
         self.zoom_percent = 100  # Relative to fit-to-width, not the PDF's physical size.
         self.zoom = 1.0
         self.page_layout: list[PageBox] = []
-        self._photos: dict[int, ImageTk.PhotoImage] = {}
-        self._rendered_bounds: dict[int, tuple[int, int, int, int]] = {}
         self._pointer: tuple[int, int] | None = None
         self._resize_after_id: str | None = None
         self._deferred_layout = False
@@ -296,7 +296,6 @@ class ReviewApp:
     def _start(self, project: Project, path: Path | None = None, *,
                recovered: recovery.Session | None = None) -> None:
         self.doc = project.open_document()
-        self._page_cache = pdfview.PageCache(self.doc)
         self._text_cache = PageTextCache(self.doc)
         self.session = EditSession(project, unsaved=recovered is not None)
         self.work_path = path
@@ -421,6 +420,7 @@ class ReviewApp:
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
         self.canvas = tk.Canvas(body, bg=p.canvas, highlightthickness=0, cursor="arrow")
+        self._pages = PageCanvas(self.canvas, self.doc)
         self._preview = HoverPreview(self.canvas, self.UI_SCALE, self.editor.previews)
         self.root.bind("<FocusOut>", lambda _: self._preview.hide(), add="+")
         self.vsb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview,
@@ -733,7 +733,7 @@ class ReviewApp:
             # A zoom can change scrollbar visibility just before closing.
             # Do not leave a pending resize callback on a destroyed window.
             self._cancel_resize()
-            self._page_cache.clear()
+            self._pages.close()
             self._text_cache.clear()
             self._page_text = self._text_page = None
             self.doc.close()
@@ -815,8 +815,7 @@ class ReviewApp:
     def _next_zoom(self, steps: int) -> int:
         # Clamp each step in input order, including reversals at 50% or 400%.
         current = self._wheel_zoom[0] if self._wheel_zoom else self.zoom_percent
-        index = ZOOM_LEVELS.index(current) + steps
-        return ZOOM_LEVELS[max(0, min(index, len(ZOOM_LEVELS) - 1))]
+        return viewport.step_zoom(current, steps)
 
     def _current_view(self) -> ViewState | None:
         self._flush_wheel_zoom()
@@ -825,8 +824,7 @@ class ReviewApp:
         # The top edge stays stable when the horizontal scrollbar appears.
         # In a page gap use a small negative offset from the upcoming page.
         top = self.canvas.canvasy(0)
-        page = next((i for i, box in enumerate(self.page_layout)
-                     if box["y0"] + box["height"] > top), len(self.page_layout) - 1)
+        page = viewport.reading_page(self.page_layout, top)
         x, y = self._page_point(self.canvas.winfo_width() // 2, 0, page)
         return ViewState(page, x, y, self.zoom_percent)
 
@@ -932,8 +930,7 @@ class ReviewApp:
         self._gesture = self._handles = None
         gap = self.px(PAGE_GAP_PX)
         self.canvas.delete("all")
-        self._photos.clear()
-        self._rendered_bounds.clear()
+        self._pages.reset()
         self._page_request = None
         # open_document already measured rotated and mixed-size pages.
         sizes = self.project.page_sizes
@@ -960,31 +957,7 @@ class ReviewApp:
         if self._export is not None:
             self._deferred_layout = True
             return
-        updated = set()
-        # Bound the bitmap size in BOTH directions, including on a large
-        # monitor at 400%. The margin lets small scrolls reuse the last crop.
-        left, top = int(self.canvas.canvasx(0)), int(self.canvas.canvasy(0))
-        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
-        visible = {i for i, box in enumerate(self.page_layout)
-                   if box["y0"] + box["height"] >= top - height / 2
-                   and box["y0"] <= top + height * 1.5}
-        self._page_cache.retain_visible(visible)
-        for i in self._photos.keys() - visible:
-            self.canvas.delete(f"page-{i}")
-            del self._photos[i], self._rendered_bounds[i]
-        for i in sorted(visible):
-            box = self.page_layout[i]
-            clip = crop(box, (left, top, width, height), self._rendered_bounds.get(i))
-            if clip is None:
-                continue
-            bitmap = self._page_cache.render(i, box, clip, self.zoom, self.zoom_percent)
-            self.canvas.delete(f"page-{i}")
-            self._photos[i] = ImageTk.PhotoImage(bitmap.image(), master=self.canvas)
-            self._rendered_bounds[i] = bitmap.bounds
-            updated.add(i)
-            item = self.canvas.create_image(box["x0"] + bitmap.x, box["y0"] + bitmap.y,
-                                            anchor="nw", image=self._photos[i], tags=(f"page-{i}",))
-            self.canvas.tag_lower(item)
+        updated = self._pages.render(self.page_layout, self.zoom, self.zoom_percent)
         if layout_changed:
             self._draw_pins()
         else:
@@ -1042,18 +1015,18 @@ class ReviewApp:
     def _sync_pin_pages(self, changed: set[int]) -> None:
         # Keep overlay lifetimes tied to the same viewport crops as the
         # manuscript. Scrolling evicts both Tk images and hit-test entries.
-        for page in (self._pin_items.keys() - self._photos.keys()) | (changed & self._pin_items.keys()):
+        for page in (self._pin_items.keys() - self._pages.photos.keys()) | (changed & self._pin_items.keys()):
             for item in self._pin_items.pop(page):
                 self.canvas.delete(item)
                 # Draft highlights and numbers are visible but never clickable.
                 self._comment_items.pop(item, None)
             self._highlight_photos.pop(page, None)
 
-        added = (self._photos.keys() & self._pin_layout.rows.keys()) - self._pin_items.keys()
+        added = (self._pages.photos.keys() & self._pin_layout.rows.keys()) - self._pin_items.keys()
         # A new selection can be the only mark on the page. Keep it in this
         # overlay pass so it survives relayout, scrolling and draft recovery.
         draft = self._edit_preview
-        if draft and draft.page in self._photos and draft.page not in self._pin_items:
+        if draft and draft.page in self._pages.photos and draft.page not in self._pin_items:
             added.add(draft.page)
         for page in sorted(added):
             self._place_page(page)
@@ -1101,7 +1074,7 @@ class ReviewApp:
         # dragging never requires rendering the PDF or copying a whole page.
         preview = pin is None
         photos = self._selection_photos if preview else self._highlight_photos.setdefault(page, [])
-        clip = None if preview else self._rendered_bounds.get(page)
+        clip = None if preview else self._pages.bounds.get(page)
         tag = "selection" if preview else "highlight"
         if pin is not None and pin is self._edit_preview:
             tag = "draft"
@@ -1195,10 +1168,7 @@ class ReviewApp:
         return target if isinstance(target, PinDrag) else None
 
     def _page_at_canvas_y(self, canvas_y: float) -> int | None:
-        for index, layout in enumerate(self.page_layout):
-            if layout["y0"] <= canvas_y < layout["y0"] + layout["height"]:
-                return index
-        return None
+        return viewport.page_at(self.page_layout, canvas_y)
 
     def _choose_page(self, _event=None) -> str:
         if not self.busy and self._gesture is None and not self._selection:
@@ -1219,19 +1189,10 @@ class ReviewApp:
         self._clear_list_selection()
         self.canvas.focus_set()
         self._preview.hide()
-        total_height = self.page_layout[-1]["y0"] + self.page_layout[-1]["height"]
-        box = self.page_layout[target]
-        width = self.canvas.winfo_width()
-        extent = max(width, max(b["width"] for b in self.page_layout))
-        # Keep the zoom. With mixed sizes, a narrow target may otherwise be
-        # completely outside a horizontally scrolled, magnified viewport.
-        left = self.canvas.canvasx(0)
-        if box["width"] < width:
-            left = box["x0"] - (width - box["width"]) / 2
-        else:
-            left = max(box["x0"], min(left, box["x0"] + box["width"] - width))
-        self.canvas.xview_moveto(left / extent)
-        self.canvas.yview_moveto(box["y0"] / max(1, total_height))
+        left, top = viewport.page_jump(self.page_layout, target, self.canvas.winfo_width(),
+                                       self.canvas.canvasx(0))
+        self.canvas.xview_moveto(left)
+        self.canvas.yview_moveto(top)
         # A short last page cannot always reach the top. Hold its number until
         # the user scrolls, even if the viewport centre is still on a prior page.
         self._page_request = (self.canvas.canvasy(0), target)
@@ -1267,9 +1228,7 @@ class ReviewApp:
 
     def _center_page(self, top: float) -> int:
         center = top + self.canvas.winfo_height() / 2
-        # When the centre is in a gap, use the following page.
-        return next((i for i, box in enumerate(self.page_layout)
-                     if box["y0"] + box["height"] > center), len(self.page_layout) - 1)
+        return viewport.reading_page(self.page_layout, center)
 
     def _mark_state(self) -> str:
         return "hidden" if self._marks_hidden else "normal"

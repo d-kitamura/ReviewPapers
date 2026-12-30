@@ -368,7 +368,7 @@ class GestureTests(unittest.TestCase):
         self.assertIsNotNone(app._handles)
         ids = app.canvas.find_withtag("pin") + app.canvas.find_withtag("highlight")
         self.assertGreaterEqual(len(ids), 3)
-        original = dict(app._photos)
+        original = dict(app._pages.photos)
         for _ in range(2):
             app.canvas.event_generate("<KeyPress-space>")
             self.root.update()
@@ -383,7 +383,7 @@ class GestureTests(unittest.TestCase):
         self.root.update()
         self.assertTrue(all(app.canvas.itemcget(item, "state") == "normal" for item in ids))
         self.assertIs(app._comment_at(center.x, center.y), self.pin)
-        self.assertEqual(app._photos, original)
+        self.assertEqual(app._pages.photos, original)
         self.assertFalse(app.dirty)
         self.assertFalse(app.history.available(False))
 

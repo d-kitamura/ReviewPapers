@@ -75,7 +75,7 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(tuple(app.search.scope["values"]), ("本文とコメント", "本文", "コメント"))
         self.assertEqual(app.search.snippet["bg"], style.DARK.panel)
         self.assertEqual(app.canvas["bg"], style.DARK.canvas)
-        paper = ImageTk.getimage(app._photos[0])
+        paper = ImageTk.getimage(app._pages.photos[0])
         self.assertEqual(paper.getpixel((round(50 * app.zoom), round(50 * app.zoom)))[:3],
                          (255, 0, 0))
         self.assertFalse(app.dirty)

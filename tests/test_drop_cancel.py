@@ -233,7 +233,7 @@ class WindowTests(ReviewWindowMixin, ReviewCase):
             app._start(project)
             self.wait(lambda: app.page_layout and app._resize_after_id is None)
             self.assertLessEqual(len(app._highlight_photos), 3)
-            self.assertEqual(place.call_count, len(app._photos))
+            self.assertEqual(place.call_count, len(app._pages.photos))
             self.assertLessEqual(len(app._comment_items), 9)
             before = app.canvas.find_withtag("highlight")
             place.reset_mock()
@@ -253,7 +253,7 @@ class WindowTests(ReviewWindowMixin, ReviewCase):
             self.assertIn(83, app._pin_items)
             self.assertNotIn(0, app._pin_items)
             self.assertFalse(set(before) & app._comment_items.keys())
-            self.assertTrue(app._highlight_photos.keys() <= app._photos.keys())
+            self.assertTrue(app._highlight_photos.keys() <= app._pages.photos.keys())
 
             def assert_displayed(number):
                 item, = [i for i in app._pin_items[83] if "pin" in app.canvas.gettags(i)]

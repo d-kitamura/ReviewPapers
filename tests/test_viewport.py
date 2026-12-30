@@ -6,12 +6,28 @@ from unittest.mock import Mock, patch
 
 import fitz
 
-from packages.review import pdfview
+from packages.review import pdfview, viewport
 from packages.review.app import ReviewApp
+from packages.review.pagecanvas import PageCanvas
 from packages.review.selection import PageTextCache
 from packages.review.project import Project
 from packages.review.session import EditSession
 from packages.review.record import ReviewRecord
+
+
+class LayoutTests(unittest.TestCase):
+    def test_reading_a_gap_and_clicking_it_have_different_meanings(self):
+        pages, *_ = viewport.arrange([(600, 800), (200, 75)], 602, 100, 16)
+        for y in (800, 812, 815.9):
+            self.assertEqual(viewport.reading_page(pages, y), 1)
+            self.assertIsNone(viewport.page_at(pages, y))
+        self.assertEqual(viewport.page_at(pages, 816), 1)
+        self.assertIsNone(viewport.page_at(pages, 891))
+
+    def test_jump_preserves_offset_or_centers_narrow_paper(self):
+        pages, _, width, height = viewport.arrange([(600, 800), (200, 75)], 602, 200, 16)
+        self.assertEqual(viewport.page_jump(pages, 0, 602, 250), (250 / width, 0))
+        self.assertEqual(viewport.page_jump(pages, 1, 602, 550), (299 / width, 1616 / height))
 
 
 class ViewportTests(unittest.TestCase):
@@ -43,10 +59,8 @@ class ViewportTests(unittest.TestCase):
         app._gesture = app._pointer = None
         app._text_page = app._page_text = None
         app._text_cache = PageTextCache(app.doc)
-        app._page_cache = pdfview.PageCache(app.doc)
-        app._photos = {}
+        app._pages = PageCanvas(app.canvas, app.doc)
         app._sync_pin_pages = Mock()
-        app._rendered_bounds = {}
         app._selection_photos = []
         app._comment_items = {}
         app._preview = Mock()
@@ -62,7 +76,7 @@ class ViewportTests(unittest.TestCase):
         app.hsb = Mock()
         app._open_comment_dialog = Mock()
         app._draw_pins = Mock()
-        photo = patch("packages.review.app.ImageTk.PhotoImage")
+        photo = patch("packages.review.pagecanvas.ImageTk.PhotoImage")
         photo.start()
         self.addCleanup(photo.stop)
         app._rebuild_page_layout()
@@ -195,7 +209,7 @@ class ViewportTests(unittest.TestCase):
     def test_zoom_limits_and_bounded_bitmaps(self):
         self.wheel(12000)
         self.assertEqual(self.app.zoom_percent, 400)
-        x0, y0, x1, y1 = self.app._rendered_bounds[1]
+        x0, y0, x1, y1 = self.app._pages.bounds[1]
         self.assertLessEqual(x1 - x0, 2 * 602)
         self.assertLessEqual(y1 - y0, 2 * 400)
         self.wheel(-12000)
@@ -244,11 +258,11 @@ class ViewportTests(unittest.TestCase):
         # image is destroyed and returning must use the packed RGB copy.
         self.top = app.page_layout[1]["y0"] + 300
         app._render_visible_pages()
-        self.assertNotIn(0, app._photos)
+        self.assertNotIn(0, app._pages.photos)
         self.top = 0
         with patch.object(pdfview, "_rasterize", side_effect=AssertionError("redraw")):
             app._render_visible_pages()
-        self.assertEqual(app._rendered_bounds[0], (0, 0, 600, 800))
+        self.assertEqual(app._pages.bounds[0], (0, 0, 600, 800))
         app._sync_pin_pages.assert_called_with({0})
 
     def test_clipped_render_uses_zoomed_page_coordinates(self):

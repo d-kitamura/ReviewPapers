@@ -60,7 +60,7 @@ class DirectEditTests(unittest.TestCase):
         app.canvas.yview_moveto(0.55)
         # This withdrawn canvas has a synthetic second page, with no
         # manuscript raster. Mark it as loaded for the overlay renderer.
-        app._photos = {1: None}
+        app._pages.photos = {1: None}
         app._draw_pins()
 
     def event(self, x, y):

@@ -8,8 +8,9 @@ from zipfile import ZipFile
 
 import fitz
 
-from packages.review import __version__, pdfview
+from packages.review import __version__
 from packages.review.app import ReviewApp
+from packages.review.pagecanvas import PageCanvas
 from packages.review.session import EditSession
 from packages.review.history import CommentHistory
 from packages.review.project import EXTENSION, Project
@@ -153,7 +154,7 @@ class SessionTests(unittest.TestCase):
             ReviewApp._refresh(app)
             app.root.title.assert_called_with(f"{prefix}sample.pdf  —  ReviewPapers v{__version__}")
 
-    @patch("packages.review.app.ImageTk.PhotoImage")
+    @patch("packages.review.pagecanvas.ImageTk.PhotoImage")
     def test_long_document_scroll_keeps_only_nearby_images_and_offsets(self, photo):
         app = self.app
         app.doc = fitz.open()
@@ -174,19 +175,17 @@ class SessionTests(unittest.TestCase):
         app._pointer = None
         app._initial_view = None
         app.page_layout = []
-        app._page_cache = pdfview.PageCache(app.doc)
-        app._photos = {}
+        app._pages = PageCanvas(app.canvas, app.doc)
         app._sync_pin_pages = Mock()
-        app._rendered_bounds = {}
         app._clear_selection = Mock()
         app._draw_pins = Mock()
         app.page_label = Mock()
         app._rebuild_page_layout()
-        self.assertEqual(set(app._photos), {0, 1})
+        self.assertEqual(set(app._pages.photos), {0, 1})
         top = app.page_layout[30]["y0"]
         app.canvas.canvasy.side_effect = lambda y: y + top
         app._render_visible_pages()
-        self.assertEqual(set(app._photos), {29, 30, 31})
+        self.assertEqual(set(app._pages.photos), {29, 30, 31})
         self.assertEqual(app._page_point(251, 100, 30), (100, 100))
         self.assertEqual(photo.call_count, 5)
 
