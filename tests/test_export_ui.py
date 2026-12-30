@@ -1,18 +1,16 @@
 """Page navigation, publication events and local file actions."""
 
-import gc
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
-import time
-import tkinter as tk
 import unittest
 from unittest.mock import patch
 
 import fitz
 
+from review_support import ReviewWindowMixin
+
 from packages.review import delivery
-from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.record import new_comment_pin
 from packages.review.reportpdf import ExportProgress
@@ -87,46 +85,16 @@ class ProgressTests(ExportTests):
             start.assert_called_once_with(["xdg-open", str(self.original)])
 
 
-class FooterTests(ExportTests):
+class FooterTests(ReviewWindowMixin, ExportTests):
     def setUp(self):
         super().setUp()
-        gc.collect()
-        try:
-            self.root = tk.Tk()
-        except tk.TclError as exc:
-            self.skipTest(str(exc))
-        self.root.attributes("-alpha", 0)
-        self.app = ReviewApp(self.root)
-        self.addCleanup(self.cleanup)
-        self.errors = []
-        self.root.report_callback_exception = lambda _, value, tb: self.errors.append(value)
+        self.start_window()
         self.root.geometry("870x630")
         self.app._start(self.project)
         self.root.update()
         self.wait(lambda: self.app.page_layout and not self.app._resize_after_id)
         self.root.update()
         self.app.canvas.focus_force()
-        self.root.update()
-
-    def cleanup(self):
-        if self.app.doc and not self.app.doc.is_closed:
-            self.app.doc.close()
-        for timer in self.root.tk.call("after", "info"):
-            self.root.after_cancel(timer)
-        self.root.destroy()
-        self.app = self.root = None
-        if self.errors:
-            raise self.errors[0]
-
-    def wait(self, done):
-        limit = time.monotonic() + 8
-        while not done():
-            self.root.update()
-            if self.errors:
-                raise self.errors[0]
-            if time.monotonic() >= limit:
-                self.fail("Tk did not reach expected state")
-            time.sleep(0.01)
         self.root.update()
 
     def enter(self, value, key="<Return>"):

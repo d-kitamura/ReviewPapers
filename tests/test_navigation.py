@@ -2,11 +2,9 @@
 
 from copy import deepcopy
 from datetime import datetime
-import gc
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import time
 import tkinter as tk
 from tkinter import ttk
 import unittest
@@ -17,11 +15,10 @@ import fitz
 from PIL import Image
 
 from packages.review import preview
-from packages.review.app import ReviewApp
 from packages.review.project import Project
 from packages.review.originalview import OriginalText
 from packages.review.record import COLORS, ReviewRecord, TextSelection, new_comment_pin
-from review_support import descendants
+from review_support import ReviewWindowMixin, descendants
 from packages.review.search import Source, find_all, selection_query
 from packages.review.viewstate import ViewHistory, ViewState, Visit
 
@@ -55,19 +52,11 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(h.move(b, forward=False), c)
 
 
-class NavigationWindowTests(unittest.TestCase):
+class NavigationWindowTests(ReviewWindowMixin, unittest.TestCase):
     def setUp(self):
-        gc.collect()
-        try:
-            self.root = root = tk.Tk()
-        except tk.TclError as exc:
-            self.skipTest(str(exc))
-        root.attributes("-alpha", 0)
-        self.errors = []
-        root.report_callback_exception = lambda _, error, tb: self.errors.append(error)
-        app = self.app = ReviewApp(root)
+        self.start_window()
+        app, root = self.app, self.root
         root.geometry("1150x790+15+15")
-        self.addCleanup(self.close)
         with fitz.open() as doc:
             for width in (600, 550, 600, 600, 500):
                 page = doc.new_page(width=width, height=820)
@@ -83,24 +72,6 @@ class NavigationWindowTests(unittest.TestCase):
         self.wait(lambda: app.page_layout and app._resize_after_id is None)
         app.canvas.focus_force()
         root.update()
-
-    def close(self):
-        self.app._cancel_resize()
-        self.app.doc.close()
-        self.root.destroy()
-        if self.errors:
-            raise self.errors[0]
-
-    def wait(self, condition):
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            self.root.update()
-            if self.errors:
-                raise self.errors.pop(0)
-            if condition():
-                return
-            time.sleep(.012)
-        self.fail("Timed out waiting for Tk")
 
     def key(self, widget, key):
         widget.focus_force()

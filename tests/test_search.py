@@ -7,8 +7,6 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event
-import time
-import tkinter as tk
 import unittest
 from unittest.mock import Mock, patch
 from zipfile import ZipFile
@@ -16,7 +14,8 @@ import json
 
 import fitz
 
-from packages.review.app import ReviewApp
+from review_support import ReviewWindowMixin
+
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
 from packages.review.search import Source, comment_sources, find_all, match_rects, page_source
@@ -86,15 +85,10 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(match.source.pin_id, note.id)
 
 
-class FindBarTests(unittest.TestCase):
+class FindBarTests(ReviewWindowMixin, unittest.TestCase):
     def setUp(self):
-        try:
-            root = self.root = tk.Tk()
-        except tk.TclError as exc:
-            self.skipTest(f"Tk display required: {exc}")
-        root.attributes("-alpha", 0)
-        self.app = app = ReviewApp(root)
-        self.addCleanup(self.finish)
+        self.start_window()
+        app = self.app
         with fitz.open() as doc:
             page = doc.new_page(width=600, height=800)
             page.insert_text((50, 80), "信号を確認", fontname="japan", fontsize=15)
@@ -113,22 +107,6 @@ class FindBarTests(unittest.TestCase):
         app._open_search()
         self.bar = app.search
         self.wait(lambda: self.bar.winfo_ismapped() and app._resize_after_id is None)
-
-    def finish(self):
-        if self.app.doc is not None and not self.app.doc.is_closed:
-            self.app.doc.close()
-        if self.app._resize_after_id:
-            self.root.after_cancel(self.app._resize_after_id)
-        self.root.destroy()
-
-    def wait(self, check):
-        end = time.monotonic() + 5
-        while time.monotonic() < end:
-            self.root.update()
-            if check():
-                return
-            time.sleep(0.01)
-        self.fail("search or layout did not finish")
 
     def test_search_failure_keeps_private_diagnostics_out_of_the_bar(self):
         with patch("packages.review.searchbar.find_all", side_effect=RuntimeError("PRIVATE")):

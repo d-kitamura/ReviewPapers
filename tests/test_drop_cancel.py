@@ -1,23 +1,19 @@
 """Real Tk windows, shell drops, and the cancellation/replace boundary."""
 
 from dataclasses import replace
-import gc
 from pathlib import Path
 import struct
 import sys
 from tempfile import TemporaryDirectory
 import threading
-import time
-import tkinter as tk
 import unittest
 from unittest.mock import patch
 
 import fitz
 
-from review_support import marker_pixels
+from review_support import ReviewWindowMixin, marker_pixels
 from packages.review.markerimage import marker_image
 from packages.review import filedrop, pdfworker, texrender
-from packages.review.app import ReviewApp
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
@@ -114,43 +110,10 @@ class CancellationTests(ReviewCase):
         self.assertFalse(list(self.folder.rglob("cache/**/*.pdf")))
 
 
-class WindowTests(ReviewCase):
+class WindowTests(ReviewWindowMixin, ReviewCase):
     def setUp(self):
         super().setUp()
-        gc.collect()
-        try:
-            self.root = tk.Tk()
-        except tk.TclError as exc:
-            self.skipTest(str(exc))
-        self.root.attributes("-alpha", 0)
-        self.errors = []
-        self.root.report_callback_exception = lambda _, value, tb: self.errors.append(value)
-        self.app = ReviewApp(self.root)
-        self.addCleanup(self.close)
-        self.root.update()
-
-    def close(self):
-        if self.app.doc is not None:
-            self.app.doc.close()
-        # The home frame owns the file-drop poller. Let its Destroy
-        # binding cancel it before cleaning up the root's remaining timers.
-        if self.app.home.winfo_exists():
-            self.app.home.destroy()
-        for timer in self.root.tk.call("after", "info"):
-            self.root.after_cancel(timer)
-        self.root.destroy()
-        if self.errors:
-            raise self.errors[0]
-
-    def wait(self, ready):
-        until = time.monotonic() + 6
-        while not ready():
-            self.root.update()
-            if self.errors:
-                raise self.errors[0]
-            if time.monotonic() > until:
-                self.fail("Timed out waiting for Tk")
-            time.sleep(.01)
+        self.start_window()
         self.root.update()
 
     def test_button_and_escape_cancel_during_save_then_reissue(self):
