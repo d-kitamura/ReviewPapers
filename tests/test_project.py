@@ -160,6 +160,7 @@ class SessionTests(unittest.TestCase):
         self.addCleanup(app.doc.close)
         for i in range(60):
             app.doc.new_page(width=300 if i == 30 else 600, height=800)
+        app.project.page_sizes = tuple((p.rect.width, p.rect.height) for p in app.doc)
         app.canvas = Mock()
         app.canvas.winfo_width.return_value = 602
         app.canvas.winfo_height.return_value = 600

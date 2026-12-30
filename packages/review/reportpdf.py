@@ -13,7 +13,7 @@ from packages.review.errors import UserError
 from packages.review.geometry import drawing_space
 from packages.review.pdfcompose import (
     A4_H, A4_W, MARGIN, ExportProgress, PreparedComments, ProgressCallback,
-    paginate, prepare_comments, range_label,
+    paginate, prepare_comments, range_label, verify_comments,
 )
 from packages.review.record import ReviewRecord, sorted_pins
 from packages.review.selection import pin_positions
@@ -54,6 +54,8 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
     """Publish side by side by default, or insert separate legacy list pages."""
     if prepared is None:
         prepared = prepare_comments(record, progress)
+    else:
+        verify_comments(record, prepared.state)
     if progress:
         progress(ExportProgress("原稿を読み込み中…"))
     checkpoint()
@@ -161,4 +163,5 @@ def generate_comment_pdf(record: ReviewRecord, pdf_path: str | bytes, output_pat
         checkpoint()
         # Equal OCG dictionaries can represent independent controls. Never
         # merge them when importing a layered manuscript for another review.
+        verify_comments(record, prepared.state)
         doc.save(output_path, garbage=2 if layered else 4, deflate=True)

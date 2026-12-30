@@ -173,9 +173,6 @@ def _parse_pin(raw: dict) -> CommentPin:
     # Dates are read exclusively from the ID map, never arbitrary pin text.
     if comment.get("created_at") is not None:
         raise UserError("コメントの作成日時の記録場所が不正です。")
-    color = comment.get("color", DEFAULT_COLOR)
-    if not isinstance(color, str) or color not in COLORS:
-        raise UserError("未対応のコメント色です。")
 
     # Legacy point comments omit selection. A damaged range must never
     # silently turn into a point when the user saves the file again.
@@ -199,11 +196,22 @@ def _parse_pin(raw: dict) -> CommentPin:
         pin = CommentPin(**comment)
     except TypeError as exc:
         raise UserError("コメントの項目に不足または未対応の項目があります。") from exc
-    if (not isinstance(pin.id, str) or not pin.id.strip() or not isinstance(pin.text, str)
-            or type(pin.page) is not int or pin.page < 0
-            or not _number(pin.pdf_x) or not _number(pin.pdf_y)):
-        raise UserError("コメントの番号、本文、ページまたは座標が不正です。")
     return pin
+
+
+def validate_comments(comments: list[CommentPin]) -> None:
+    """Apply the same identity and value checks before any ID-keyed mapping."""
+    seen = set()
+    for pin in comments:
+        if (not isinstance(pin.id, str) or not pin.id.strip() or not isinstance(pin.text, str)
+                or type(pin.page) is not int or pin.page < 0
+                or not _number(pin.pdf_x) or not _number(pin.pdf_y)):
+            raise UserError("コメントの番号、本文、ページまたは座標が不正です。")
+        if pin.id in seen:
+            raise UserError("コメントの識別子が重複しています。元のファイルを保管してください。")
+        seen.add(pin.id)
+        if not isinstance(pin.color, str) or pin.color not in COLORS:
+            raise UserError("未対応のコメント色です。")
 
 
 def decode_record(data: dict, *, created_at: object = None) -> ReviewRecord:
@@ -214,8 +222,7 @@ def decode_record(data: dict, *, created_at: object = None) -> ReviewRecord:
             or not _number(data.get("pdf_mtime", 0))):
         raise UserError("原稿情報の記録が不正です。")
     comments = [_parse_pin(item) for item in data["comments"]]
-    if len({pin.id for pin in comments}) != len(comments):
-        raise UserError("コメントの識別子が重複しています。元のファイルを保管してください。")
+    validate_comments(comments)
     if isinstance(created_at, dict):
         for pin in comments:
             pin.created_at = _creation_time(created_at.get(pin.id))

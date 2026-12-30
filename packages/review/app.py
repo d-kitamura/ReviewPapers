@@ -953,7 +953,8 @@ class ReviewApp:
         self._photos.clear()
         self._rendered_bounds.clear()
         self._page_request = None
-        sizes = [pdfview.page_size_pt(self.doc, i) for i in range(len(self.doc))]
+        # open_document already measured rotated and mixed-size pages.
+        sizes = self.project.page_sizes
         self.page_layout, self.zoom, extent, total_height = arrange(sizes, width, self.zoom_percent, gap)
         self.zoom_label.configure(text=f"{self.zoom_percent}%")
         if extent > width:

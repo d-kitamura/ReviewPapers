@@ -74,6 +74,23 @@ class MarkerTests(unittest.TestCase):
             for a, b in combinations(rects, 2):
                 self.assertFalse(a.intersects(b))
 
+    def test_dense_ranges_keep_order_and_hitboxes_disjoint_across_grid_boundaries(self):
+        with fitz.open() as doc:
+            page = doc.new_page()
+            target = TextSelection("word", [(270, 345, 300, 362)])
+            pins = [new_comment_pin(0, 270, 345, "note", target) for _ in range(130)]
+            # Include exact cell edges, a diagonal neighbor, and both radii.
+            pins[0] = new_comment_pin(0, 247.5, 337.5, "point")
+            pins[1] = new_comment_pin(0, 247.49, 337.49, "point")
+            placed = pin_positions(pins, page)
+            self.assertEqual(placed[pins[0].id], (247.5, 337.5))
+            self.assertEqual(list(placed), [p.id for p in pins])
+            self.assertEqual(placed, pin_positions(pins, page))
+            centers = [(x, y, pin_radius_pt(n)) for n, (x, y) in enumerate(placed.values(), 1)]
+            for (x, y, r), (a, b, other) in combinations(centers, 2):
+                self.assertGreaterEqual(max(abs(x - a), abs(y - b)), r + other + 2)
+            self.assertEqual(target.rects, [(270, 345, 300, 362)])
+
     def test_vector_markers_reopen_with_bold_text_inside_each_hitbox(self):
         with fitz.open() as doc:
             page = doc.new_page()

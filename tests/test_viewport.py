@@ -9,19 +9,22 @@ import fitz
 from packages.review import pdfview
 from packages.review.app import ReviewApp
 from packages.review.selection import PageTextCache
-from review_support import canvas_session
+from packages.review.project import Project
+from packages.review.session import EditSession
 from packages.review.record import ReviewRecord
 
 
 class ViewportTests(unittest.TestCase):
     def setUp(self):
         self.app = app = ReviewApp.__new__(ReviewApp)
-        app.doc = fitz.open()
+        with fitz.open() as doc:
+            doc.new_page(width=600, height=800)
+            page = doc.new_page(width=600, height=800)
+            page.insert_text((160, 280), "予想される", fontname="japan", fontsize=12)
+            project = Project(doc.tobytes(), ReviewRecord("paper", "paper", "paper.pdf"))
+        app.doc = project.open_document()
         self.addCleanup(app.doc.close)
-        app.doc.new_page(width=600, height=800)
-        page = app.doc.new_page(width=600, height=800)
-        page.insert_text((160, 280), "予想される", fontname="japan", fontsize=12)
-        app.session = canvas_session(ReviewRecord("paper", "paper", "paper.pdf"))
+        app.session = EditSession(project)
         app.canvas = Mock()
         app.canvas.winfo_width.return_value = 602
         app.canvas.winfo_height.return_value = 400
@@ -83,6 +86,31 @@ class ViewportTests(unittest.TestCase):
         self.assertEqual(self.app._on_mousewheel(event), "break")
         if wait and self.app._zoom_after_id is not None:
             self.app.canvas.after.call_args.args[1]()
+
+    def test_hundred_page_zoom_uses_validated_display_sizes_without_page_reads(self):
+        app = self.app
+        with fitz.open() as original:
+            for i in range(100):
+                page = original.new_page(width=430 if i % 3 else 590, height=90 if i == 99 else 790)
+                if i % 4 == 1:
+                    page.set_rotation(90)
+            project = Project(original.tobytes(), ReviewRecord("long", "long", "long.pdf"))
+        app.doc = project.open_document()
+        self.addCleanup(app.doc.close)
+        app.session = EditSession(project)
+        sizes = project.page_sizes
+        self.assertEqual((len(sizes), sizes[1], sizes[-1]), (100, (790, 430), (590, 90)))
+        app.page_layout = []
+        with patch.object(app, "_render_visible_pages"), \
+                patch.object(fitz.Document, "load_page", side_effect=AssertionError("reread")), \
+                patch.object(pdfview, "page_size_pt", side_effect=AssertionError("measured twice")):
+            for percent in (100, 125, 400, 50, 100):
+                app.zoom_percent = percent
+                app._rebuild_page_layout()
+                self.assertIs(project.page_sizes, sizes)
+                self.assertEqual(len(app.page_layout), len(sizes))
+                self.assertEqual([(b["width"], b["height"]) for b in app.page_layout],
+                                 [(round(w * app.zoom), round(h * app.zoom)) for w, h in sizes])
 
     def test_ctrl_wheel_preserves_second_page_glyph_and_scroll_direction(self):
         app = self.app

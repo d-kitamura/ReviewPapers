@@ -558,6 +558,67 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(source.get("sel.first", "sel.last"), "$x$")
         self.assertEqual(source.index("sel.first"), "1.2")
 
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_resize_refits_from_original_without_retypesetting_or_losing_links(self, render):
+        render.side_effect = lambda *a, **kw: Image.new("RGB", (900, 36), "black")
+        editor, source, out, buttons = self.open_editor()
+        window = editor._active
+        window.geometry("1050x680")
+        self.root.update()
+        formula = r"\begin{align*}x &= 12345\end{align*}"
+        text = "導入 😀 $x_1$ と\n" + formula + "\n説明"
+        source.insert("1.0", text)
+        buttons["再表示"].invoke()
+
+        def widths():
+            return sorted(out.tk.call("image", "width", img) for img in out.image_names())
+
+        self.wait_for(lambda: widths() == [900, 900])
+        for width in (560, 720, 1050):
+            window.geometry(f"{width}x680")
+            self.root.update()
+            fitted = min(900, out.winfo_width() - 36)
+            self.wait_for(lambda: widths() == [fitted, fitted])
+            for name, expected in zip(sorted(out.image_names(), key=out.index), ("$x_1$", formula)):
+                point = self.point_at_image(out, name)
+                x, y, w, h = out.bbox(name)
+                self.assertGreaterEqual(w, fitted)
+                self.assertLessEqual(x + w, out.winfo_width())
+                out.event_generate("<Button-1>", x=x + w - 3, y=point["y"])
+                self.root.update()
+                self.assertEqual(source.get("sel.first", "sel.last"), expected)
+            self.assertEqual(editor.read_input()[0], text)
+        self.assertEqual(render.call_count, 2)
+
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_resize_pending_edit_never_restores_an_old_link_or_late_timer(self, render):
+        render.return_value = Image.new("RGB", (1200, 25))
+        editor, source, out, buttons = self.open_editor()
+        source.insert("1.0", "$x$")
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: bool(out.image_names()))
+        editor._active.geometry("560x640")
+        self.root.update()
+        source.insert("1.0", "前置き")
+        self.root.update()
+        until = time.monotonic() + .13
+        self.wait_for(lambda: time.monotonic() > until)
+        name, = out.image_names()
+        out.event_generate("<Button-1>", **self.point_at_image(out, name))
+        self.assertFalse(source.tag_ranges("sel"))
+        self.assertEqual(editor.read_input()[0], "前置き$x$")
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: bool(out.image_names()) and "前置き" in out.get("1.0", "end"))
+        editor._active.geometry("900x640")
+        self.root.update()
+        buttons["キャンセル"].invoke()
+        until = time.monotonic() + .13
+        self.wait_for(lambda: time.monotonic() > until)
+        self.assertFalse(self.errors)
+        self.assertEqual(render.call_count, 2)
+
     def test_inline_baseline_matches_text_in_short_and_tall_lines(self):
         _, _, output, _ = self.open_editor()
         output.configure(state="normal")

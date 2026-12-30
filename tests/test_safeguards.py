@@ -10,10 +10,11 @@ import fitz
 
 from review_support import review_window
 from packages.review.project import Project
-from packages.review.record import new_comment_pin
+from packages.review.errors import UserError
+from packages.review.record import TextSelection, new_comment_pin
 from packages.review.revisions import SaveConflict, save_guard
 from packages.review.texlines import source_lines
-from packages.review import texrender
+from packages.review import reportpdf, texrender
 
 
 LONG = r"$\widehat{\bm{s}}_{ij} = \bm{W}_{i}^{\mathsf{H}} \bm{x}_{ij}, \quad \bm{W}_{i} \in \mathbb{C}^{M \times N}$"
@@ -103,6 +104,80 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(Project.load(copy).record, self.project.record)
         self.assertEqual(self.work.read_bytes(), current)
         app.history.mark_saved.assert_called_once()
+
+    def test_duplicate_ids_rejected_before_typesetting_even_without_viewer(self):
+        with fitz.open() as doc:
+            doc.new_page()
+            previous = doc.tobytes()
+        self.out.write_bytes(previous)
+        with patch("packages.review.pdfcompose.build_comment_blocks") as build:
+            for opened in (True, False):
+                project = Project.from_pdf(self.folder / "原稿.pdf")
+                if opened:
+                    project.open_document().close()
+                a = new_comment_pin(0, 30, 70, "First")
+                b = new_comment_pin(1, 10, 55, "Second")
+                b.id = a.id
+                project.record.comments = [a, b]
+                for mode in (True, False):
+                    with self.assertRaisesRegex(UserError, "重複"):
+                        project.publish(self.out, two_up=mode)
+                    with self.assertRaisesRegex(UserError, "重複"):
+                        reportpdf.generate_comment_pdf(project.record, project.pdf, str(self.out),
+                                                       "Test", two_up=mode)
+                    self.assertEqual(self.out.read_bytes(), previous)
+                with self.assertRaisesRegex(UserError, "重複"):
+                    project.save(self.folder / "new.rps")
+            build.assert_not_called()
+        self.assertFalse((self.folder / "new.rps").exists())
+
+    def test_invalid_point_comments_cannot_bypass_validation_on_direct_export(self):
+        for key, value in (("pdf_x", -1), ("pdf_y", float("nan")), ("color", "unknown"),
+                           ("page", True), ("page", 2), ("id", "  ")):
+            p = Project.from_pdf(self.folder / "原稿.pdf")
+            pin = new_comment_pin(0, 10, 20, "Check")
+            setattr(pin, key, value)
+            p.record.comments.append(pin)
+            with self.subTest(key=key), self.assertRaises(UserError):
+                p.publish(self.out)
+            self.assertFalse(self.out.exists())
+
+    def test_changed_text_requires_fresh_decision_in_both_layouts(self):
+        pin = self.project.record.comments[0]
+        for mode in (True, False):
+            pin.text = "OLD $"
+            plan = self.project.publish(self.out, two_up=mode)
+            self.assertTrue(plan.issues)
+            pin.text = "NEW $"
+            with self.assertRaisesRegex(UserError, "変更"):
+                self.project.publish(self.out, two_up=mode, approved=plan)
+            with self.assertRaisesRegex(UserError, "変更"):
+                reportpdf.generate_comment_pdf(self.project.record, self.project.pdf, str(self.out),
+                                               "Test", two_up=mode, prepared=plan)
+            self.assertFalse(self.out.exists())
+            fresh = self.project.publish(self.out, two_up=mode)
+            self.assertTrue(fresh.issues)
+            self.assertIsNone(self.project.publish(self.out, two_up=mode, approved=fresh))
+            with fitz.open(self.out) as doc:
+                body = "".join(p.get_text() for p in doc)
+                self.assertIn("NEW", body)
+                self.assertNotIn("OLD", body)
+            self.out.unlink()
+
+    def test_in_place_selection_edit_or_reordering_invalidates_approval(self):
+        pins = self.project.record.comments
+        pins[0].text = "OLD $"
+        pins[0].selection = TextSelection("Page", [(35, 60, 76, 70)])
+        pins.append(new_comment_pin(0, 40, 70, "Second"))
+        plan = self.project.publish(self.out)
+        pins[0].selection.rects[0] = (35, 60, 80, 70)
+        with self.assertRaisesRegex(UserError, "変更"):
+            self.project.publish(self.out, approved=plan)
+        pins[0].selection.rects[0] = (35, 60, 76, 70)
+        pins.reverse()
+        with self.assertRaisesRegex(UserError, "変更"):
+            self.project.publish(self.out, approved=plan)
+        self.assertFalse(self.out.exists())
 
     def test_bad_formulas_collect_all_comments_before_writing(self):
         pins = self.project.record.comments

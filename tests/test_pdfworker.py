@@ -214,6 +214,34 @@ class ProcessTests(unittest.TestCase):
             self.assertIn("Original", doc[0].get_text())
         self.assertEqual(Project.load(work).pdf, self.project.pdf)
 
+    def test_edits_during_spawned_export_or_checked_overwrite_keep_existing_file(self):
+        self.project.publish(self.output)
+        with fitz.open(self.output) as doc:
+            page = doc[0]
+            box, = page.widgets()
+            box.field_value = "Yes"
+            box.update()
+            doc.saveIncr()
+        previous = self.output.read_bytes()
+        plan = self.background(self.project.publish, self.output)
+        self.assertIsInstance(plan, CheckedOutput)
+        self.pin.text = "after confirmation"
+        with self.assertRaisesRegex(ValueError, "変更"):
+            self.background(self.project.publish, self.output, approved=plan.prepared,
+                            overwrite=plan.revision)
+        self.assertEqual(self.output.read_bytes(), previous)
+        plan = self.background(self.project.publish, self.output)
+
+        def edit(event):
+            if event.label.startswith("原稿ページ"):
+                self.pin.text = "changed in parent while worker was rendering"
+
+        with self.assertRaisesRegex(ValueError, "変更"):
+            self.background(self.project.publish, self.output, approved=plan.prepared,
+                            overwrite=plan.revision, progress=edit)
+        self.assertEqual(self.output.read_bytes(), previous)
+        self.assertEqual(set(self.folder.iterdir()), {self.output, self.source})
+
     def test_formula_decision_checked_destination_and_last_moment_change(self):
         self.project.publish(self.output)
         with fitz.open(self.output) as doc:

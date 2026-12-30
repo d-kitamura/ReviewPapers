@@ -298,6 +298,7 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page, *,
     """
     positions: dict[str, tuple[float, float]] = {}
     bounds = page.rect
+    width, height = bounds.width, bounds.height
     # Assign global numbers before prioritising points over ranges. The same
     # page can contain both sizes even when its first visible row is #99.
     numbers = {pin.id: n for n, pin in enumerate(pins, first_number)}
@@ -312,13 +313,25 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page, *,
         words = [fitz.Rect(word[:4]) * rotation for word in page.get_text("words")]
 
     def clamp(x, y, radius):
-        return (max(radius, min(x, bounds.width - radius)),
-                max(radius, min(y, bounds.height - radius)))
+        return (max(radius, min(x, width - radius)),
+                max(radius, min(y, height - radius)))
+
+    # The cell side bounds every possible collision distance, including
+    # the #99/#100 transition and the gap between rectangular PDF links.
+    # More distant cells can never veto a candidate. Keep the exact test
+    # and the order of the search so screen and PDF positions stay identical.
+    cell = 2 * largest + 1
+    occupied: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
 
     def free(x, y, radius):
-        # Keep the rectangular PDF link targets disjoint too.
-        return all(max(abs(x - px), abs(y - py)) >= radius + radii[key] + 1
-                   for key, (px, py) in positions.items())
+        col, row = int(x / cell), int(y / cell)
+        for i in (col, col - 1, col + 1):
+            for j in (row, row - 1, row + 1):
+                for px, py, other in occupied.get((i, j), ()):
+                    gap = radius + other + 1
+                    if abs(x - px) < gap and abs(y - py) < gap:
+                        return False
+        return True
 
     for pin in sorted(pins, key=lambda item: item.selection is not None):
         radius = radii[pin.id]
@@ -349,11 +362,12 @@ def pin_positions(pins: list[CommentPin], page: fitz.Page, *,
         if choice is None:
             # Only expand as far as necessary. Never jump to a line margin.
             # On a saturated page the original position remains the last resort.
-            rings = min(len(positions) + 1, int(max(bounds.width, bounds.height) / spacing) + 1)
+            rings = min(len(positions) + 1, int(max(width, height) / spacing) + 1)
             for cx, cy in _nearby_positions(x, y, spacing, rings):
                 cx, cy = clamp(cx, cy, radius)
                 if free(cx, cy, radius):
                     choice = cx, cy
                     break
-        positions[pin.id] = choice or (x, y)
+        px, py = positions[pin.id] = choice or (x, y)
+        occupied.setdefault((int(px / cell), int(py / cell)), []).append((px, py, radius))
     return positions

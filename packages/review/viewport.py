@@ -1,5 +1,6 @@
 """Geometry for centering manuscript pages and limiting bitmap allocations."""
 
+from collections.abc import Sequence
 from typing import TypedDict
 
 
@@ -13,7 +14,7 @@ class PageBox(TypedDict):
 Bounds = tuple[int, int, int, int]  # left, top, right, bottom in page pixels
 
 
-def arrange(sizes: list[tuple[float, float]], width: int, zoom_percent: int,
+def arrange(sizes: Sequence[tuple[float, float]], width: int, zoom_percent: int,
             gap: int) -> tuple[list[PageBox], float, int, int]:
     """Use the widest page as the basis for zoom, preserving mixed paper sizes."""
     pages: list[PageBox] = []

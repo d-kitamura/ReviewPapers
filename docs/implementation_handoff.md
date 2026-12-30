@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2026-12-30 更新。対象はv1.1.10。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2026-12-30 更新。対象はv1.1.11。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -573,6 +573,17 @@ LINK_VIEW_PADDING = 6ポイント
 - `ReviewApp._run` に操作を渡す。`SaveFlow` の保存・発行では例外なしで結果が `None` のときだけ確定済み。確認待ちや再試行の判断中は成功扱いにしない。
 - `texrender._inspect_formula` で一時出力とキャッシュに同じ検査を適用する。複数ページ、読み取り不能、空の出力は使わない。無効なキャッシュは再生成に成功してから置換し、他の画面で正常化されたファイルを先に削除しない。標準フォルダーの取得失敗は `TeXEnvironmentError` として、原文発行の選択肢を出さずに止める。
 - 回帰試験は `test_recovery.py`、`test_integrity.py`、`test_export_ui.py`、`test_returned_pdf.py`、`test_search.py` を参照。
+
+### 9.31 表示と発行前の検証（v1.1.11）
+
+[統合レビュー](review_v1.1.6.md) の12、17、18、ページ寸法の再利用と11に対応。`.rps` は形式1、自動バックアップは形式2のまま。
+
+- `_EditorPreview` は現在の数式の元画像を含む `Part` を保持する。表示幅が変わって画像の大きさに影響する場合のみ、最後の変更から60ms後に `show` で再配置し、クリック範囲を再構築する。入力変更時は旧リンクと再配置の予約を無効にし、ダイアログ破棄時にも予約を取り消す。TeXの再実行は不要。
+- `record.validate_comments` は読み込み・保存・発行で識別子や座標、色を確認する。ビューアを開かずに発行する場合もページ範囲を検証し、`pdfcompose.prepare_comments` で識別子ごとの組版結果を作る前に重複を拒否する。
+- `PreparedComments.state` は並び順、識別子、位置、本文、色、作成日時、選択範囲の値を保持する。原文掲載やチェック済みPDFの上書きの確認後、内容が変われば発行を止める。子プロセスの応答後に親側の記録も再確認する。保存先の版検証とは独立に行う。
+- `Project.page_sizes` は原稿を開いたときの表示向きの寸法をタプルで返す。`viewport.arrange` はこの値を再利用する。ページ画像・描画命令のキャッシュ上限、回転、表示位置の基準は従来どおり。
+- `selection.pin_positions` はリンクを含む最大の衝突距離を一辺とする格子で配置済みの中心を管理する。候補と同じ区画および周囲8区画だけで従来の矩形の重なりを判定する。候補順、点の優先、全体番号と3桁の半径、選択範囲や単語に対する判定は変えない。
+- 試験は `test_preview.py`、`test_safeguards.py`、`test_pdfworker.py`、`test_viewport.py`、`test_markers.py`。配布時の互換性試験と計測結果は[Windows版の公開記録](windows_portable.md)を参照。
 
 ## 10. テストと確認手順
 

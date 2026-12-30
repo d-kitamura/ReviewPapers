@@ -12,11 +12,11 @@ from tempfile import NamedTemporaryFile
 import threading
 from zipfile import ZIP_STORED, ZipFile
 
-from packages.review import pdfchecks, pdfview, pdfworker, reportpdf
+from packages.review import pdfchecks, pdfcompose, pdfview, pdfworker, reportpdf
 from packages.review.errors import UserError
 from packages.review.geometry import user_unit
 from packages.review.cancellation import ExportControl, checkpoint, current_export
-from packages.review.record import ReviewRecord, decode_record, encode_record, load_json
+from packages.review.record import ReviewRecord, decode_record, encode_record, load_json, validate_comments
 from packages.review.viewstate import ViewState
 from packages.review.revisions import (
     SaveConflict, WorkRevision, commit_output, destination_path, same_destination, save_guard,
@@ -65,13 +65,10 @@ def _check_annotations(sizes, record: ReviewRecord, *, recover_from=None,
                        legacy_pages: frozenset[int] = frozenset()) -> bool:
     """Use the same bounds when opening and saving. Only repair proven glyphs."""
     repaired = False
-    seen = set()
+    validate_comments(record.comments)
     for pin in record.comments:
-        if (not isinstance(pin.id, str) or not pin.id or pin.id in seen
-                or not isinstance(pin.text, str) or not isinstance(pin.page, int)
-                or not 0 <= pin.page < len(sizes)):
-            raise UserError("コメントの番号、本文またはページが不正です。")
-        seen.add(pin.id)
+        if pin.page >= len(sizes):
+            raise UserError("コメントのページが原稿にありません。")
         width, height = sizes[pin.page]
         if not (0 <= pin.pdf_x <= width and 0 <= pin.pdf_y <= height):
             raise UserError("原稿の外にコメントがあります。原稿の版をご確認ください。")
@@ -172,6 +169,11 @@ class Project:
             project.work_path, project._opened_as = path, opened_as
             return project
 
+    @property
+    def page_sizes(self) -> tuple[tuple[float, float], ...]:
+        """Displayed dimensions of the immutable PDF, populated by open_document."""
+        return self._sizes
+
     def open_document(self):
         doc = pdfview.open_pdf(self.pdf)
         try:
@@ -184,7 +186,8 @@ class Project:
             for page in doc:
                 if user_unit(page) != 1 and page.rotation:
                     unit_pages.add(page.number)
-                dimensions.append((page.rect.width, page.rect.height))
+                rect = page.rect
+                dimensions.append((rect.width, rect.height))
             sizes = tuple(dimensions)
             self._unit_pages = frozenset(unit_pages)
             self.repaired |= _check_annotations(
@@ -294,10 +297,15 @@ class Project:
             raise SaveConflict("保存先が確認時から変更されました。")
         # Non-GUI callers may publish a loaded work file before opening a
         # viewer. Perform the same legacy range verification in that case.
-        if not self._sizes and (self._revision or any(pin.selection for pin in self.record.comments)):
+        if not self._sizes:
             self._validate_unopened()
-        if self._sizes:
+        else:
             _check_annotations(self._sizes, self.record)
+        # A prior typesetting or overwrite decision cannot authorize new
+        # text. Keep the file revision checks above independent of this one.
+        state = approved.state if approved is not None else pdfcompose.comment_state(self.record)
+        if approved is not None:
+            pdfcompose.verify_comments(self.record, state)
         # The child sees the existing output only to read check marks. It
         # writes exclusively to our staging file and never authorizes a save.
         with _staging_file(path) as temporary:
@@ -305,6 +313,9 @@ class Project:
                 _render_export, self.record, self.pdf, temporary, two_up, approved, revision,
                 path if overwrite is None and revision.digest is not None else None,
                 progress=progress)
+            # The worker may hold a detached copy. Recheck the live record
+            # before offering a decision or replacing any existing output.
+            pdfcompose.verify_comments(self.record, state)
             if result is not None:
                 return result
             checkpoint()

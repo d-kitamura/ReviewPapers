@@ -13,7 +13,7 @@ from packages.review.markers import pin_radius_pt
 from packages.review.pdftext import (
     CODE_FONT_SIZE, FONT_SIZE, character_width, check_glyphs, literal_width, text_width,
 )
-from packages.review.record import CommentPin, ReviewRecord, sorted_pins
+from packages.review.record import CommentPin, ReviewRecord, sorted_pins, validate_comments
 from packages.review.revisions import WorkRevision
 from packages.review.texlines import source_lines
 
@@ -116,17 +116,39 @@ class FormulaIssue:
     detail: str
 
 
+def comment_state(record: ReviewRecord) -> tuple:
+    """Freeze the inputs to numbering, layout and the literal-source decision.
+
+    Comments and selection rectangles can be edited in place. Holding a
+    reference to them would silently extend approval to the next revision.
+    """
+    return tuple(
+        (p.id, p.page, p.pdf_x, p.pdf_y, p.text, p.color,
+         p.created_at.isoformat() if p.created_at else None,
+         (p.selection.text, tuple(tuple(box) for box in p.selection.rects)) if p.selection else None)
+        for p in record.comments
+    )
+
+
+def verify_comments(record: ReviewRecord, state: tuple) -> None:
+    if comment_state(record) != state:
+        raise UserError("確認後にコメントが変更されたため、PDFの発行を中止しました。"
+                        "最新の内容を確認して、もう一度発行してください。")
+
+
 @dataclass
 class PreparedComments:
     """One export only. Share the very same typesetting between check and output."""
     blocks: dict[str, list[Block]]
     issues: list[FormulaIssue]
+    state: tuple
     # Baseline for a resumed export. This is never consent to erase ticks.
     destination: WorkRevision | None = None
 
 
 def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = None) -> PreparedComments:
-    prepared = PreparedComments({}, [])
+    validate_comments(record.comments)
+    prepared = PreparedComments({}, [], comment_state(record))
     for number, pin in enumerate(sorted_pins(record.comments), 1):
         if progress:
             progress(ExportProgress("コメント・数式を確認中", number, len(record.comments), "コメント"))
@@ -140,6 +162,7 @@ def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = N
         prepared.blocks[pin.id] = blocks
         if errors:
             prepared.issues.append(FormulaIssue(pin.id, pin.page, number, "\n\n".join(errors)))
+    verify_comments(record, prepared.state)
     return prepared
 
 
