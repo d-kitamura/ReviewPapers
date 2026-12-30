@@ -7,7 +7,6 @@ from dataclasses import replace
 from pathlib import Path
 import queue
 import sys
-import threading
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, ttk
 
@@ -16,6 +15,7 @@ from PIL import Image, ImageTk
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, style
 from packages.review import messages, recovery
 from packages.review.backupui import BackupController
+from packages.review.background import Outcome, run_in_background
 from packages.review.commentlist import CommentList
 from packages.review.session import EditSession
 from packages.review.cancellation import ExportControl
@@ -771,30 +771,11 @@ class ReviewApp:
         else:
             self._message(message)
         self.root.configure(cursor="watch")
-        results = queue.SimpleQueue()
+        def update_status(latest: ExportProgress) -> None:
+            if not (control and control.cancelled):
+                self.export_status.progress(latest)
 
-        def worker():
-            try:
-                results.put((operation(), None))
-            except Exception as exc:
-                results.put((None, exc))
-
-        def poll():
-            if progress is not None:
-                # Fast pages can finish between two frames. Paint the latest
-                # status only; never hold back the real completion for animation.
-                latest = None
-                try:
-                    while True:
-                        latest = progress.get_nowait()
-                except queue.Empty:
-                    if latest is not None and not (control and control.cancelled):
-                        self.export_status.progress(latest)
-            try:
-                result, error = results.get_nowait()
-            except queue.Empty:
-                self.root.after(60, poll)
-                return
+        def finish(outcome: Outcome) -> None:
             self._export = None
             if progress is not None:
                 self.export_status.clear()
@@ -816,19 +797,20 @@ class ReviewApp:
                 self._notice("PDFの発行をキャンセルしました")
                 return
             try:
-                if error:
-                    raise error
-                on_success(result)
+                if outcome.error is not None:
+                    raise outcome.error
+                on_success(outcome.value)
             except Exception as exc:
                 if on_error:
                     on_error()
                 # SaveFlow returns None only after a successful replacement.
                 # A pending decision or a caught I/O error is not a commit.
-                notice = messages.task_notice(task, exc, completed=error is None and result is None)
+                completed = outcome.error is None and outcome.value is None
+                notice = messages.task_notice(task, exc, completed=completed)
                 messagebox.showerror(notice.title, notice.message, parent=self.root)
 
-        threading.Thread(target=worker, daemon=True).start()
-        self.root.after(60, poll)
+        run_in_background(self.root.after, operation, finish,
+                          progress=progress, on_progress=update_status)
 
     def _next_zoom(self, steps: int) -> int:
         # Clamp each step in input order, including reversals at 50% or 400%.
