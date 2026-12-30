@@ -190,7 +190,7 @@ class GestureTests(unittest.TestCase):
         for item in items:
             image = app.canvas.itemcget(item, "image")
             self.assertEqual(app.canvas.tk.call(image, "get", 0, 0), pin.rgb)
-            self.assertEqual(item in app._comment_items, tag == "highlight")
+            self.assertEqual(item in app._marks.owners, tag == "highlight")
 
     def test_first_multiline_draft_live_color_escape_and_cancel(self):
         app = self.app
@@ -263,7 +263,7 @@ class GestureTests(unittest.TestCase):
         markers = []
         for number, item in enumerate(items, 1):
             pixels = marker_pixels(canvas, item)
-            radius = self.app._pin_radius(number)
+            radius = self.app._marks.radius(number, self.app.zoom)
             colors = [key for key in COLORS
                       if pixels.tobytes() == marker_image(number, key, radius).tobytes()]
             self.assertEqual(len(colors), 1)
@@ -272,10 +272,10 @@ class GestureTests(unittest.TestCase):
 
     def test_marker_hit_ignores_transparent_corners(self):
         app = self.app
-        center = self.point(*app._pin_layout.centers[self.pin.id])
-        self.assertIs(app._comment_at(center.x, center.y), self.pin)
-        offset = app._pin_radius(app._pin_layout.number_for(self.pin)) - 1
-        self.assertIsNone(app._comment_at(center.x + offset, center.y + offset))
+        center = self.point(*app._marks.layout.centers[self.pin.id])
+        self.assertIs(app._marks.comment_at(center.x, center.y), self.pin)
+        offset = app._marks.radius(app._marks.layout.number_for(self.pin), app.zoom) - 1
+        self.assertIsNone(app._marks.comment_at(center.x + offset, center.y + offset))
 
     def test_click_point_live_number_collision_cancel_then_add(self):
         app = self.app
@@ -289,7 +289,7 @@ class GestureTests(unittest.TestCase):
         self.assertEqual(self.markers()[0][:2], ("1", COLORS["pink"][1]))
         blue.invoke()
         self.assertEqual(self.markers()[0][:2], ("1", COLORS["blue"][1]))
-        self.assertIsNone(app._comment_at(start.x, start.y))
+        self.assertIsNone(app._marks.comment_at(start.x, start.y))
         self.assertFalse(app.history.available(False))
         self.assertFalse(app.dirty)
         self.assertEqual(app.record.comments, [self.note, self.pin])
@@ -312,7 +312,7 @@ class GestureTests(unittest.TestCase):
         self.assertEqual(self.markers(), pending)
         added = app.record.comments[-1]
         self.assertEqual(added.color, "blue")
-        self.assertIn(added, app._comment_items.values())
+        self.assertIn(added, app._marks.owners.values())
         self.assertTrue(app.dirty)
         app._move_history(False)
         self.assertEqual(self.markers(), before)
@@ -322,7 +322,7 @@ class GestureTests(unittest.TestCase):
     def test_existing_point_color_remains_tentative_and_cancel_restores_hit(self):
         app = self.app
         del app.editor.open
-        start = self.point(*app._pin_layout.centers[self.pin.id])
+        start = self.point(*app._marks.layout.centers[self.pin.id])
         before = self.markers()
         for confirm in (False, True):
             self.drag(start, start)
@@ -332,7 +332,7 @@ class GestureTests(unittest.TestCase):
             self.assertEqual(self.pin.color, "pink")
             self.assertFalse(app.dirty)
             buttons["変更を反映" if confirm else "キャンセル"].invoke()
-            self.assertIs(app._comment_at(start.x, start.y), self.pin)
+            self.assertIs(app._marks.comment_at(start.x, start.y), self.pin)
             if not confirm:
                 self.assertEqual(before, self.markers())
         self.assertEqual(self.pin.color, "blue")
@@ -360,7 +360,7 @@ class GestureTests(unittest.TestCase):
 
     def test_space_temporarily_hides_annotations_without_rerender_or_edit(self):
         app = self.app
-        center = self.point(*app._pin_layout.centers[self.pin.id])
+        center = self.point(*app._marks.layout.centers[self.pin.id])
         app._on_hover(center)
         self.assertIn("ドラッグで移動", app.status["text"])
         app._on_hover(self.char(7))
@@ -376,13 +376,13 @@ class GestureTests(unittest.TestCase):
         self.assertIsNone(app._handles)
         self.assertIsNone(app._preview.pin)
         self.assertTrue(all(app.canvas.itemcget(item, "state") == "hidden" for item in ids))
-        self.assertIsNone(app._comment_at(center.x, center.y))
+        self.assertIsNone(app._marks.comment_at(center.x, center.y))
         self.drag(center, center)
         app.editor.open.assert_not_called()
         app.canvas.event_generate("<KeyRelease-space>")
         self.root.update()
         self.assertTrue(all(app.canvas.itemcget(item, "state") == "normal" for item in ids))
-        self.assertIs(app._comment_at(center.x, center.y), self.pin)
+        self.assertIs(app._marks.comment_at(center.x, center.y), self.pin)
         self.assertEqual(app._pages.photos, original)
         self.assertFalse(app.dirty)
         self.assertFalse(app.history.available(False))
@@ -465,7 +465,7 @@ class GestureTests(unittest.TestCase):
             app._on_canvas_b1_motion(end)
         self.assertEqual(app._pin_drag.number, 1)
         app._on_canvas_button_release(end)
-        self.assertEqual(app._pin_layout.number_for(self.pin), 2)
+        self.assertEqual(app._marks.layout.number_for(self.pin), 2)
         start = self.grip(1)
         app._on_canvas_button_press(start)
         app._on_canvas_b1_motion(self.offset(start, -24))
@@ -566,7 +566,7 @@ class GestureTests(unittest.TestCase):
     def test_moved_point_over_text_does_not_select_or_steal_click(self):
         app = self.app
         self.drag(self.point(270, 90), self.char(7))
-        self.assertIs(app._comment_at(self.char(7).x, self.char(7).y), self.pin)
+        self.assertIs(app._marks.comment_at(self.char(7).x, self.char(7).y), self.pin)
         self.drag(self.char(7), self.point(264, 145))
         self.assertIsNone(app._selection)
         self.assertAlmostEqual(self.pin.pdf_y, 145, delta=1)
@@ -597,7 +597,7 @@ class GestureTests(unittest.TestCase):
         with fitz.open(target) as doc:
             self.assertEqual(len(doc[1].get_links()), 2)
             for pin in app.record.comments:
-                self.assertTrue(any(app._pin_layout.centers[pin.id] in link["from"]
+                self.assertTrue(any(app._marks.layout.centers[pin.id] in link["from"]
                                     and link["page"] == 1 for link in doc[0].get_links()))
             rects = [d["rect"] for d in doc[0].get_drawings()
                      if abs((d["fill_opacity"] or 0) - HIGHLIGHT_FILL_OPACITY) < 1e-5]

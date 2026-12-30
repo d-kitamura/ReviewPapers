@@ -85,8 +85,8 @@ class DirectEditTests(unittest.TestCase):
                 self.draw(zoom)
                 self.assertIs(self.click(200, 275), self.note)
                 self.assertIs(self.click(170, 308), self.note)
-                self.assertIs(self.click(*app._pin_layout.centers[self.note.id]), self.note)
-                self.assertIs(self.click(*app._pin_layout.centers[self.point.id]), self.point)
+                self.assertIs(self.click(*app._marks.layout.centers[self.note.id]), self.note)
+                self.assertIs(self.click(*app._marks.layout.centers[self.point.id]), self.point)
                 self.assertIsNone(self.click(170, 291))  # between lines
                 self.assertIsNone(self.click(210, 308))  # beyond the shorter line
                 self.assertIsNone(self.click(100, 100))  # original, now unused anchor
@@ -119,8 +119,8 @@ class DirectEditTests(unittest.TestCase):
         app._changed()
         self.assertIs(self.click(199, 275), self.point)
         self.assertIs(self.click(185, 275), other)
-        self.assertIs(self.click(*app._pin_layout.centers[self.note.id]), self.note)
-        self.assertIs(self.click(*app._pin_layout.centers[other.id]), other)
+        self.assertIs(self.click(*app._marks.layout.centers[self.note.id]), self.note)
+        self.assertIs(self.click(*app._marks.layout.centers[other.id]), other)
         remove = app.editor.open.call_args.args[-1]
         remove()
         self.assertIs(self.click(185, 275), self.note)

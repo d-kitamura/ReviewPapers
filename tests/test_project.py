@@ -132,6 +132,7 @@ class SessionTests(unittest.TestCase):
         self.app.backup_warning = Mock()
         self.app.backups = Mock(failed=False, writer=None)
         self.app.root = Mock()
+        self.app._marks = Mock(hidden=False)
         self.app.editor = Mock()
         self.app._preview = Mock()
         self.app.editor.resume_if_open.return_value = False

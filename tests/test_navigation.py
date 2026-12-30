@@ -97,7 +97,7 @@ class NavigationWindowTests(ReviewWindowMixin, unittest.TestCase):
         app = self.app
         c = app.canvas
         self.key(c, "<KeyPress-space>")
-        self.assertTrue(app._marks_hidden)
+        self.assertTrue(app._marks.hidden)
         app._go_to_page(2)
         app._zoom_center(125)
         self.root.update()
@@ -106,14 +106,14 @@ class NavigationWindowTests(ReviewWindowMixin, unittest.TestCase):
         self.assertTrue(all(c.itemcget(i, "state") == "hidden" for i in pins))
         app._open_search()
         self.root.update()
-        self.assertFalse(app._marks_hidden)
+        self.assertFalse(app._marks.hidden)
         self.assertTrue(all(c.itemcget(i, "state") == "normal" for i in c.find_withtag("pin")))
         self.key(app.search.entry, "<KeyPress-space>")
-        self.assertFalse(app._marks_hidden)
+        self.assertFalse(app._marks.hidden)
         self.key(app.search.entry, "<Escape>")
         self.key(c, "<KeyPress-space>")
         app._on_workspace_hidden(type("Unmap", (), {"widget": self.root})())
-        self.assertFalse(app._marks_hidden)
+        self.assertFalse(app._marks.hidden)
         self.assertFalse(app.dirty)
 
     def test_footer_shows_actual_jumps_and_defers_to_saving_and_export(self):
@@ -259,7 +259,7 @@ class NavigationWindowTests(ReviewWindowMixin, unittest.TestCase):
         self.assertLessEqual(right, canvas.canvasx(canvas.winfo_width()))
         self.assertGreaterEqual(top, canvas.canvasy(0))
         self.assertLessEqual(bottom, canvas.canvasy(canvas.winfo_height()))
-        pin = app._comment_at((left + right) / 2 - canvas.canvasx(0),
+        pin = app._marks.comment_at((left + right) / 2 - canvas.canvasx(0),
                               (top + bottom) / 2 - canvas.canvasy(0))
         self.assertEqual(pin.id, pin_id)
 
@@ -471,7 +471,7 @@ class NavigationWindowTests(ReviewWindowMixin, unittest.TestCase):
             self.key(tree, "<Down>")
             self.assertEqual(app._listed_pin, pin.id)
             self.assertEqual(app.record, original)
-            self.assertEqual(len(app._pin_layout.centers), 6)
+            self.assertEqual(len(app._marks.layout.centers), 6)
         self.filter_rows(listing)
         self.assertEqual(tree.get_children(), tuple(p.id for p in pins))
         self.assertEqual(tree.selection(), (pins[-1].id,))

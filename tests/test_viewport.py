@@ -8,6 +8,7 @@ import fitz
 
 from packages.review import pdfview, viewport
 from packages.review.app import ReviewApp
+from packages.review.overlays import CommentOverlay
 from packages.review.pagecanvas import PageCanvas
 from packages.review.selection import PageTextCache
 from packages.review.project import Project
@@ -61,8 +62,7 @@ class ViewportTests(unittest.TestCase):
         app._text_cache = PageTextCache(app.doc)
         app._pages = PageCanvas(app.canvas, app.doc)
         app._sync_pin_pages = Mock()
-        app._selection_photos = []
-        app._comment_items = {}
+        app._marks = CommentOverlay(app.canvas, app.doc, app.UI_SCALE)
         app._preview = Mock()
         app.editor = Mock(read_input=None)
         app._initial_view = None

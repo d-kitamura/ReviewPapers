@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import fitz
 
 from packages.review.app import ReviewApp
+from packages.review.overlays import CommentOverlay
 from review_support import canvas_session
 from packages.review.project import Project
 from packages.review.record import ReviewRecord, new_comment_pin, sorted_pins
@@ -155,15 +156,14 @@ class SelectionTests(unittest.TestCase):
         app.root = Mock()
         app._selection_menu = Mock()
         app._selection_menu.winfo_manager.return_value = ""
-        app._comment_items = {}
+        app._marks = CommentOverlay(app.canvas, app.doc, app.UI_SCALE)
         app._preview = Mock()
         app.editor = Mock(read_input=None)
         app._show_selection_menu = Mock()
-        app._selection_photos = []
         app._text_page = app._page_text = None
         app._text_cache = PageTextCache(app.doc)
         app._open_comment_dialog = Mock()
-        app._draw_range = Mock()
+        app._marks.draw_selection = Mock()
 
         def drag(x0, x1):
             app._on_canvas_button_press(SimpleNamespace(x=x0, y=170))

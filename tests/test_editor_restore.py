@@ -51,6 +51,7 @@ class ModalTests(unittest.TestCase):
     def test_minimizing_clears_temporary_menu_even_without_focus_out(self):
         app = ReviewApp.__new__(ReviewApp)
         app.root = Mock()
+        app._marks = Mock(hidden=False)
         app._selection_menu = Mock()
         app._selection_menu.winfo_manager.return_value = "place"
         app._clear_selection = Mock()

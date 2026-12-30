@@ -10,8 +10,6 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, font, messagebox, ttk
 
-from PIL import Image, ImageTk
-
 from packages.review import APP_NAME, APP_TITLE, __version__, pdfview, style
 from packages.review import messages, recovery
 from packages.review.backupui import BackupController
@@ -24,9 +22,7 @@ from packages.review.reportpdf import ExportProgress
 from packages.review.saveflow import SaveFlow
 from packages.review.delivery import ExportStatus
 from packages.review.pager import PagePicker
-from packages.review.markerimage import marker_image
-from packages.review.markers import PIN_RADIUS_PT, pin_radius_pt
-from packages.review.pinlayout import PinLayout
+from packages.review.overlays import CommentOverlay
 from packages.review.editor import CommentEditor
 from packages.review.history import CommentHistory
 from packages.review.manipulation import BLUE, PinDrag, PointerGesture, RangeHandles, TextDrag
@@ -36,7 +32,7 @@ from packages.review.record import CommentPin, ReviewRecord, TextSelection
 from packages.review.search import Match, comment_sources, match_rects, page_source, selection_query
 from packages.review.searchbar import SearchActions, SearchBar
 from packages.review.selection import (
-    PageText, PageTextCache, Position, join_original, pin_positions, selection_anchor,
+    PageText, PageTextCache, Position, join_original, selection_anchor,
 )
 from packages.review import viewport
 from packages.review.pagecanvas import PageCanvas
@@ -95,7 +91,6 @@ class ReviewApp:
     _zoom_after_id: str | None = None
     export_status: ExportStatus | None = None
     _export: ExportControl | None = None
-    _marks_hidden = False
     _hover_action = ""
     _copy_feedback = ""
     _hint_after_id: str | None = None
@@ -130,12 +125,6 @@ class ReviewApp:
         self._layout_width = 0
         self._text_page: int | None = None
         self._page_text: PageText | None = None
-        self._highlight_photos: dict[int, list[ImageTk.PhotoImage]] = {}
-        self._pin_layout = PinLayout()
-        self._pin_items: dict[int, list[int]] = {}
-        # Canvas IDs are local to the current drawing, never part of the .rps.
-        self._comment_items: dict[int, CommentPin] = {}
-        self._selection_photos: list[ImageTk.PhotoImage] = []
         self.comment_list: CommentList | None = None
         self._welcome()
 
@@ -421,6 +410,7 @@ class ReviewApp:
         body.columnconfigure(0, weight=1)
         self.canvas = tk.Canvas(body, bg=p.canvas, highlightthickness=0, cursor="arrow")
         self._pages = PageCanvas(self.canvas, self.doc)
+        self._marks = CommentOverlay(self.canvas, self.doc, self.UI_SCALE)
         self._preview = HoverPreview(self.canvas, self.UI_SCALE, self.editor.previews)
         self.root.bind("<FocusOut>", lambda _: self._preview.hide(), add="+")
         self.vsb = ttk.Scrollbar(body, orient="vertical", command=self.canvas.yview,
@@ -514,19 +504,12 @@ class ReviewApp:
         if page >= len(self.page_layout):
             return
         layout = self.page_layout[page]
-        color = "#006DB3"
-        width = max(2, self.px(2))
         if hit.source.pin_id:
-            self._place_page(page)
-            center = self._pin_layout.centers.get(hit.source.pin_id)
-            if center is None:
+            point = self._marks.ring(page, layout, self.zoom, hit.source.pin_id,
+                                     hit.source.number, listed=False)
+            if point is None:
                 return
-            x = layout["x0"] + center[0] * self.zoom
-            y = layout["y0"] + center[1] * self.zoom
-            radius = self._pin_radius(hit.source.number) + self.px(4)
-            self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                    outline=color, width=width, tags=("search", "comment-ring"),
-                                    state=self._mark_state())
+            x, y = point
         else:
             rects = match_rects(self.doc[page], hit)
             if not rects:
@@ -536,7 +519,7 @@ class ReviewApp:
                 self.canvas.create_rectangle(
                     layout["x0"] + x0 - 1, layout["y0"] + y0 - 1,
                     layout["x0"] + x1 + 1, layout["y0"] + y1 + 1,
-                    outline=color, width=width, tags="search")
+                    outline="#006DB3", width=max(2, self.px(2)), tags="search")
             x0, y0, x1, y1 = rects[0]
             # For a hit wider than the viewport, show the start of the phrase.
             x = layout["x0"] + x0 * self.zoom + min(
@@ -584,7 +567,7 @@ class ReviewApp:
         if self._pending_range:
             return [self._copy_feedback or "Ctrl＋C でコピー", "Enter でコメント",
                     "Ctrl＋F で検索", "Shift＋←／→ で範囲調整", "Esc で解除"]
-        if self._marks_hidden:
+        if self._marks.hidden:
             return ["Space を離して指摘を表示"]
         if self._hover_action:
             return [*self._hover_action.split("　"), "Space 長押しで指摘を隠す"]
@@ -988,13 +971,6 @@ class ReviewApp:
             else:
                 self._rebuild_page_layout()
 
-    def _place_page(self, page: int) -> None:
-        # Search and the comment list can jump to a page before it is drawn.
-        rows = self._pin_layout.rows.get(page)
-        if rows and rows[0][1].id not in self._pin_layout.centers:
-            self._pin_layout.centers.update(pin_positions(
-                [pin for _, pin in rows], self.doc[page], first_number=rows[0][0]))
-
     def _draw_pins(self, *, force: bool = True) -> None:
         self._preview.hide()
         self._hide_handles()
@@ -1005,99 +981,15 @@ class ReviewApp:
                 # Number and place the temporary row exactly as after Add.
                 # Keep its identity stable while the preview colour changes.
                 comments = [*comments, edit.base]
-        changed = self._pin_layout.update(comments)
-        self._sync_pin_pages(set(self._pin_items) if force else changed)
+        changed = self._marks.update(comments, force=force)
+        self._sync_pin_pages(changed)
         if self._listed_pin:
             self._mark_listed_pin()
         elif self.search and self.search.active:
             self._show_search_hit(self.search.active, jump=False)
 
     def _sync_pin_pages(self, changed: set[int]) -> None:
-        # Keep overlay lifetimes tied to the same viewport crops as the
-        # manuscript. Scrolling evicts both Tk images and hit-test entries.
-        for page in (self._pin_items.keys() - self._pages.photos.keys()) | (changed & self._pin_items.keys()):
-            for item in self._pin_items.pop(page):
-                self.canvas.delete(item)
-                # Draft highlights and numbers are visible but never clickable.
-                self._comment_items.pop(item, None)
-            self._highlight_photos.pop(page, None)
-
-        added = (self._pages.photos.keys() & self._pin_layout.rows.keys()) - self._pin_items.keys()
-        # A new selection can be the only mark on the page. Keep it in this
-        # overlay pass so it survives relayout, scrolling and draft recovery.
-        draft = self._edit_preview
-        if draft and draft.page in self._pages.photos and draft.page not in self._pin_items:
-            added.add(draft.page)
-        for page in sorted(added):
-            self._place_page(page)
-            self._pin_items[page] = []
-            rows = self._pin_layout.rows.get(page, ())
-            for _, pin in rows:
-                if pin.selection and not (draft and pin.id == draft.id):
-                    self._draw_range(page, pin.selection, pin=pin)
-            if draft and draft.page == page and draft.selection:
-                self._draw_range(page, draft.selection, pin=draft)
-            box = self.page_layout[page]
-            for number, pin in rows:
-                x, y = pdfview.pdf_point_to_canvas(*self._pin_layout.centers[pin.id], self.zoom)
-                self._draw_number(pin, number, box["x0"] + x, box["y0"] + y)
-        if added:
-            for tag in ("search", "listed", "selection", "grip"):
-                self.canvas.tag_raise(tag)
-
-    def _draw_number(self, pin: CommentPin, number: int, x: float, y: float, *,
-                     preview: bool = False) -> None:
-        radius = self._pin_radius(number)
-        tag = "selection" if preview else "pin"
-        draft = self._edit_preview
-        color = draft.color if draft and draft.id == pin.id else pin.color
-        pixels = marker_image(number, color, radius, BLUE if preview else None)
-        photo = ImageTk.PhotoImage(pixels, master=self.canvas)
-        item = self.canvas.create_image(x, y, image=photo, tags=tag, state=self._mark_state())
-        if preview:
-            self._selection_photos.append(photo)
-        else:
-            self._highlight_photos.setdefault(pin.page, []).append(photo)
-            if draft is None or draft.id != pin.id:
-                self._comment_items[item] = pin
-            self._pin_items[pin.page].append(item)
-
-    def _pin_radius(self, number: int) -> int:
-        # Scale with the manuscript until the comfortable screen size (30/34
-        # px at 125% DPI). Never exceed the space reserved for the PDF circle.
-        radius = pin_radius_pt(number)
-        return max(1, round(radius * min(self.zoom, 12 * self.UI_SCALE / PIN_RADIUS_PT)))
-
-    def _draw_range(self, page: int, selection: TextSelection, *,
-                    pin: CommentPin | None = None) -> None:
-        # Canvas rectangles have no alpha channel. Use small RGBA overlays so
-        # dragging never requires rendering the PDF or copying a whole page.
-        preview = pin is None
-        photos = self._selection_photos if preview else self._highlight_photos.setdefault(page, [])
-        clip = None if preview else self._pages.bounds.get(page)
-        tag = "selection" if preview else "highlight"
-        if pin is not None and pin is self._edit_preview:
-            tag = "draft"
-        color = (60, 145, 255, 85) if pin is None else (*pin.rgb, 90)
-        for rect in selection.rects:
-            x0, y0, x1, y1 = (round(value * self.zoom) for value in rect)
-            # Preserve subpixel-width selections at low zoom, then clip.
-            x1, y1 = max(x0 + 1, x1), max(y0 + 1, y1)
-            if clip:
-                x0, y0 = max(x0, clip[0]), max(y0, clip[1])
-                x1, y1 = min(x1, clip[2]), min(y1, clip[3])
-                if x1 <= x0 or y1 <= y0:
-                    continue
-            size = x1 - x0, y1 - y0
-            photo = ImageTk.PhotoImage(Image.new("RGBA", size, color), master=self.canvas)
-            photos.append(photo)
-            item = self.canvas.create_image(self.page_layout[page]["x0"] + x0,
-                                            self.page_layout[page]["y0"] + y0,
-                                            anchor="nw", image=photo, tags=(tag,), state=self._mark_state())
-            if pin is not None:
-                if pin is not self._edit_preview:
-                    self._comment_items[item] = pin
-                self._pin_items[page].append(item)
+        self._marks.sync(changed, self._pages, self.page_layout, self.zoom, self._edit_preview)
 
     def _show_selection_menu(self, x: int, y: int, *, clearance: int = 0) -> None:
         menu = self._selection_menu
@@ -1150,8 +1042,7 @@ class ReviewApp:
             menu.place_forget()
             if menu.focus_get() == menu:
                 self.canvas.focus_set()
-        self.canvas.delete("selection")
-        self._selection_photos.clear()
+        self._marks.clear_selection()
         self._pending_range = None
         if was_open:
             self._copy_feedback = ""
@@ -1230,15 +1121,8 @@ class ReviewApp:
         center = top + self.canvas.winfo_height() / 2
         return viewport.reading_page(self.page_layout, center)
 
-    def _mark_state(self) -> str:
-        return "hidden" if self._marks_hidden else "normal"
-
     def _set_marks_hidden(self, hidden: bool) -> None:
-        # Reuse the current bitmaps and hit targets. Newly scrolled pages
-        # inherit the same state when their canvas items are created.
-        self._marks_hidden = hidden
-        for tag in ("pin", "highlight", "listed", "comment-ring"):
-            self.canvas.itemconfigure(tag, state=self._mark_state())
+        self._marks.set_hidden(hidden)
         self._update_cursor()
         self._hint()
 
@@ -1246,19 +1130,19 @@ class ReviewApp:
         if (event.state & CONTROL_MASK or self.busy or self._gesture or self._selection
                 or self.editor.read_input is not None):
             return None
-        if not self._marks_hidden:
+        if not self._marks.hidden:
             self._preview.hide()
             self._hide_handles()
             self._set_marks_hidden(True)
         return "break"
 
     def _restore_marks(self, _event=None) -> None:
-        if self._marks_hidden:
+        if self._marks.hidden:
             self._set_marks_hidden(False)
 
     def _on_canvas_button_press(self, event) -> None:
         self._preview.hide()
-        if self.busy or self._marks_hidden:
+        if self.busy or self._marks.hidden:
             return
         if self._selection:
             # Also handle a press already queued before the popup took the grab.
@@ -1274,9 +1158,9 @@ class ReviewApp:
             pin_drag = PinDrag.resize(self._handles, side)
         else:
             self._hide_handles()
-            pin = self._comment_at(event.x, event.y)
+            pin = self._marks.comment_at(event.x, event.y)
             if pin and pin.selection is None:
-                pin_drag = PinDrag(pin, self._pin_layout.centers[pin.id])
+                pin_drag = PinDrag(pin, self._marks.layout.centers[pin.id])
         self._gesture = PointerGesture((event.x, event.y), pin_drag)
         self.canvas.scan_mark(event.x, event.y)
 
@@ -1311,7 +1195,7 @@ class ReviewApp:
         if (self._export is not None or self._pointer is None
                 or self._gesture is not None or self._selection):
             return
-        pin = self._comment_at(*self._pointer)
+        pin = self._marks.comment_at(*self._pointer)
         if self._handle_at(*self._pointer) is not None:
             # Do not let the tooltip cover the active handle.
             cursor, pin = "sb_h_double_arrow", None
@@ -1338,25 +1222,6 @@ class ReviewApp:
             action = ""
         self._set_hover_action(action)
         return pin
-
-    def _comment_at(self, x: int, y: int) -> CommentPin | None:
-        """Pick the topmost mark at a viewport point, using its drawn geometry."""
-        if self._marks_hidden or not self._comment_items:
-            return None
-        cx, cy = self.canvas.canvasx(x), self.canvas.canvasy(y)
-        # Tk returns items from back to front. Circles sit above highlights,
-        # and each highlighted line is separate so gaps stay clickable.
-        for item in reversed(self.canvas.find_overlapping(cx, cy, cx, cy)):
-            if item not in self._comment_items:
-                continue
-            if "pin" in self.canvas.gettags(item):
-                # The transparent corners of the square image must not steal
-                # clicks from text or a highlight immediately underneath.
-                x0, y0, x1, y1 = self.canvas.bbox(item)
-                if (cx - (x0 + x1) / 2) ** 2 + (cy - (y0 + y1) / 2) ** 2 > ((x1 - x0) / 2) ** 2:
-                    continue
-            return self._comment_items[item]
-        return None
 
     def _text_at(self, x: int, y: int) -> Position | None:
         page = self._page_at_canvas_y(self.canvas.canvasy(y))
@@ -1425,8 +1290,7 @@ class ReviewApp:
         if candidate is not None and candidate == drag.candidate:
             return
         drag.candidate = candidate
-        self.canvas.delete("selection")
-        self._selection_photos.clear()
+        self._marks.clear_selection()
         self.canvas.delete("grip")
         if candidate is None:
             self._message("ページ外です　このまま離すと変更を取り消します")
@@ -1434,12 +1298,10 @@ class ReviewApp:
         self._message("マウスを離して確定　Esc で中止")
         layout = self.page_layout[page]
         if candidate.selection:
-            self._draw_range(page, candidate.selection)
+            self._marks.draw_selection(layout, self.zoom, candidate.selection)
             drag.handles.draw(self.canvas, candidate.selection, layout, self.zoom)
         # Resolve collisions once on commit, never extract page words per frame.
-        self._draw_number(candidate, drag.number,
-                          layout["x0"] + candidate.pdf_x * self.zoom,
-                          layout["y0"] + candidate.pdf_y * self.zoom, preview=True)
+        self._marks.draw_drag_number(layout, self.zoom, candidate, drag.number)
 
     def _finish_pin_drag(self, drag: PinDrag, *, commit: bool) -> None:
         self._clear_selection()
@@ -1469,9 +1331,8 @@ class ReviewApp:
     def _select_to(self, drag: TextDrag, end: Position) -> None:
         drag.end = end
         drag.selection = self._page_text.select(drag.start, end)
-        self.canvas.delete("selection")
-        self._selection_photos.clear()
-        self._draw_range(self._text_page, drag.selection)
+        self._marks.clear_selection()
+        self._marks.draw_selection(self.page_layout[self._text_page], self.zoom, drag.selection)
 
     def _step_selection(self, direction: int) -> str:
         # Only the focused action button owns Shift+arrows. Selection in
@@ -1526,10 +1387,8 @@ class ReviewApp:
         if isinstance(drag, PinDrag):
             if starting:
                 # Keep the record and the PDF rendering untouched until drop.
-                drag.number = self._pin_layout.number_for(drag.pin)
-                for item, owner in self._comment_items.items():
-                    if owner is drag.pin:
-                        self.canvas.itemconfigure(item, state="hidden")
+                drag.number = self._marks.layout.number_for(drag.pin)
+                self._marks.hide_pin(drag.pin)
                 self.canvas.delete("search")
                 self.canvas.configure(cursor="sb_h_double_arrow" if drag.handles else "fleur")
             self._preview_pin_drag(drag, event.x, event.y)
@@ -1566,7 +1425,7 @@ class ReviewApp:
             return
         # Resolve the press only after ruling out a drag. A small movement on
         # release must not turn a click near a highlight edge into a new note.
-        pin = self._comment_at(*start)
+        pin = self._marks.comment_at(*start)
         if pin is not None:
             self._open_comment_dialog(pin.page, pin.pdf_x, pin.pdf_y, pin)
             return
@@ -1678,15 +1537,8 @@ class ReviewApp:
         pin = next((p for p in self.record.comments if p.id == self._listed_pin), None)
         if pin is None or pin.page >= len(self.page_layout):
             return None
-        self._place_page(pin.page)
-        cx, cy = self._pin_layout.centers[pin.id]
-        box = self.page_layout[pin.page]
-        x, y = box["x0"] + cx * self.zoom, box["y0"] + cy * self.zoom
-        radius = self._pin_radius(self._pin_layout.number_for(pin)) + self.px(5)
-        self.canvas.create_oval(x - radius, y - radius, x + radius, y + radius,
-                                outline=BLUE, width=max(2, self.px(2)), tags="listed",
-                                state=self._mark_state())
-        return x, y
+        return self._marks.ring(pin.page, self.page_layout[pin.page], self.zoom, pin.id,
+                                self._marks.layout.number_for(pin), listed=True)
 
     def _locate_comment(self, pin: CommentPin | None) -> None:
         if pin is None:
@@ -1715,8 +1567,8 @@ class ReviewApp:
             return
         self._flush_wheel_zoom()
         if pin.page < len(self.page_layout):
-            self._place_page(pin.page)
-            cx, cy = self._pin_layout.centers[pin.id]
+            self._marks.place_page(pin.page)
+            cx, cy = self._marks.layout.centers[pin.id]
             box = self.page_layout[pin.page]
             self._scroll_to_point(box["x0"] + cx * self.zoom, box["y0"] + cy * self.zoom,
                                   margin=self.px(16))

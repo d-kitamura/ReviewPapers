@@ -229,12 +229,12 @@ class WindowTests(ReviewWindowMixin, ReviewCase):
         pins = [new_comment_pin(i, 40, 70, "Message", TextSelection("Text", [(40, 58, 64, 74)]))
                 for i in range(100)]
         project = Project(pdf, ReviewRecord("paper", "paper", "paper.pdf", comments=pins))
-        with patch("packages.review.app.pin_positions", wraps=pin_positions) as place:
+        with patch("packages.review.overlays.pin_positions", wraps=pin_positions) as place:
             app._start(project)
             self.wait(lambda: app.page_layout and app._resize_after_id is None)
-            self.assertLessEqual(len(app._highlight_photos), 3)
+            self.assertLessEqual(len(app._marks.photos), 3)
             self.assertEqual(place.call_count, len(app._pages.photos))
-            self.assertLessEqual(len(app._comment_items), 9)
+            self.assertLessEqual(len(app._marks.owners), 9)
             before = app.canvas.find_withtag("highlight")
             place.reset_mock()
             first = pins[0]
@@ -250,15 +250,15 @@ class WindowTests(ReviewWindowMixin, ReviewCase):
             place.assert_not_called()
             app._go_to_page(83)
             self.root.update()
-            self.assertIn(83, app._pin_items)
-            self.assertNotIn(0, app._pin_items)
-            self.assertFalse(set(before) & app._comment_items.keys())
-            self.assertTrue(app._highlight_photos.keys() <= app._pages.photos.keys())
+            self.assertIn(83, app._marks.items)
+            self.assertNotIn(0, app._marks.items)
+            self.assertFalse(set(before) & app._marks.owners.keys())
+            self.assertTrue(app._marks.photos.keys() <= app._pages.photos.keys())
 
             def assert_displayed(number):
-                item, = [i for i in app._pin_items[83] if "pin" in app.canvas.gettags(i)]
+                item, = [i for i in app._marks.items[83] if "pin" in app.canvas.gettags(i)]
                 self.assertEqual(marker_pixels(app.canvas, item).tobytes(),
-                                 marker_image(number, "yellow", app._pin_radius(number)).tobytes())
+                                 marker_image(number, "yellow", app._marks.radius(number, app.zoom)).tobytes())
 
             place.reset_mock()
             assert_displayed(84)
@@ -268,20 +268,20 @@ class WindowTests(ReviewWindowMixin, ReviewCase):
             app._move_history(False)
             assert_displayed(84)
             place.assert_not_called()
-            self.assertNotIn(first.id, app._pin_layout.centers)
+            self.assertNotIn(first.id, app._marks.layout.centers)
             app._go_to_page(0)
             self.root.update()
             self.assertEqual(place.call_count, 1)
             self.assertIsNot(first, pins[0])
-            self.assertIs(app._comment_items[app._pin_items[0][0]], pins[0])
+            self.assertIs(app._marks.owners[app._marks.items[0][0]], pins[0])
             app._zoom_center(400)
             self.root.update()
-            self.assertLessEqual(len(app._highlight_photos), 3)
+            self.assertLessEqual(len(app._marks.photos), 3)
             self.assertEqual(place.call_count, 1)
             app._go_to_page(83)
             self.root.update()
             assert_displayed(84)
-            self.assertLessEqual(len(app._comment_items), 9)
+            self.assertLessEqual(len(app._marks.owners), 9)
 
     def test_resume_offers_only_work_files_and_accepts_uppercase_extension(self):
         with patch("packages.review.app.filedialog.askopenfilename", return_value=str(self.work)) as choose:

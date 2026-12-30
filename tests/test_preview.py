@@ -100,7 +100,7 @@ class PreviewTests(unittest.TestCase):
 
     def test_range_and_pin_preview_do_not_consume_click_or_change_document(self):
         app = self.app
-        for event in (self.event(100, 138), self.event(*app._pin_layout.centers[self.first.id])):
+        for event in (self.event(100, 138), self.event(*app._marks.layout.centers[self.first.id])):
             app._on_hover(event)
             self.assertIsNone(self.preview._box)
             self.wait_for(lambda: self.preview._box is not None)

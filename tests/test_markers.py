@@ -5,7 +5,7 @@ import unittest
 
 import fitz
 
-from packages.review.app import ReviewApp
+from packages.review.overlays import CommentOverlay
 from packages.review.markerimage import marker_image
 from packages.review.markers import INK, pin_radius_pt
 from packages.review.pdfdraw import _draw_number, PIN_FILL_OPACITY
@@ -16,14 +16,12 @@ from packages.review.selection import pin_positions
 
 class MarkerTests(unittest.TestCase):
     def test_screen_sizes_bold_ink_and_transparency(self):
-        app = ReviewApp.__new__(ReviewApp)
-        app.UI_SCALE = 1.25
-        app.zoom = 3
+        marks = CommentOverlay(None, None, 1.25)
         for number, diameter in [(1, 30), (88, 30), (99, 30), (100, 34), (888, 34),
                                  (999, 34), (1000, 34)]:
             for color in COLORS:
                 with self.subTest(number=number, color=color):
-                    image = marker_image(number, color, app._pin_radius(number))
+                    image = marker_image(number, color, marks.radius(number, 3))
                     self.assertEqual(image.size, (diameter, diameter))
                     self.assertEqual(image.getpixel((0, 0))[3], 0)
                     pixels = image.getchannel("A").tobytes()
@@ -33,8 +31,7 @@ class MarkerTests(unittest.TestCase):
                            and max(abs(a - b) for a, b in zip(image.getpixel((x, y)), INK)) < 48]
                     self.assertGreater(len(ink), 10)
                     self.assertTrue(all(0.1 * diameter < x < 0.9 * diameter for x, _ in ink))
-        app.zoom = 0.5
-        self.assertLessEqual(app._pin_radius(100), 6)
+        self.assertLessEqual(marks.radius(100, 0.5), 6)
 
     def test_crossing_100_on_another_page_invalidates_cached_centers(self):
         previous = [new_comment_pin(0, 40, 50, "Earlier") for _ in range(98)]
