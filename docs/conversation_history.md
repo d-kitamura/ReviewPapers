@@ -1452,3 +1452,13 @@ readme冒頭の約16秒の操作例も最新版で作り直して差し替えて
 ### Codexの回答（要約）
 
 [README](../README.md)冒頭の[操作例](images/review-walkthrough.gif)をv1.2.0の配布コードで撮り直した。架空原稿の「予想される」をドラッグし、「予想した」への変更を提案して2アップPDFを発行する。保存先の選択は省略し、発行後の「PDFを開く」から実際の出力例に切り替えた。字幕、ポインタと左右の拡大表示は説明用に加えた。全99フレームの表示時間、16秒のループ、原稿と修正案の番号を確認した。数式入力とAdobe Acrobat ReaderのGIF、サンプルPDF、配布物は変更していない。
+
+## 2027-01-01　v1.2.0の数式入力、Readerの操作例と添削結果サンプル
+
+### ユーザーの依頼
+
+確認しました。せっかくなので、READMEの残り2つのGifアニメーションと添削結果のサンプルPDFもv1.2.0で作り直して差し替えておいてください。
+
+### Codexの回答（要約）
+
+[README](../README.md)の[数式入力](images/align-preview.gif)は、v1.2.0で「align*挿入」を使い、1行目と2行目のプレビュー、数式クリックによるTeX原文選択を示す15秒の例に更新した。[学生向けの操作例](images/reader-review.gif)は、v1.2.0で再発行した[サンプルPDF](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.2.0/ReviewPapers-sample.pdf)をAdobe Acrobat Readerで開き、強調を①から②へ切り替えて①のチェックが残る様子を13.6秒で示した。字幕・ポインタ・強調枠・拡大表示は説明用。全体の静止画も同じPDFに合わせた。公開ファイルは6件とも未チェック。配布版ZIPと旧版の添付はそのまま残した。
