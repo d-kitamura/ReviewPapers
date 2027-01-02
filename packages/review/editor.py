@@ -8,7 +8,7 @@ from tkinter import messagebox, ttk
 
 from packages.review import style
 from packages.review.originalview import OriginalText
-from packages.review.editorpreview import EditorPreview
+from packages.review.editorpreview import MATH_HINT, EditorPreview
 from packages.review.preview import COMMENT_SIZE, PreviewRunner
 from packages.review.record import CommentPin, TextSelection
 from packages.review.selection import join_original
@@ -192,11 +192,7 @@ class CommentEditor:
             # Undo in this window must stop at the initial or recovered text.
             text_widget.edit_reset()
 
-        preview_status = ttk.Label(
-            dialog,
-            text="$...$、\\begin{align}...\\end{align}、align* に対応します。",
-            foreground=p.muted,
-        )
+        preview_status = ttk.Label(dialog, text=MATH_HINT, foreground=p.muted)
         preview_status.grid(row=3, column=0, sticky="w", padx=pad, pady=(4, 0))
         preview = EditorPreview(text_widget, preview_widget, preview_status)
 

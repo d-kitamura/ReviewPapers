@@ -4,7 +4,7 @@
 
 ## 使い方
 
-1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.2.0) から `ReviewPapers-v1.2.0-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
+1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.2.1) から `ReviewPapers-v1.2.1-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
 3. 起動画面で配色（初回はライト）を選び、「PDFを開く」または「途中から再開」で開始する。起動画面へのPDFまたは `.rps` 1件のドロップにも対応。発行を中止するには下部の「キャンセル」またはEscを押す。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) と[操作ガイド](user_guide.md)を参照。
 
@@ -27,7 +27,7 @@ Python、Pixi、TeX Liveのセットアップやインターネット接続は�
 
 - `packages/review/texrender.py` の `_compiler` はexe版でPyInstallerの `sys._MEIPASS` にある `tectonic.exe` を絶対パスで実行する。`-X compile --untrusted --only-cached --bundle` にローカルZIPの `file:///` URIを渡す。ドライブ名、日本語、空白を含む展開先にも対応する。欠損時は再展開を案内し、外部の実行ファイルやオンライン取得へ切り替えない。
 - `%LOCALAPPDATA%\ReviewPapers\tex-cache\offline-v1` に組版済みの式を保存する。配下の `tectonic\formats` は初回に同梱資材から生成する。初期化前の通信は不要。配布物には利用者のキャッシュ・作業ファイル・原稿を含めない。アプリ終了後にこのキャッシュを取り除いても再生成される。
-- 数式は従来の固定プリアンブル（`amsmath`、`amssymb`、`bm`）とインライン式、`align`、`align*` が対象。任意のTeX文書やパッケージ追加は対象外。日本語の説明は数式の外に書く。
+- 数式は従来の固定プリアンブル（`amsmath`、`amssymb`、`bm`）と[操作ガイド](user_guide.md#tex数式コメント)の記法を使用する。`tools/verify_windows.py` では `align*` の中の `bmatrix`、`pmatrix`、`cases` を実際に組版する。任意のTeX文書やパッケージ追加は対象外。日本語の説明は数式の外に書く。
 - `tools/math_bundle.py` で指定したTeX Liveのファイル群を平坦なZIPにする。ファイル名と内容のハッシュを `SHA256SUM` に収め、Tectonicがバンドルごとにフォーマットを分けられるようにする。描画結果の変更を伴う更新では `texrender._RENDERER_VERSION` も更新する。
 - Pixiで起動した場合は既存の開発用Tectonicと従来のキャッシュを使い、初回にネットワークが必要な場合がある。
 

@@ -4,7 +4,7 @@ import re
 
 # A control word (including its leading backslash) or a control symbol such
 # as \%, \ , or \\ is indivisible. Keep common environment names together too.
-_TOKEN = re.compile(r"\\(?:begin|end)\{align\*?\}|\\[a-zA-Z]+|\\.|.")
+_TOKEN = re.compile(r"\\(?:begin|end)[ \t]*\{[A-Za-z]+\*?\}|\\[a-zA-Z]+|\\.|.")
 
 
 def source_lines(source: str, columns: int) -> list[str]:

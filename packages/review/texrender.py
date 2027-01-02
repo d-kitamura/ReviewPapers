@@ -1,10 +1,7 @@
 """Parse TeX fragments in comments and render them safely with Tectonic.
 
-Supported syntax is deliberately small:
-
-* ``$...$`` for inline mathematics
-* ``\\begin{align}...\\end{align}``
-* ``\\begin{align*}...\\end{align*}``
+Inline and display formulas can contain mathematical environments from the
+fixed preamble. Only the outer delimiter determines layout and selection.
 
 The original comment text remains the source of truth. Rendered formula PDFs are
 content-addressed cache files that can always be regenerated.
@@ -40,7 +37,21 @@ _TEX_PT_TO_PDF = 72 / 72.27
 # In the fixed 10pt Computer Modern setup, fontdimen22 of the symbol
 # font places the math axis 2.5 TeX points above the baseline.
 _AXIS_HEIGHT = 2.5 * _TEX_PT_TO_PDF
-_ALIGN_START_RE = re.compile(r"\\begin\{(align\*?)\}")
+_MAX_FORMULA_LENGTH = 5000
+# A display starts math mode. The inner environments require it already.
+_FORMULA_START = re.compile(
+    r"\$|\\begin\s*\{(?P<display>(?:align|alignat|flalign|equation|gather|multline)\*?)\}"
+)
+_INNER_ENVIRONMENTS = frozenset({
+    "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix",
+    "smallmatrix", "cases", "array", "aligned", "alignedat", "gathered", "subarray",
+})
+# Consume control symbols (including \\, \$ and \%) before interpreting the
+# next token. A commented-out delimiter cannot end the current formula.
+_MATH_TOKEN = re.compile(
+    r"\\(?P<action>begin|end)\s*\{(?P<name>[A-Za-z]+\*?)\}|"
+    r"\\[A-Za-z]+|\\.|%[^\n]*|\$"
+)
 _FORBIDDEN_RE = re.compile(
     r"\\(?:documentclass|usepackage|input|include|includegraphics|write18|write|"
     r"openin|openout|read|catcode|csname|newcommand|renewcommand|providecommand|"
@@ -84,74 +95,76 @@ def _is_escaped(text: str, position: int) -> bool:
     return backslashes % 2 == 1
 
 
-def _append_text(segments: list[CommentSegment], value: str) -> None:
-    # parse_comment passes all text between consecutive formulas at once.
-    if value:
-        segments.append(CommentSegment("text", value))
+def _formula_end(text: str, start: re.Match[str]) -> int:
+    """Find one complete formula without changing its source or offsets."""
+    outer = start["display"]
+    stack = [outer] if outer else []
+    if not outer and text.startswith("$$", start.start()):
+        raise TeXSyntaxError("$$...$$ は未対応です。align* 環境を使用してください。")
+
+    limit = start.start() + _MAX_FORMULA_LENGTH
+    for token in _MATH_TOKEN.finditer(text, start.end(), limit):
+        action, name = token["action"], token["name"]
+        if action == "begin":
+            if name not in _INNER_ENVIRONMENTS and not (outer and name == "split"):
+                raise TeXSyntaxError(f"数式の中では {name} 環境を使用できません。")
+            stack.append(name)
+        elif action == "end":
+            if not stack:
+                raise TeXSyntaxError(rf"\end{{{name}}} に対応する \begin{{{name}}} がありません。")
+            expected = stack.pop()
+            if expected != name:
+                raise TeXSyntaxError(rf"\end{{{name}}} の前に \end{{{expected}}} が必要です。")
+            if outer and not stack:
+                return token.end()
+        elif token[0] in (r"\begin", r"\end"):
+            raise TeXSyntaxError(f"{token[0]} の後に環境名を半角の中括弧で指定してください。")
+        elif token[0] == "$" and not outer:
+            if stack:
+                raise TeXSyntaxError(rf"$ の前に \end{{{stack[-1]}}} が必要です。")
+            return token.end()
+
+    if len(text) > limit:
+        raise TeXSyntaxError(f"1つの数式は{_MAX_FORMULA_LENGTH}文字以内にしてください。")
+    if stack:
+        raise TeXSyntaxError(rf"\end{{{stack[-1]}}} が見つかりません。")
+    raise TeXSyntaxError("インライン数式を閉じる $ が見つかりません。")
 
 
-def parse_comment(text: str) -> list[CommentSegment]:
-    """Split a comment into ordinary text, inline math, and align blocks."""
-    segments: list[CommentSegment] = []
-    text_start = 0
-    index = 0
-    while index < len(text):
-        align_match = _ALIGN_START_RE.match(text, index)
-        if align_match:
-            _append_text(segments, text[text_start:index])
-            environment = align_match.group(1)
-            end_marker = rf"\end{{{environment}}}"
-            end = text.find(end_marker, align_match.end())
-            if end < 0:
-                raise TeXSyntaxError(f"{end_marker} が見つかりません。")
-            end += len(end_marker)
-            source = text[index:end]
-            validate_formula_source(source, display=True)
-            segments.append(CommentSegment("display_math", source))
-            index = end
-            text_start = index
-            continue
-
-        if text[index] == "$" and not _is_escaped(text, index):
-            if index + 1 < len(text) and text[index + 1] == "$":
-                raise TeXSyntaxError("$$...$$ は未対応です。align* 環境を使用してください。")
-            _append_text(segments, text[text_start:index])
-            end = index + 1
-            while end < len(text):
-                if text[end] == "$" and not _is_escaped(text, end):
-                    break
-                end += 1
-            if end >= len(text):
-                raise TeXSyntaxError("インライン数式を閉じる $ が見つかりません。")
-            source = text[index:end + 1]
-            validate_formula_source(source, display=False)
-            segments.append(CommentSegment("inline_math", source))
-            index = end + 1
-            text_start = index
-            continue
-        index += 1
-
-    _append_text(segments, text[text_start:])
-    return segments
-
-
-def validate_formula_source(source: str, *, display: bool) -> None:
-    if len(source) > 5000:
-        raise TeXSyntaxError("1つの数式は5000文字以内にしてください。")
+def _check_commands(source: str) -> None:
     forbidden = _FORBIDDEN_RE.search(source)
     if forbidden:
         raise TeXSyntaxError(f"コメント内では {forbidden.group(0)} を使用できません。")
 
-    if display:
-        start = _ALIGN_START_RE.fullmatch(source[:source.find("}") + 1])
-        if not start:
-            raise TeXSyntaxError("表示数式は align または align* 環境で記述してください。")
-        environment = start.group(1)
-        inner = source[start.end(): -len(rf"\end{{{environment}}}")]
-    else:
-        inner = source[1:-1]
-    if re.search(r"\\begin\{|\\end\{", inner):
-        raise TeXSyntaxError("数式環境の入れ子は現在サポートしていません。")
+
+def parse_comment(text: str) -> list[CommentSegment]:
+    """Split a comment into ordinary text, inline math, and display math."""
+    segments: list[CommentSegment] = []
+    pos = 0
+    search_from = 0
+    while start := _FORMULA_START.search(text, search_from):
+        if _is_escaped(text, start.start()):
+            search_from = start.end()
+            continue
+        if start.start() > pos:
+            segments.append(CommentSegment("text", text[pos:start.start()]))
+        end = _formula_end(text, start)
+        source = text[start.start():end]
+        _check_commands(source)
+        kind = "display_math" if start["display"] else "inline_math"
+        segments.append(CommentSegment(kind, source))
+        pos = search_from = end
+    if pos < len(text):
+        segments.append(CommentSegment("text", text[pos:]))
+    return segments
+
+
+def validate_formula_source(source: str, *, display: bool) -> None:
+    """Direct renders must accept exactly one formula, just like the parser."""
+    start = _FORMULA_START.match(source)
+    if not start or bool(start["display"]) != display or _formula_end(source, start) != len(source):
+        raise TeXSyntaxError("数式の開始・終了と、その前後の文字を確認してください。")
+    _check_commands(source)
 
 
 def math_sources(text: str) -> list[str]:
@@ -382,7 +395,7 @@ def _inspect_formula(path: Path, display: bool) -> tuple[float, float, int | Non
 def render_formula(source: str, cache_dir: str | None = None,
                    timeout_seconds: int = 240) -> FormulaArtifact:
     """Compile one formula to a tightly cropped vector PDF and cache it."""
-    display = source.startswith(r"\begin{align")
+    display = not source.startswith("$")
     validate_formula_source(source, display=display)
     _check_typesetting(source)
     cache = Path(cache_dir or default_cache_dir())

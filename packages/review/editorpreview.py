@@ -10,6 +10,9 @@ from PIL import ImageTk
 from packages.review.preview import Part, insert_parts
 
 
+MATH_HINT = "数式は $...$ や align* などで囲みます。行列や場合分けも使えます。"
+
+
 class EditorPreview:
     """One editor's visible content, scroll anchor and active formula links."""
 
@@ -123,7 +126,7 @@ class EditorPreview:
             self.status.configure(text="TeXエラーがあります。原文はそのまま保存できます。")
         elif not parts:
             view.insert("end", "コメントを入力すると、ここに表示結果が出ます。")
-            self.status.configure(text="数式は $...$、align、align* に対応しています。")
+            self.status.configure(text=MATH_HINT)
         else:
             self.photos = insert_parts(view, parts, self._width,
                                        source_ranges=self.ranges)
@@ -135,7 +138,7 @@ class EditorPreview:
             elif self.photos:
                 self.status.configure(text=f"プレビュー更新済み（数式 {len(self.photos)}件）　数式をクリックして原文を選択")
             else:
-                self.status.configure(text="数式は $...$、align、align* に対応しています。")
+                self.status.configure(text=MATH_HINT)
         view.configure(state="disabled")
         if self.has_content and parts:
             if follow_end:

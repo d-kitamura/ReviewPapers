@@ -18,6 +18,8 @@ from packages.review import APP_ICON, APP_NAME, APP_TITLE, __version__
 INLINE = r"$\bm{x}_{ij}=\bm{A}_i\bm{s}_{ij}$"
 ALIGN = r"""\begin{align*}
 \mathbb{E}[\bm{x}] &= \bm{0},\\
+A &= \begin{bmatrix}1 & 2\\3 & 4\end{bmatrix}\begin{pmatrix}x\\y\end{pmatrix},\\
+f(x) &= \begin{cases}x & x \ge 0\\-x & x < 0\end{cases},\\
 y_{12} &= \sum_{i=1}^{N}\frac{\sqrt{2\pi}}{\sigma_i^2}
 \end{align*}"""
 NUMBERED = r"\begin{align}z &= \bm{\theta}_7 + \alpha \leq \infty\end{align}"
@@ -165,6 +167,7 @@ def verify(app: Path, work: Path) -> None:
             assert len(layers) == 4 and doc.get_layer()["off"] == layers
             assert doc.get_layer()["rbgroups"] == [layers]
             assert INLINE in doc[0].get_text()
+            assert r"\begin{bmatrix}" in doc[0].get_text()
         verify_checks(output, (0, 1))
         reopened.publish(output, two_up=False)
         with fitz.open(output) as doc:
@@ -179,6 +182,7 @@ def verify(app: Path, work: Path) -> None:
                 assert len(doc[index - 1].get_links()) == 2
                 assert all(link["page"] == index for link in doc[index - 1].get_links())
             assert INLINE in doc[1].get_text()
+            assert r"\begin{bmatrix}" in doc[1].get_text()
         verify_checks(output, (1, 3))
         assert list(home.rglob("*.fmt")), "No fresh Tectonic format"
         assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 4

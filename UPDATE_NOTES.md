@@ -6,6 +6,15 @@ Windows版の更新時は、新しいZIPを別のフォルダにすべて展開�
 
 各項目はその版の公開時点の記録です。現在の操作方法と対応するPDFの条件は[操作ガイド](docs/user_guide.md)をご覧ください。
 
+## [v1.2.1](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.2.1)　2027年1月2日
+
+### コメントに行列や連立方程式を書けるようになりました
+
+- `align*` の中に `bmatrix` を置くと「数式環境の入れ子」として拒否される問題を修正しました。`$...$` や独立した式で `pmatrix`、`cases`、`array`、`aligned` などを組み合わせ、プレビューと発行PDFの両方で確認できます。
+- 独立した式では `equation`、`gather`、`multline`、`alignat`、`flalign` と各 `*` 付きの形式にも対応しました。[書き方と対応する環境の一覧](docs/user_guide.md#tex数式コメント)
+- 環境の閉じ忘れや名前の不一致があると、必要な `\end{...}` を案内します。PDFのコピー用TeX欄では、環境名の途中で折り返さないようにしました。
+- 従来の `.rps` は変換せずに開けます。すでに保存してある式も、新版で開いて再発行できます。
+
 ## [v1.2.0](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.2.0)　2026年12月30日
 
 ### これまでの操作と作業ファイルを保ち、内部構成を整理しました
