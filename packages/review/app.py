@@ -565,7 +565,7 @@ class ReviewApp:
 
     def _guide_parts(self) -> list[str]:
         if self._edit_preview is not None:
-            return ["コメント編集中", "原稿の上でホイールを回してスクロール"]
+            return ["コメント編集中", "Ctrl＋ホイールで原稿を拡大・縮小", "ホイールやスクロールバーで移動"]
         if self._pending_range:
             return [self._copy_feedback or "Ctrl＋C でコピー", "Enter でコメント",
                     "Ctrl＋F で検索", "Shift＋←／→ で範囲調整", "Esc で解除"]
@@ -1509,7 +1509,8 @@ class ReviewApp:
                 after_edit()
 
         self.editor.open(page, existing, selection, self.session.color, commit, remove,
-                         paper=self.canvas, draft=draft, on_close=closed, on_color=preview_color)
+                         paper=self.canvas, scrollbars=(self.vsb, self.hsb),
+                         draft=draft, on_close=closed, on_color=preview_color)
         self._hint()
 
     def _changed(self) -> None:

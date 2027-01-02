@@ -2,6 +2,7 @@
 
 import sys
 import tkinter as tk
+from tkinter import ttk
 
 from packages.review.tkinput import modal_while_visible
 
@@ -34,8 +35,8 @@ if sys.platform == "win32":
             _refresh(hwnd, None, 0, 0, 0, 0, 0x0037)
 
 
-def _allow_paper_scroll(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk,
-                        paper: tk.Canvas | None) -> None:
+def _allow_paper_navigation(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk,
+                            paper: tk.Canvas | None, scrollbars: tuple[ttk.Scrollbar, ...]) -> None:
     """Keep the manuscript readable without starting a second edit.
 
     Windows skips a disabled owner when locating the wheel target. A Tk grab
@@ -54,19 +55,26 @@ def _allow_paper_scroll(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk,
             protect(child)
 
     def filter_input(event: tk.Event) -> str | None:
-        if event.type == tk.EventType.MouseWheel and event.widget is paper:
-            return None  # Let the canvas perform its usual scrolling.
+        if event.widget is paper and event.type == tk.EventType.MouseWheel:
+            return None  # Reuse the canvas's scroll and pointer-centred Ctrl+wheel zoom.
+        if event.widget in scrollbars:
+            # Keep the complete ttk press/drag/release sequence, including
+            # stopping arrow auto-repeat. Return to typing only after release.
+            if event.type == tk.EventType.ButtonRelease and dialog.winfo_viewable():
+                source.focus_set()
+            return None
         if event.type == tk.EventType.ButtonPress and dialog.winfo_viewable():
             source.focus_set()
         return "break"
 
-    # More specific bindings take precedence over MouseWheel on the same tag.
-    sequences = ("<ButtonRelease>", "<KeyPress>", "<KeyRelease>",
-                 "<Motion>", "<Enter>", "<Control-MouseWheel>")
+    # Only the two manuscript bars may receive drag events. The horizontal
+    # bar already exists when hidden, so it also works after the first zoom.
+    sequences = ("<KeyPress>", "<KeyRelease>", "<Motion>")
     for sequence in sequences:
         root.bind_class(tag, sequence, "break")
     callbacks = {seq: root.bind_class(tag, seq, filter_input)
-                 for seq in ("<ButtonPress>", "<MouseWheel>")}
+                 for seq in ("<ButtonPress>", "<ButtonRelease>", "<B1-Motion>",
+                             "<B2-Motion>", "<Enter>", "<MouseWheel>")}
     protect(root)
 
     def release(event: tk.Event) -> None:
@@ -86,13 +94,13 @@ def _allow_paper_scroll(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk,
 
 
 def modal_editor(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk,
-                 paper: tk.Canvas | None) -> None:
+                 paper: tk.Canvas | None, scrollbars: tuple[ttk.Scrollbar, ...]) -> None:
     """Keep one taskbar entry and one draft, including during Show Desktop."""
     if sys.platform != "win32":
         modal_while_visible(dialog, source)
         return
 
-    _allow_paper_scroll(dialog, source, root, paper)
+    _allow_paper_navigation(dialog, source, root, paper, scrollbars)
     zoomed = False
     restore_zoom = False
 

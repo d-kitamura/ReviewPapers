@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2027-01-02 更新。対象はv1.2.3。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2027-01-02 更新。対象はv1.2.4。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -78,7 +78,7 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/style.py` | 画面配色、フォント、ボタン、色見本、起動アイコン |
 | `packages/review/editor.py` | 編集画面の組み立て、色、原文・`align*` の挿入、下書きと確定・取消 |
 | `packages/review/editorlayout.py` | 編集画面の上下・左右の切り替えと配置ごとの分割比率 |
-| `packages/review/editorwindow.py` | Windowsの編集画面のタイトルバー、原稿のスクロールと誤操作防止、最小化・復元 |
+| `packages/review/editorwindow.py` | Windowsの編集画面のタイトルバー、原稿のスクロール・ズームと誤操作防止、最小化・復元 |
 | `packages/review/editorpreview.py` | 編集中の数式画像の再配置、スクロール位置の保持、クリックからTeX原文への対応 |
 | `packages/review/search.py` | PDF本文とコメント原文の検索、正規化と元の文字位置の対応、表示用矩形 |
 | `packages/review/searchbar.py` | 検索バー、対象の切り替え、結果移動とコメント編集、検索処理の中止 |
@@ -162,9 +162,11 @@ v0.1.0 に同梱した Tk 8.6.13 では、子ウィンドウが入力を専有�
 
 コメント編集画面は、Windowsで `editorwindow.modal_editor` を使う。`transient` の親子関係を保ち、`<Map>` で再作成されることがある外枠に [WS_MINIMIZEBOX と WS_MAXIMIZEBOX](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-styles) を付けて [SWP_FRAMECHANGED](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongw) で反映する。子が `iconic` になると親も最小化し、親からの最小化では子が `withdrawn` になる。タスクバーからの復帰時に直前の最大化状態を戻す。通常サイズと位置は通常表示中の `<Configure>` で記録する。
 
-v1.2.2で親に指定した `-disabled` はWindowsのホイール対象から原稿を外していた。Tkの `grab_set` では編集画面の最小化が阻まれる。そこでv1.2.3では親を有効に保ち、`editorwindow._allow_paper_scroll` が原稿画面の各ウィジェットの `bindtags` の先頭に一時的なタグを加える。原稿キャンバスの通常ホイールだけ既存の `_on_mousewheel` へ渡す。クリック、ドラッグ、Ctrl＋ホイール、原稿側のキー操作はウィジェット固有の処理の前で止める。別のトップレベルにはタグを付けず、入力欄とプレビューのスクロールや文字編集を維持する。最小化中もタグを残し、編集画面の破棄時にタグと登録コマンドを解除する。
+v1.2.2で親に指定した `-disabled` はWindowsのホイール対象から原稿を外していた。Tkの `grab_set` では編集画面の最小化が阻まれる。v1.2.3以降は親を有効に保ち、原稿画面の各ウィジェットの `bindtags` の先頭に一時的なタグを加える。別のトップレベルにはタグを付けず、入力欄とプレビューのスクロールや文字編集を維持する。最小化中もタグを残し、編集画面の破棄時にタグと登録コマンドを解除する。
 
-`tests/test_editor_restore.py` では上下・左右表示で各領域の移動、別ページを見たまま確定した際の元の指摘位置、誤操作防止と終了後の操作復帰を検査する。Tkの合成イベントだけではOSの入力対象判定を通らないため、Windowsの確認では親の有効状態と実際のホイール対象も確かめる。
+v1.2.4の `editorwindow._allow_paper_navigation` は、`ReviewApp` から渡された原稿キャンバスのホイール操作を既存の `_on_mousewheel` に通す。Ctrlの判定、倍率、ポインターを基準にした座標計算、再描画は通常時と同じ。原稿の `vsb` と `hsb` には、押下からドラッグ、解放までのイベントを渡し、移動量や矢印の長押しは標準の `ttk.Scrollbar` に任せる。横バーは編集中に初めて表示されることがあるため、非表示でも登録する。ボタン解放時に入力欄にフォーカスを戻す。本文上でのクリック・ドラッグや原稿側のキー操作は引き続き止める。
+
+`tests/test_editor_restore.py` ではズーム時の基準点と選択範囲、縦横のつまみと矢印・空き部分の操作、フォーカスの復帰、上下・左右表示で各領域の移動、別ページを見たまま確定した際の元の指摘位置、誤操作防止と終了後の操作復帰を検査する。Tkの合成イベントだけではOSの入力対象判定を通らないため、Windowsの確認では親の有効状態と実際のホイール対象も確かめる。
 
 `CommentEditor._active` で、非表示中も二重起動や親画面の終了から下書きを守る。ほかのモーダル画面とWindows以外の編集画面には `tkinput.modal_while_visible` を使う。`tests/test_editor_restore.py` はテスト用のウィンドウだけに実際の `WM_SYSCOMMAND` を送る。コメントの新規・再編集、通常・最大化時の最小化、親からの復帰、確定・取消後の操作可否を検査する。
 

@@ -124,18 +124,96 @@ class EditorScrollTests(ReviewWindowMixin, unittest.TestCase):
         pin, = self.app.record.comments
         self.assertEqual((pin.page, pin.pdf_x, pin.pdf_y, pin.text), (0, 60, 80, draft))
 
-    def test_parent_clicks_keys_and_zoom_blocked_only_during_edit(self):
+    def test_ctrl_wheel_during_edit_keeps_anchor_range_and_draft(self):
+        app, paper = self.app, self.paper
+        selection = TextSelection("Page", [(60, 68, 86, 83)])
+        pin = new_comment_pin(0, 60, 80, "元の指摘", selection, "blue")
+        app.record.comments.append(pin)
+        app._changed()
+        self.open_editor(pin)
+        self.source.insert("end", "・追記")
+        self.source.mark_set("insert", "1.2")
+        draft = app.session.draft(app.editor.read_input)
+        base = app._page_point(20, 20, 0)
+        self.wheel(paper, 120, state=4)
+        self.wait(lambda: app.zoom_percent > 100 and app.hsb.winfo_ismapped())
+        for old, new in zip(base, app._page_point(20, 20, 0)):
+            self.assertAlmostEqual(old, new, delta=1)
+        self.assertTrue(paper.find_withtag("draft"))
+        zoom = app.zoom_percent
+        for target in (self.source, self.preview):
+            self.wheel(target, 120, state=4)
+            self.assertIsNone(app._zoom_after_id)
+            self.assertEqual(app.zoom_percent, zoom)
+        self.wheel(paper, -120, state=4)
+        self.wait(lambda: app.zoom_percent == 100 and not app.hsb.winfo_ismapped())
+        self.assertEqual(app.session.draft(app.editor.read_input), draft)
+        self.assertEqual(self.source.index("insert"), "1.2")
+        self.assertIs(self.root.focus_get(), self.source)
+        self.buttons["変更を反映"].invoke()
+        self.root.update()
+        saved, = app.record.comments
+        self.assertEqual((saved.id, saved.selection, saved.color, saved.text),
+                         (pin.id, selection, "blue", "元の指摘・追記"))
+
+    def scrollbar_action(self, bar, element, delta=0):
+        # Find a real element at the test machine's DPI. Exercise the ttk
+        # bindings rather than invoking xview/yview or a scrollbar command.
+        vertical = str(bar["orient"]) == "vertical"
+        width, height = bar.winfo_width(), bar.winfo_height()
+
+        def coords(pos):
+            return dict(x=width // 2, y=pos) if vertical else dict(x=pos, y=height // 2)
+
+        points = [i for i in range(height if vertical else width)
+                  if bar.identify(**coords(i)).endswith(element)]
+        self.assertTrue(points, element)
+        start = points[len(points) // 2]
+        self.root.focus_force()
+        self.root.update()
+        bar.event_generate("<ButtonPress-1>", **coords(start))
+        if delta:
+            bar.event_generate("<B1-Motion>", **coords(start + delta))
+        bar.event_generate("<ButtonRelease-1>", **coords(start + delta))
+        self.root.update()
+        self.assertIs(self.root.focus_get(), self.source)
+        self.assertIsNone(self.app._gesture)
+
+    def test_drag_both_bars_and_use_trough_and_arrows_with_open_draft(self):
+        app, paper = self.app, self.paper
+        self.open_editor()
+        self.source.insert("1.0", "確認")
+        self.source.mark_set("insert", "1.1")
+        self.buttons["左右に並べる"].invoke()
+        self.wheel(paper, 120 * 3, state=4)
+        self.wait(lambda: app.hsb.winfo_ismapped())
+        left = paper.xview()[0]
+        self.scrollbar_action(app.hsb, "thumb", app.hsb.winfo_width() // 8)
+        self.assertGreater(paper.xview()[0], left)
+        top = paper.yview()[0]
+        self.scrollbar_action(app.vsb, "downarrow")
+        self.assertGreater(paper.yview()[0], top)
+        top = paper.yview()[0]
+        self.scrollbar_action(app.vsb, "trough")
+        self.assertGreater(paper.yview()[0], top)
+        self.scrollbar_action(app.vsb, "thumb", app.vsb.winfo_height() // 3)
+        self.assertGreater(app.page_index, 0)
+        self.assertEqual(self.source.index("insert"), "1.1")
+        self.source.insert("insert", "認後に再確")
+        self.buttons["追加"].invoke()
+        self.root.update()
+        pin, = app.record.comments
+        self.assertEqual((pin.page, pin.pdf_x, pin.pdf_y, pin.text), (0, 60, 80, "確認後に再確認"))
+
+    def test_parent_clicks_and_keys_blocked_only_during_edit(self):
         app, paper = self.app, self.paper
         pin = new_comment_pin(0, 60, 80, "変更前")
         app.record.comments.append(pin)
         app._changed()
-        initial = {w: w.bindtags() for w in (self.root, paper, app.list_button, app.vsb)}
+        initial = {w: w.bindtags() for w in (self.root, paper, app.list_button, app.vsb, app.hsb)}
         for _ in range(2):
             self.open_editor(pin)
             self.source.insert("end", "・編集中")
-            self.wheel(paper, state=4)
-            self.assertIsNone(app._zoom_after_id)
-            self.assertEqual(paper.yview()[0], 0)
             self.assertIn("コメント編集中", app._guide_parts())
             self.root.focus_force()
             self.root.update()
