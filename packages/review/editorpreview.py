@@ -128,7 +128,7 @@ class EditorPreview:
             view.insert("end", "コメントを入力すると、ここに表示結果が出ます。")
             self.status.configure(text=MATH_HINT)
         else:
-            self.photos = insert_parts(view, parts, self._width,
+            self.photos = insert_parts(view, parts, self._width, compact=True,
                                        source_ranges=self.ranges)
             errors = sum(part.error is not None for part in parts)
             if any(part.environment_error for part in parts):

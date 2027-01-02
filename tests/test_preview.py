@@ -247,7 +247,7 @@ class PreviewTests(unittest.TestCase):
             if pin.selection:
                 right.event_generate("<Enter>")
                 self.root.update()
-                hint = next(w for w in source.master.winfo_children()
+                hint = next(w for w in editor._active.winfo_children()
                             if isinstance(w, ttk.Label) and "Shift" in w["text"])
                 self.assertLessEqual(hint.winfo_rootx() + hint.winfo_width(), wrap.winfo_rootx())
             buttons["キャンセル"].invoke()
@@ -362,7 +362,7 @@ class PreviewTests(unittest.TestCase):
     def test_original_hover_and_cancelled_shift_drag_are_non_editing(self):
         editor, source, _, buttons = self.open_editor(selection=self.first.selection)
         button = buttons["原文挿入"]
-        hint = next(w for w in source.master.winfo_children()
+        hint = next(w for w in editor._active.winfo_children()
                     if isinstance(w, ttk.Label) and "Shift" in w["text"])
         source.focus_force()
         button.event_generate("<Enter>", x=5, y=5)
@@ -419,7 +419,7 @@ class PreviewTests(unittest.TestCase):
         self.wait_for(lambda: len(output.image_names()) == 2)
         first, display = render.call_args_list
         self.assertAlmostEqual(first.kwargs["scale"] * 9.96264, output.winfo_fpixels("11p"), places=3)
-        self.assertEqual(display.kwargs["scale"], 2.5 * editor.UI_SCALE)
+        self.assertEqual(display.kwargs["scale"], first.kwargs["scale"])
         shown = output.get("1.0", "end-1c")
         images = output.image_names()
         for phrase in ("ここで", "変数を", "定義する。"):
@@ -474,25 +474,119 @@ class PreviewTests(unittest.TestCase):
     def test_input_fraction_applies_to_next_dialog_and_survives_remap(self):
         editor, source, _, buttons = self.open_editor()
         panes = source.master.master
-        self.assertIsInstance(panes, ttk.Panedwindow)
-        panes.sashpos(0, round(panes.winfo_height() * .69))
+        self.assertIsInstance(panes, tk.PanedWindow)
+        panes.sash_place(0, 0, round(panes.winfo_height() * .69))
         self.root.update()
         buttons["キャンセル"].invoke()
         editor, source, _, buttons = self.open_editor(editor)
         panes = source.master.master
-        self.assertAlmostEqual(panes.sashpos(0) / panes.winfo_height(), .69, delta=.01)
-        panes.sashpos(0, round(panes.winfo_height() * .4))
+        self.assertAlmostEqual(panes.sash_coord(0)[1] / panes.winfo_height(), .69, delta=.01)
+        panes.sash_place(0, 0, round(panes.winfo_height() * .4))
         self.root.update()
         editor._active.withdraw()
         self.root.update()
         editor._active.deiconify()
         self.root.update()
-        self.assertAlmostEqual(panes.sashpos(0) / panes.winfo_height(), .4, delta=.01)
+        self.assertAlmostEqual(panes.sash_coord(0)[1] / panes.winfo_height(), .4, delta=.01)
         source.insert("1.0", "指摘")
         buttons["追加"].invoke()
         _, source, _, _ = self.open_editor(editor)
         panes = source.master.master
-        self.assertAlmostEqual(panes.sashpos(0) / panes.winfo_height(), .4, delta=.01)
+        self.assertAlmostEqual(panes.sash_coord(0)[1] / panes.winfo_height(), .4, delta=.01)
+
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_editor_display_trims_paper_and_uses_authored_line_breaks(self, render):
+        image = Image.new("RGB", (400, 130), "white")
+        image.paste("black", (100, 35, 220, 76))
+        image.putpixel((225, 79), (254, 254, 254))
+        render.return_value = image
+        editor, source, output, buttons = self.open_editor()
+        block = r"\begin{align*}x &= \begin{bmatrix}1\\2\end{bmatrix}\end{align*}"
+        text = block + "\n本文\n" + block + "\n\n段落" + block + block
+        source.insert("1.0", text)
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: len(output.image_names()) == 4)
+        self.assertEqual(output.get("1.0", "end-1c"), "\n本文\n\n\n段落\n\n")
+        self.assertEqual(editor.read_input()[0], text)
+        for index, name in enumerate(sorted(output.image_names(), key=output.index)):
+            self.assertEqual(output.index(name), ("1.0", "3.0", "6.0", "7.0")[index])
+            self.assertEqual(output.tk.call("image", "height", name), 49)
+            self.assertEqual(output.tk.call("image", "width", name), 130)
+            self.assertIn("display_math", output.tag_names(name))
+        self.assertEqual(preview.render_parts(block, 2.5)[0].image.size, (400, 130))
+
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_layout_switch_preserves_draft_selection_undo_and_preview(self, render):
+        render.return_value = Image.new("RGB", (900, 50), "black")
+        editor, source, output, buttons = self.open_editor(selection=self.first.selection)
+        editor._active.geometry("1150x660")
+        self.root.update()
+        panes = source.master.master
+        panes.sash_place(0, 0, round(.60 * panes.winfo_height()))
+        formula = r"\begin{align*}x&=2\end{align*}"
+        text = "一行目\n" + formula
+        source.insert("1.0", text)
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: bool(output.image_names()))
+        source.mark_set("insert", "1.1")
+        source.tag_add("sel", "1.0", "1.2")
+        toggle = buttons["左右に並べる"]
+        toggle.invoke()
+        self.root.update()
+        self.assertEqual(toggle["text"], "上下に並べる")
+        self.assertEqual(str(panes["orient"]), "horizontal")
+        self.assertEqual(source.winfo_rooty(), output.winfo_rooty())
+        self.assertLess(source.winfo_rootx(), output.winfo_rootx())
+        panes.sash_place(0, round(.46 * panes.winfo_width()), 0)
+        self.root.update()
+        toggle.invoke()
+        self.root.update()
+        self.assertEqual(str(panes["orient"]), "vertical")
+        self.assertAlmostEqual(panes.sash_coord(0)[1] / panes.winfo_height(), .60, delta=.01)
+        toggle.invoke()
+        self.root.update()
+        self.assertEqual(editor.read_input(), (text, "yellow"))
+        self.assertEqual(source.index("insert"), "1.1")
+        self.assertEqual(source.get("sel.first", "sel.last"), "一行")
+        self.wait_for(lambda: output.tk.call("image", "width", output.image_names()[0])
+                      == output.winfo_width() - 36)
+        point = self.point_at_image(output, output.image_names()[0])
+        output.event_generate("<Button-1>", **point)
+        self.assertEqual(source.get("sel.first", "sel.last"), formula)
+        render.assert_called_once()
+        source.edit_undo()
+        self.assertEqual(editor.read_input()[0], "")
+        source.edit_redo()
+        self.assertEqual(editor.read_input()[0], text)
+        buttons["キャンセル"].invoke()
+        _, source, _, buttons = self.open_editor(editor)
+        self.assertIn("上下に並べる", buttons)
+        panes = source.master.master
+        self.assertAlmostEqual(panes.sash_coord(0)[0] / panes.winfo_width(), .46, delta=.01)
+
+    def test_horizontal_minimum_keeps_tools_and_hint_visible(self):
+        editor, source, output, buttons = self.open_editor(existing=self.first)
+        window = editor._active
+        window.geometry("560x520")
+        self.root.update()
+        buttons["左右に並べる"].invoke()
+        self.root.update()
+        button = buttons["原文挿入"]
+        button.event_generate("<Enter>")
+        self.root.update()
+        hint = next(w for w in window.winfo_children()
+                    if isinstance(w, ttk.Label) and "Shift" in w["text"])
+        self.assertTrue(hint.winfo_ismapped())
+        self.assertGreaterEqual(hint.winfo_rootx(), window.winfo_rootx())
+        for field in (source, output):
+            self.assertGreater(field.winfo_width(), 100)
+        for name in ("原文挿入", "align*挿入", "再表示"):
+            btn = buttons[name]
+            self.assertGreaterEqual(btn.winfo_width(), btn.winfo_reqwidth())
+            self.assertLessEqual(btn.winfo_rootx() + btn.winfo_width(),
+                                 window.winfo_rootx() + window.winfo_width())
 
     def point_at_image(self, output, index):
         output.see(index)

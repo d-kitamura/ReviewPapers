@@ -39,7 +39,18 @@ def _preview_error(exc: Exception) -> str:
     return "プレビューを作成できませんでした。もう一度「再表示」をお試しください。"
 
 
-def render_parts(text: str, scale: float, inline_scale: float | None = None) -> list[Part]:
+def _trim_display(image: Image.Image) -> Image.Image:
+    """Fit the ink, not the entire TeX page. Leave a small antialiasing margin."""
+    bounds = ImageOps.invert(image.convert("L")).getbbox()
+    if not bounds:
+        return image
+    left, top, right, bottom = bounds
+    return image.crop((max(0, left - 2), max(0, top - 2),
+                       min(image.width, right + 2), min(image.height, bottom + 2)))
+
+
+def render_parts(text: str, scale: float, inline_scale: float | None = None,
+                 compact: bool = False) -> list[Part]:
     """Worker only. Keep valid formulas visible when another one fails."""
     parts = []
     for segment in texrender.parse_comment(text):
@@ -51,6 +62,8 @@ def render_parts(text: str, scale: float, inline_scale: float | None = None) -> 
                 part.image = texrender.render_formula_image(segment.source, scale=factor)
                 if segment.kind == "inline_math":
                     part.baseline = round(texrender.inline_baseline(factor))
+                elif compact:
+                    part.image = _trim_display(part.image)
             except ExportCancelled:
                 raise
             except OSError as exc:
@@ -86,7 +99,7 @@ def _shift_inline(image: Image.Image, shift: int, min_height: int) -> Image.Imag
 
 
 def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
-                 show_source_on_error: bool = False,
+                 show_source_on_error: bool = False, compact: bool = False,
                  source_ranges: dict[str, tuple[int, int]] | None = None) -> list[ImageTk.PhotoImage]:
     """Return image references and optionally map their Tk indices to raw source spans."""
     photos = []
@@ -94,7 +107,9 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
     # Read the actual preview font once on the UI thread, including DPI.
     metrics = None
     offset = 0
-    for part in parts:
+    if compact:
+        widget.tag_configure("display_math", justify="center")
+    for i, part in enumerate(parts):
         segment = part.segment
         # Count the original strings, including escaped dollars and failed
         # formulas. Rendered characters and line breaks can differ from TeX.
@@ -127,13 +142,19 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
                 image = ImageOps.colorize(image.convert("L"), palette.ink, palette.field)
             photo = ImageTk.PhotoImage(image, master=widget)
             photos.append(photo)
-            if segment.kind == "display_math":
+            block = segment.kind == "display_math"
+            # Count existing line breaks only in the view. Never change the
+            # raw source, offsets, or intentional extra paragraph breaks.
+            if block and (not compact or widget.compare("end-1c", "!=", "end-1c linestart")):
                 widget.insert("end", "\n")
             name = widget.image_create("end", image=photo, padx=2, pady=_IMAGE_PAD_Y)
             if source_ranges is not None:
                 source_ranges[widget.index(name)] = (start, offset)
-            if segment.kind == "display_math":
-                widget.insert("end", "\n")
+            if block:
+                if compact:
+                    widget.tag_add("display_math", name, f"{name}+1c")
+                if not compact or (i + 1 < len(parts) and not parts[i + 1].segment.source.startswith("\n")):
+                    widget.insert("end", "\n")
     return photos
 
 
@@ -160,7 +181,7 @@ class PreviewRunner:
             self._control.request()
         self._owner = self._timer = self._control = None
 
-    def request(self, owner: tk.Widget, text: str, scale: float,
+    def request(self, owner: tk.Widget, text: str, scale: float | None,
                 done: Callable[[list[Part], str | None], None], *, delay: int = 0) -> None:
         if self._owner is not None:
             self.cancel(self._owner)
@@ -169,6 +190,9 @@ class PreviewRunner:
         # Read the actual Tk points-to-pixels conversion on the UI thread.
         # Only the numeric scales cross the worker boundary.
         inline_scale = texrender.inline_scale(owner.winfo_fpixels(f"{COMMENT_SIZE}p"))
+        # The editor requests body-size display math with no paper margins.
+        compact = scale is None
+        display_scale = inline_scale if scale is None else scale
         result = queue.SimpleQueue()
 
         def render() -> None:
@@ -178,9 +202,9 @@ class PreviewRunner:
                 with control.active():
                     # Parsing needs no MuPDF and keeps ordinary typing fast.
                     if texrender.math_sources(text):
-                        parts = pdfworker.run(render_parts, text, scale, inline_scale)
+                        parts = pdfworker.run(render_parts, text, display_scale, inline_scale, compact)
                     else:
-                        parts = render_parts(text, scale)
+                        parts = render_parts(text, display_scale)
                 result.put((parts, None))
             except ExportCancelled:
                 return

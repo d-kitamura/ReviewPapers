@@ -51,15 +51,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v1.1.11 では編集画面の幅に応じた数式表示、発行時のコメント検証、ページ寸法の再利用、丸数字の重なり判定を改善しました。
 - v1.2.0 では保存と発行の判定、バックグラウンド処理、原稿とコメントの描画、編集画面と数式プレビューの構成を整理し、回帰テストを拡充しました。
 - v1.2.1 ではコメント内の行列や場合分けなど、入れ子の数式環境の解析とTeXソースの折り返しを改善しました。
+- v1.2.2 ではコメント編集画面に上下・左右の配置切り替えとWindowsの最小化・最大化を追加し、独立数式のプレビューの大きさと余白を調整しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v1.2.1 のソースコード
+## v1.2.2 のソースコード
 
-[ReviewPapers v1.2.1 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.2.1.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.2.1/docs/windows_portable.md)を公開しています。
+[ReviewPapers v1.2.2 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.2.2.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.2.2/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

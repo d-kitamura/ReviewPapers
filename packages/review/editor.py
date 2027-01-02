@@ -7,12 +7,14 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from packages.review import style
+from packages.review.editorlayout import EditorLayout
+from packages.review.editorwindow import modal_editor
 from packages.review.originalview import OriginalText
 from packages.review.editorpreview import MATH_HINT, EditorPreview
 from packages.review.preview import COMMENT_SIZE, PreviewRunner
 from packages.review.record import CommentPin, TextSelection
 from packages.review.selection import join_original
-from packages.review.tkinput import bind_ime_text, modal_while_visible
+from packages.review.tkinput import bind_ime_text
 
 
 # A Japanese clause after a space (e.g. "-5 dB以降…") may otherwise
@@ -21,7 +23,8 @@ _CHAR_WRAP = "文字折り返し"
 _WRAP_MODES = {_CHAR_WRAP: "char", "単語折り返し": "word"}
 
 
-def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: float) -> ttk.Button:
+def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: float,
+                     status: ttk.Label) -> ttk.Button:
     def insert(keep_breaks: bool = False) -> None:
         value = original if keep_breaks else join_original(original)
         # Tk handles selection replacement and scrolling. Keep each insertion
@@ -31,7 +34,7 @@ def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: f
         source.edit_separator()
         source.focus_set()
 
-    button = ttk.Button(parent, text="原文挿入", style="Small.TButton", command=insert)
+    button = ttk.Button(parent, text="原文挿入", width=0, style="Small.TButton", command=insert)
 
     def shift_release(_event) -> str:
         # Match ttk's release rule: dragging out cancels the click. Consume the
@@ -45,7 +48,7 @@ def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: f
 
     # Use the spare space in the header so the hint never obscures the draft,
     # takes focus or changes the layout of the resizable panes.
-    hint = ttk.Label(parent.master, text="改行を除去　Shift＋クリックで改行を残す",
+    hint = ttk.Label(status.master, text="改行を除去　Shift＋クリックで改行を残す",
                      foreground=style.colors(parent).accent, font=(style.FAMILY, 9))
 
     def show_hint(_event) -> None:
@@ -54,7 +57,14 @@ def _original_button(parent: ttk.Frame, source: tk.Text, original: str, scale: f
         available = parent.winfo_x() - round(48 * scale)
         if hint.winfo_reqwidth() > available:
             hint.configure(text="Shift＋クリックで改行保持")
-        hint.place(in_=parent, anchor="e", x=-round(8 * scale), rely=0.5)
+        hint.place_forget()
+        if hint.winfo_reqwidth() <= available:
+            hint.place(in_=parent, anchor="e", x=-round(8 * scale), rely=0.5)
+        else:
+            # In a narrow side-by-side editor the header has no spare
+            # space. Cover the status temporarily, never the input or tools.
+            hint.place(in_=status, x=0, rely=0.5, anchor="w", relwidth=1)
+            hint.lift()
 
     button.bind("<Enter>", show_hint)
     button.bind("<Leave>", lambda _event: hint.place_forget())
@@ -82,7 +92,7 @@ class CommentEditor:
         self.previews = PreviewRunner()
         self.UI_SCALE = scale
         self._comment_dialog_geometry: str | None = None
-        self._input_fraction: float | None = None
+        self._layout = EditorLayout()
         self._wrap_label = _CHAR_WRAP
         self._active: tk.Toplevel | None = None
         self.read_input: Callable[[], tuple[str, str]] | None = None
@@ -113,6 +123,12 @@ class CommentEditor:
         dialog.columnconfigure(0, weight=1)
         dialog.rowconfigure(2, weight=1)
 
+        # A maximized client rectangle is not a useful normal window size.
+        def remember_normal(event: tk.Event) -> None:
+            if event.widget is dialog and dialog.state() == "normal":
+                self._comment_dialog_geometry = dialog.geometry()
+
+        dialog.bind("<Configure>", remember_normal, add="+")
         return dialog
 
     def _heading(self, dialog: tk.Toplevel, page: int, selection: TextSelection | None,
@@ -130,16 +146,20 @@ class CommentEditor:
         return selected
 
     def _panes(self, dialog: tk.Toplevel, selection: TextSelection | None,
-               initial: CommentPin | None, pad: int) -> tuple[ttk.Panedwindow, tk.Text, ttk.Label]:
+               initial: CommentPin | None, pad: int) -> tuple[tk.PanedWindow, tk.Text, ttk.Label]:
         """Keep source, wrap mode and preview tied to this one dialog."""
         p = style.colors(dialog)
-        panes = ttk.Panedwindow(dialog, orient="vertical")
+        toggle = ttk.Button(dialog, text="左右に並べる", width=0, style="Small.TButton")
+        toggle.grid(row=1, column=0, sticky="e", padx=pad, pady=(0, 8))
+        panes = tk.PanedWindow(dialog, orient="horizontal" if self._layout.side_by_side else "vertical",
+                               background=p.line, bd=0, sashwidth=round(6 * self.UI_SCALE),
+                               opaqueresize=True)
         panes.grid(row=2, column=0, sticky="nsew", padx=pad)
 
-        editor = ttk.Frame(panes, padding=(0, 0, 0, 6))
+        editor = ttk.Frame(panes)
         ttk.Label(editor, text="入力", font=(style.FAMILY, 10, "bold")).grid(
             row=0, column=0, sticky="w")
-        text_options = dict(wrap=_WRAP_MODES[self._wrap_label], padx=12, pady=10, height=6, bd=0,
+        text_options = dict(wrap=_WRAP_MODES[self._wrap_label], padx=12, pady=10, height=6, width=1, bd=0,
                             font=(style.FAMILY, COMMENT_SIZE), background=p.field, foreground=p.ink, highlightthickness=1,
                             highlightbackground=p.line, highlightcolor=p.accent)
         editor.rowconfigure(1, weight=1)
@@ -148,22 +168,24 @@ class CommentEditor:
         bind_ime_text(text_widget)
 
         insert_buttons = ttk.Frame(editor)
-        insert_buttons.grid(row=0, column=0, columnspan=2, sticky="e", padx=(4, 2), pady=(2, 4))
+        insert_buttons.grid(row=0, column=1, sticky="e", padx=(4, 0), pady=(2, 4))
         wrap = ttk.Combobox(insert_buttons, state="readonly", values=tuple(_WRAP_MODES),
-                            exportselection=False, width=13)
+                            exportselection=False, width=12)
         wrap.set(self._wrap_label)
         wrap.pack(side="left", padx=(0, 6))
+        preview_status = ttk.Label(dialog, text=MATH_HINT, foreground=p.muted)
+        preview_status.grid(row=3, column=0, sticky="w", padx=pad, pady=(4, 0))
         if selection:
-            original = _original_button(insert_buttons, text_widget, selection.text, self.UI_SCALE)
+            original = _original_button(insert_buttons, text_widget, selection.text, self.UI_SCALE, preview_status)
             original.pack(side="left", padx=(0, 6))
-        align = ttk.Button(insert_buttons, text="align*挿入", style="Small.TButton")
+        align = ttk.Button(insert_buttons, text="align*挿入", width=0, style="Small.TButton")
         align.pack(side="left")
         source_scrollbar = ttk.Scrollbar(editor, orient="vertical", command=text_widget.yview)
         text_widget.configure(yscrollcommand=source_scrollbar.set)
-        text_widget.grid(row=1, column=0, sticky="nsew")
-        source_scrollbar.grid(row=1, column=1, sticky="ns")
+        text_widget.grid(row=1, column=0, columnspan=2, sticky="nsew")
+        source_scrollbar.grid(row=1, column=2, sticky="ns")
 
-        preview_frame = ttk.Frame(panes, padding=(0, 6, 0, 0))
+        preview_frame = ttk.Frame(panes)
         preview_frame.rowconfigure(1, weight=1)
         preview_frame.columnconfigure(0, weight=1)
         ttk.Label(preview_frame, text="プレビュー", font=(style.FAMILY, 10, "bold")).grid(
@@ -173,27 +195,16 @@ class CommentEditor:
         preview_scrollbar = ttk.Scrollbar(
             preview_frame, orient="vertical", command=preview_widget.yview)
         preview_widget.configure(yscrollcommand=preview_scrollbar.set)
-        preview_widget.grid(row=1, column=0, sticky="nsew")
-        preview_scrollbar.grid(row=1, column=1, sticky="ns")
-        panes.add(editor, weight=3)
-        panes.add(preview_frame, weight=2)
-
-        # Restore once, when Tk knows the actual height. Restoring again on
-        # Win+D / resume would undo a divider drag in the current dialog.
-        def restore_split(_event) -> None:
-            panes.unbind("<Map>")
-            if self._input_fraction is not None:
-                panes.sashpos(0, round(self._input_fraction * panes.winfo_height()))
-
-        panes.bind("<Map>", restore_split)
+        preview_widget.grid(row=1, column=0, columnspan=2, sticky="nsew")
+        preview_scrollbar.grid(row=1, column=2, sticky="ns")
+        panes.add(editor, stretch="always")
+        panes.add(preview_frame, stretch="always")
 
         if initial:
             text_widget.insert("1.0", initial.text)
             # Undo in this window must stop at the initial or recovered text.
             text_widget.edit_reset()
 
-        preview_status = ttk.Label(dialog, text=MATH_HINT, foreground=p.muted)
-        preview_status.grid(row=3, column=0, sticky="w", padx=pad, pady=(4, 0))
         preview = EditorPreview(text_widget, preview_widget, preview_status)
 
         def schedule_preview(event=None, *, delay: int = 450) -> None:
@@ -202,7 +213,7 @@ class CommentEditor:
             text_widget.edit_modified(False)
             source = text_widget.get("1.0", "end-1c")
             preview.updating()
-            self.previews.request(dialog, source, 2.5 * self.UI_SCALE, preview.show, delay=delay)
+            self.previews.request(dialog, source, None, preview.show, delay=delay)
 
         def change_wrap(_event) -> None:
             # Reflow in place. Reinserting the draft or rebuilding the preview
@@ -216,8 +227,10 @@ class CommentEditor:
 
         align.configure(command=lambda: _insert_align(text_widget, schedule_preview))
         wrap.bind("<<ComboboxSelected>>", change_wrap)
-        ttk.Button(preview_frame, text="再表示", command=lambda: schedule_preview(delay=0),
-                   style="Small.TButton").grid(row=0, column=0, columnspan=2, sticky="e", pady=(0, 5))
+        refresh = ttk.Button(preview_frame, text="再表示", width=0, style="Small.TButton",
+                             command=lambda: schedule_preview(delay=0))
+        refresh.grid(row=0, column=1, sticky="e", padx=(4, 0), pady=(2, 4))
+        self._layout.connect(panes, text_widget, preview_widget, toggle, self.UI_SCALE)
         text_widget.bind("<<Modified>>", schedule_preview)
         dialog.bind("<Destroy>", lambda e: self.previews.cancel(dialog) if e.widget is dialog else None)
         schedule_preview(delay=100)
@@ -253,10 +266,7 @@ class CommentEditor:
         def close_dialog() -> None:
             selected.trace_remove("write", color_trace)
             self.previews.cancel(dialog)
-            self._comment_dialog_geometry = dialog.geometry()
-            height = panes.winfo_height()
-            if height > 1:
-                self._input_fraction = panes.sashpos(0) / height
+            self._layout.remember(panes)
             self._active = None
             self.read_input = None
             dialog.destroy()
@@ -291,4 +301,4 @@ class CommentEditor:
         dialog.bind("<Escape>", lambda _event: "break")
         text_widget.bind("<Control-Return>", lambda _event: (save(), "break")[1])
         self._active = dialog
-        modal_while_visible(dialog, text_widget)
+        modal_editor(dialog, text_widget, self.root)

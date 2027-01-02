@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2027-01-02 更新。対象はv1.2.1。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2027-01-02 更新。対象はv1.2.2。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -77,6 +77,8 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/recovery.py` | バックアップ設定、スナップショット、OSロック、書き込みと復元 |
 | `packages/review/style.py` | 画面配色、フォント、ボタン、色見本、起動アイコン |
 | `packages/review/editor.py` | 編集画面の組み立て、色、原文・`align*` の挿入、下書きと確定・取消 |
+| `packages/review/editorlayout.py` | 編集画面の上下・左右の切り替えと配置ごとの分割比率 |
+| `packages/review/editorwindow.py` | Windowsの編集画面のタイトルバーと、親画面に連動する最小化・復元 |
 | `packages/review/editorpreview.py` | 編集中の数式画像の再配置、スクロール位置の保持、クリックからTeX原文への対応 |
 | `packages/review/search.py` | PDF本文とコメント原文の検索、正規化と元の文字位置の対応、表示用矩形 |
 | `packages/review/searchbar.py` | 検索バー、対象の切り替え、結果移動とコメント編集、検索処理の中止 |
@@ -158,9 +160,9 @@ v0.1.3 以降は途中保存時に表示領域の上辺中央を `view` とし�
 
 v0.1.0 に同梱した Tk 8.6.13 では、子ウィンドウが入力を専有したまま親が最小化されると、親への復元要求 `SC_RESTORE` が無視される。[Tkの不具合報告](https://core.tcl-lang.org/tk/tktview/ed6c3a) と同じ現象を Windows 11 で再現した。
 
-v0.1.1で導入した最小化対策は、v1.0.6で共通化した。`tkinput.modal_while_visible` が Windows の編集画面自身の `<Unmap>` で入力の専有を解き、`<Map>` で再設定する。子部品のイベントや別の画面の専有には干渉しない。編集画面を作り直さないので本文、入力位置、色が残る。専有が解除されている間も `CommentEditor._active` で二重起動や親画面の終了から未確定の編集を守る。文字選択の一時メニューは原稿を隠すと閉じる。保存形式に変更はない。
+v1.2.2のコメント編集画面は、Windowsで `editorwindow.modal_editor` を使う。`transient` の親子関係を保ち、`<Map>` で再作成されることがある外枠に [WS_MINIMIZEBOX と WS_MAXIMIZEBOX](https://learn.microsoft.com/en-us/windows/win32/winmsg/window-styles) を付けて [SWP_FRAMECHANGED](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongw) で反映する。Tkの `grab_set` では編集画面の最小化が阻まれるため、表示中だけ親を `-disabled` にする。`<Unmap>` で親を有効に戻し、子が `iconic` なら親も最小化する。親からの最小化では子は `withdrawn` になる。タスクバーからの復帰時に直前の最大化状態を戻す。`<Destroy>` でも親を有効にする。ウィンドウの通常サイズと位置は通常表示中の `<Configure>` で記録する。
 
-`tests/test_editor_restore.py` は Windows 上でテスト自身の親画面を最小化し、実際の `WM_SYSCOMMAND / SC_RESTORE` を送る。`deiconify()` だけで検証すると問題の経路を通らない。デスクトップ全体には操作を送らない。
+`CommentEditor._active` で、非表示中も二重起動や親画面の終了から下書きを守る。ほかのモーダル画面とWindows以外の編集画面には `tkinput.modal_while_visible` を使う。`tests/test_editor_restore.py` はテスト用のウィンドウだけに実際の `WM_SYSCOMMAND` を送る。コメントの新規・再編集、通常・最大化時の最小化、親からの復帰、確定・取消後の操作可否を検査する。
 
 ### 6.4 WindowsのIME確定と半角記号
 
@@ -455,12 +457,12 @@ LINK_VIEW_PADDING = 6ポイント
 
 - `schedule_preview` は古い処理を入力のたびに取り消す。表示中の本文と `PhotoImage` の参照は保持し、最新の描画結果（`EditorPreview.show`）だけが同じTkコールバック内で差し替える。更新中の表示と入力原文を区別する。TeXエラーや空欄も最新の結果として扱う。
 - 位置コメントでも `on_color` を通知する。`PendingEdit.new_point` のときは描画用のリストだけに `base` を足し、確定時と同じ `PinLayout` で原稿全体の採番とページごとの重なり回避を行う。色の変更で位置は再計算しない。キャンセルで元の配置に戻す。確定済みコメントや履歴、作業ファイルに仮の行は加えない。復元用の下書きは従来どおり。
-- TeXの標準10ptはPDFで約9.963pt。`texrender.inline_scale` で本文のサイズとの比を求める。画面ではTkの `winfo_fpixels` で11ptを画素数に変換してワーカーに倍率だけを渡す。PDFは `pdfcompose._formula_run` で行分割前に調整する。いずれも数式ごとの縦横比を維持し、`align` 系は従来の倍率を使う。TeX原文、組版用文書、キャッシュ、保存形式は変更していない。
+- TeXの標準10ptはPDFで約9.963pt。`texrender.inline_scale` で本文のサイズとの比を求める。画面ではTkの `winfo_fpixels` で11ptを画素数に変換してワーカーに倍率だけを渡す。PDFは `pdfcompose._formula_run` で行分割前に調整する。いずれも数式ごとの縦横比を維持する。v1.2.2では編集画面の `PreviewRunner.request` に `scale=None` を渡し、独立数式も本文基準の倍率にする。ワーカーで `preview._trim_display` が白い外周を詰め、描画部分の周囲に最大2画素を残す。`insert_parts` では編集画面だけ独立数式を中央に置き、前後に既存の改行がない場合だけ改行を補う。コメント一覧・吹き出し・発行PDFの倍率は維持する。TeX原文、組版用文書、キャッシュ、保存形式は変更していない。
 
 ### 9.15 長文の表示位置とTeX原文の選択（v1.0.13）
 
 - `EditorPreview.show` が結果の差し替え直前に表示位置を読む。初回は先頭、末尾まで表示していれば末尾に追従する。途中なら先頭に見えていた文字位置と上端で隠れた画素数を使う。文量の変化でずれやすいスクロール率は使わない。Tkが折り返しを遅延計算するため、末尾付近で `count -update -ypixels` を使う。
-- `CommentEditor` は閉じるときに上下の境界位置を高さに対する比率で記憶する。次に開いた画面の初回 `<Map>` で一度だけ復元し、最小化・復帰時の再設定を避ける。作業ファイルや設定ファイルには保存しない。
+- `EditorLayout` は `tk.PanedWindow` の向きを切り替え、入力とプレビューの `tk.Text` を再利用する。画面を閉じる直前と配置の切り替え時に、上下の高さと左右の幅の比率を個別に記憶する。初回 `<Map>` と配置切り替えで復元する。左右配置の最小幅には各欄のツールの実測幅を使う。作業ファイルや設定ファイルには保存しない。
 - `insert_parts` が編集画面に限り画像のTk位置と原文の文字範囲を対応付ける。エスケープ前の文字数、エラー式、改行も含めて数える。画像の実際の領域内を押した場合だけ、入力欄で区切りを含むTeXを選択する。入力変更時に対応表を無効にし、変更通知の処理前は `edit_modified` で防ぐ。吹き出しと発行PDFの操作は従来どおり。回帰テストは `tests/test_preview.py`。
 
 ### 9.16 指摘範囲の原文挿入（v1.0.14）

@@ -203,7 +203,7 @@ def color_picker(parent: tk.Widget, selected: tk.StringVar, scale: float) -> ttk
             bg=p.panel, fg=p.ink, activebackground=p.hover, activeforeground=p.ink, selectcolor=p.panel,
             highlightbackground=p.panel, highlightcolor=p.accent, highlightthickness=1,
             relief="flat", offrelief="flat", borderwidth=0, cursor="hand2",
-            padx=round(4 * scale), pady=round(3 * scale),
+            padx=round(1.5 * scale), pady=round(3 * scale),
         )
         button.swatches = swatches  # Keep Tk's named images alive with the widget.
         button.pack(side="left", padx=1)
