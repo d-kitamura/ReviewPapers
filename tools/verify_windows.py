@@ -123,10 +123,14 @@ def verify(app: Path, work: Path) -> None:
         # Suppress importing this verifier as __main__ in the frozen EXE.
         with patch.object(spawn, "WINEXE", True), ThreadPoolExecutor(1) as jobs:
             assert jobs.submit(pdfworker.run, os.getpid).result(30) != os.getpid()
-            for i, formula in enumerate((INLINE, ALIGN, NUMBERED)):
+            # Repeating the exact same source must not reuse the first tag.
+            repeated = NUMBERED + " 続いて " + NUMBERED
+            for i, formula in enumerate((INLINE, ALIGN, repeated)):
                 parts = jobs.submit(pdfworker.run, preview.render_parts, formula, 2.5).result(60)
                 image = parts[0].image
                 assert image and image.width > 20 and image.height > 10, parts[0].error
+                if formula == repeated:
+                    assert parts[-1].image and image.tobytes() != parts[-1].image.tobytes()
                 project.record.comments.append(
                     new_comment_pin(i // 2, 100, 120 + i * 30, "数式を確認 " + formula))
             styled = r"\textrm{明朝} \textbf{重要} \texttt{data.csv} \textsc{ReviewPapers}"
@@ -182,6 +186,7 @@ def verify(app: Path, work: Path) -> None:
             assert doc.get_layer()["rbgroups"] == [layers]
             assert INLINE in doc[0].get_text()
             assert r"\begin{bmatrix}" in doc[0].get_text()
+            assert all(tag in doc[1].get_text() for tag in ("(1)", "(2)"))
         verify_checks(output, (0, 1))
         reopened.publish(output, two_up=False)
         with fitz.open(output) as doc:
@@ -197,9 +202,10 @@ def verify(app: Path, work: Path) -> None:
                 assert all(link["page"] == index for link in doc[index - 1].get_links())
             assert INLINE in doc[1].get_text()
             assert r"\begin{bmatrix}" in doc[1].get_text()
+            assert all(tag in doc[3].get_text() for tag in ("(1)", "(2)"))
         verify_checks(output, (1, 3))
         assert list(home.rglob("*.fmt")), "No fresh Tectonic format"
-        assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 4
+        assert len(list((local / "ReviewPapers/tex-cache/offline-v1").glob("*.pdf"))) == 5
         # A long command crossed the old fixed-width boundary after "\mathb".
         # Recompile what a line-oriented PDF reader gives to a student.
         reopened.record.comments[0].text = r"$\widehat{\bm{s}}_{ij} = \bm{W}_{i}^{\mathsf{H}} \bm{x}_{ij}, \quad \bm{W}_{i} \in \mathbb{C}^{M \times N}$"

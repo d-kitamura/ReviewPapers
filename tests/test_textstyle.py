@@ -79,7 +79,7 @@ class StyleTests(unittest.TestCase):
                 formula, "formula.pdf", 38, 14)) as render:
             blocks, errors = pdfcompose.build_comment_blocks(raw, 350)
         self.assertFalse(errors)
-        render.assert_called_once_with(formula)
+        render.assert_called_once_with(formula, counter=texrender.EquationCounter(0))
         self.assertEqual(blocks[-1]["lines"], [formula])
         with self.assertRaises(texrender.TeXSyntaxError):
             textstyle.parse(r"\textbf{$\input{secret}$}")

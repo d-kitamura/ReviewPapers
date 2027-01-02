@@ -31,13 +31,14 @@ from packages.review.errors import UserError, space_error
 
 SegmentKind = Literal["text", "inline_math", "display_math"]
 _RENDERER_VERSION = "2"
-# Do not reuse align PDFs that predate the painted-bounds check.
-_DISPLAY_RENDERER_VERSION = "display-2"
+# Earlier display PDFs do not record the final amsmath equation counter.
+_DISPLAY_RENDERER_VERSION = "display-3"
 _TEX_PT_TO_PDF = 72 / 72.27
 # In the fixed 10pt Computer Modern setup, fontdimen22 of the symbol
 # font places the math axis 2.5 TeX points above the baseline.
 _AXIS_HEIGHT = 2.5 * _TEX_PT_TO_PDF
 _MAX_FORMULA_LENGTH = 5000
+_MAX_TEX_INT = (1 << 31) - 1
 # A display starts math mode. The inner environments require it already.
 _FORMULA_START = re.compile(
     r"\$|\\begin\s*\{(?P<display>(?:align|alignat|flalign|equation|gather|multline)\*?)\}"
@@ -78,12 +79,19 @@ class CommentSegment:
     source: str
 
 
+@dataclass
+class EquationCounter:
+    """One per comment, independent of the PDF page or preview worker."""
+    value: int = 0
+
+
 @dataclass(frozen=True)
 class FormulaArtifact:
     source: str
     pdf_path: str
     width: float
     height: float
+    equation_end: int | None = None
 
 
 def _is_escaped(text: str, position: int) -> bool:
@@ -193,7 +201,7 @@ def inline_baseline(scale: float) -> float:
     return _AXIS_HEIGHT * scale
 
 
-def _document_source(formula_source: str, width: int | None = None) -> str:
+def _document_source(formula_source: str, width: int | None = None, equation_start: int = 0) -> str:
     if formula_source.startswith("$"):
         # Keep the math axis (the middle of "=") at the center of the PDF.
         # Each consumer can then align the baseline to its own body font.
@@ -209,6 +217,16 @@ def _document_source(formula_source: str, width: int | None = None) -> str:
             r"  \ht\rpbox=\dimexpr\dp\rpbox+2\rpaxis\relax",
             r"\fi",
             r"\noindent\usebox{\rpbox}%",
+        ])
+    else:
+        # Let amsmath handle row breaks, nested matrices, \nonumber and \tag.
+        # Shipout adds metadata to the isolated formula PDF without changing
+        # its ink, margins or the source that students can copy.
+        formula_source = "\n".join([
+            rf"\setcounter{{equation}}{{{equation_start}}}",
+            r"\AddToHook{shipout/foreground}{\special{pdf:docinfo "
+            r"<< /ReviewPapersEquation \number\value{equation} >>}}",
+            formula_source,
         ])
     return "\n".join([
         r"\documentclass[preview,border=2pt]{standalone}",
@@ -369,7 +387,7 @@ def _required_width(page: fitz.Page, ink: fitz.Rect) -> int | None:
     return None
 
 
-def _inspect_formula(path: Path, display: bool) -> tuple[float, float, int | None]:
+def _inspect_formula(path: Path, display: bool) -> tuple[float, float, int | None, int | None]:
     """Apply the same acceptance criteria to compiler output and older cache hits."""
     try:
         with fitz.open(path) as doc:
@@ -385,7 +403,13 @@ def _inspect_formula(path: Path, display: bool) -> tuple[float, float, int | Non
                     ink |= fitz.Rect(bounds)
             if ink.is_empty:
                 raise TeXRenderError("数式の表示内容が空です。")
-            return rect.width, rect.height, _required_width(page, ink) if display else None
+            if not display:
+                return rect.width, rect.height, None, None
+            kind, raw = doc.xref_get_key(-1, "Info/ReviewPapersEquation")
+            end = int(raw) if kind == "int" else None
+            if end is None or abs(end) > _MAX_TEX_INT:
+                raise TeXEnvironmentError("数式の番号を取得できません。もう一度お試しください。")
+            return rect.width, rect.height, _required_width(page, ink), end
     except (TeXRenderError, OSError, MemoryError, ExportCancelled):
         raise
     except Exception as exc:
@@ -393,30 +417,43 @@ def _inspect_formula(path: Path, display: bool) -> tuple[float, float, int | Non
 
 
 def render_formula(source: str, cache_dir: str | None = None,
-                   timeout_seconds: int = 240) -> FormulaArtifact:
+                   timeout_seconds: int = 240, *,
+                   counter: EquationCounter | None = None) -> FormulaArtifact:
     """Compile one formula to a tightly cropped vector PDF and cache it."""
     display = not source.startswith("$")
     validate_formula_source(source, display=display)
     _check_typesetting(source)
+    start = counter.value if display and counter is not None else 0
+    if type(start) is not int or abs(start) > _MAX_TEX_INT:
+        raise ValueError("式番号がTeXで扱える整数の範囲を超えています。")
+    artifact = _render_pdf(source, cache_dir, timeout_seconds, display, start)
+    # Advance exactly once, after any width retry or cache repair succeeds.
+    if counter is not None and artifact.equation_end is not None:
+        counter.value = artifact.equation_end
+    return artifact
+
+
+def _render_pdf(source: str, cache_dir: str | None, timeout_seconds: int,
+                display: bool, start: int) -> FormulaArtifact:
     cache = Path(cache_dir or default_cache_dir())
     # Avoid reusing a Pixi preview in a fresh portable installation.
     if getattr(sys, "frozen", False):
         cache = cache / "offline-v1"
     cache.mkdir(parents=True, exist_ok=True)
-    version = _DISPLAY_RENDERER_VERSION if display else _RENDERER_VERSION
+    version = f"{_DISPLAY_RENDERER_VERSION}:{start}" if display else _RENDERER_VERSION
     digest = hashlib.sha256((version + "\0" + source).encode("utf-8")).hexdigest()
     cached_pdf = cache / f"{digest}.pdf"
 
     if cached_pdf.exists():
         try:
-            width, height, retry_width = _inspect_formula(cached_pdf, display)
+            width, height, retry_width, end = _inspect_formula(cached_pdf, display)
         except (TeXRenderError, FileNotFoundError, fitz.FileNotFoundError):
             # Rebuild in this call. Never unlink a file another window may
             # have already replaced with a newly validated copy.
             pass
         else:
             if retry_width is None:
-                return FormulaArtifact(source, str(cached_pdf), width, height)
+                return FormulaArtifact(source, str(cached_pdf), width, height, end)
 
     with tempfile.TemporaryDirectory(prefix="reviewpapers-tex-") as temporary:
         temporary_path = Path(temporary)
@@ -428,9 +465,9 @@ def render_formula(source: str, cache_dir: str | None = None,
         width = None
         for _ in range(2):
             generated_pdf.unlink(missing_ok=True)
-            tex_path.write_text(_document_source(source, width), encoding="utf-8")
+            tex_path.write_text(_document_source(source, width, start), encoding="utf-8")
             _run_compiler(command, environment, tex_path, output_dir, timeout_seconds)
-            page_width, page_height, width = _inspect_formula(generated_pdf, display)
+            page_width, page_height, width, end = _inspect_formula(generated_pdf, display)
             if width is None:
                 break
         else:
@@ -444,12 +481,12 @@ def render_formula(source: str, cache_dir: str | None = None,
             os.replace(temporary_cache, cached_pdf)
         finally:
             temporary_cache.unlink(missing_ok=True)
-    return FormulaArtifact(source, str(cached_pdf), page_width, page_height)
+    return FormulaArtifact(source, str(cached_pdf), page_width, page_height, end)
 
 
 def render_formula_image(source: str, cache_dir: str | None = None,
-                         scale: float = 2.5) -> Image.Image:
-    artifact = render_formula(source, cache_dir)
+                         scale: float = 2.5, *, counter: EquationCounter | None = None) -> Image.Image:
+    artifact = render_formula(source, cache_dir, counter=counter)
     matrix = fitz.Matrix(scale, scale)
     inline = source.startswith("$")
     if inline:

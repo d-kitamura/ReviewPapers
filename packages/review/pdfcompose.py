@@ -179,9 +179,9 @@ def _append_text_run(runs: list[Run], character: str, width: float,
 
 
 def _formula_run(segment: texrender.CommentSegment, maximum_width: float,
-                 max_height: float) -> FormulaRun | FormulaError:
+                 max_height: float, counter: texrender.EquationCounter) -> FormulaRun | FormulaError:
     try:
-        artifact = texrender.render_formula(segment.source)
+        artifact = texrender.render_formula(segment.source, counter=counter)
         # Match the body only for inline math. Keep the established align
         # scale and apply the page limits before wrapping and pagination.
         inline = segment.kind == "inline_math"
@@ -263,6 +263,7 @@ def build_comment_blocks(comment: str, maximum_width: float, *,
         current_runs = []
         current_width = 0.0
 
+    counter = texrender.EquationCounter()
     for segment in segments:
         checkpoint()
         if segment.kind == "text":
@@ -281,7 +282,7 @@ def build_comment_blocks(comment: str, maximum_width: float, *,
                 current_width += width
             continue
 
-        formula = _formula_run(segment, maximum_width, max_height)
+        formula = _formula_run(segment, maximum_width, max_height, counter)
         if formula["kind"] == "error":
             errors.append(formula["detail"])
             if segment.kind == "inline_math" and "\n" not in segment.source:

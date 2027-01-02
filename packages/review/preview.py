@@ -53,13 +53,14 @@ def render_parts(text: str, scale: float, inline_scale: float | None = None,
                  compact: bool = False, formatted: bool = True) -> list[Part]:
     """Worker only. Keep valid formulas visible when another one fails."""
     parts = []
+    counter = texrender.EquationCounter()
     for segment in textstyle.parse(text, formatted):
         checkpoint()
         part = Part(segment)
         if segment.kind != "text":
             try:
                 factor = inline_scale if segment.kind == "inline_math" and inline_scale is not None else scale
-                part.image = texrender.render_formula_image(segment.source, scale=factor)
+                part.image = texrender.render_formula_image(segment.source, scale=factor, counter=counter)
                 if segment.kind == "inline_math":
                     part.baseline = round(texrender.inline_baseline(factor))
                 elif compact:

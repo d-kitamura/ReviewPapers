@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2027-01-02 更新。対象はv1.3.1。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2027-01-02 更新。対象はv1.3.2。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -249,7 +249,11 @@ let, futurelet, special, loop
 
 ### 7.3 キャッシュ
 
-数式ソースと組版の版番号から求めたSHA-256をキーに、1ページのベクトルPDFをキャッシュする。v1.0.16ではインライン用の `_RENDERER_VERSION` を `2` に更新した。独立数式はv1.1.7で `_DISPLAY_RENDERER_VERSION` を `display-2` に変更し、右端の検査前のキャッシュを使わない。
+数式は1つずつ組版し、1ページのベクトルPDFをキャッシュする。インライン数式は従来どおり版番号 `2` とTeX原文、独立数式はv1.3.2から `display-3`、開始時の式カウンター、TeX原文を組み合わせてSHA-256を求める。番号を含まない以前の独立数式キャッシュは再利用しない。
+
+`preview.render_parts` と `pdfcompose.build_comment_blocks` は呼び出しごとに `texrender.EquationCounter` を作り、同じコメント内だけで共有する。独立数式の組版時はTeXの `equation` カウンターに前の値を設定する。行の改行やタグの判定はamsmathに任せ、出力時のフックで数式PDFの文書情報に整数 `ReviewPapersEquation` を残す。本文への挿入は数式の余白を変えるため避ける。ユーザー入力のコマンド検査と `--untrusted` は維持する。
+
+幅の再試行とキャッシュ検査が済んだ後にだけ終了値を引き継ぐ。取得できないキャッシュは再生成する。インライン式と組版できない式はカウンターを進めず、次のコメントでは0に戻す。保存形式1やコピー用ソースには制御用コマンドを加えない。`tests/test_equation_numbers.py` で複数行・入れ子・改稿・再利用・PDF両形式を、`tools/verify_windows.py` でオフライン版の同一式の繰り返しを検査する。
 
 - Windows: `%LOCALAPPDATA%\ReviewPapers\tex-cache`
 - その他: `$XDG_CACHE_HOME/ReviewPapers/tex-cache` または `~/.cache/ReviewPapers/tex-cache`
@@ -257,8 +261,7 @@ let, futurelet, special, loop
 コンパイルのタイムアウトは240秒。Pixi版の初回はTectonicのサポートファイル取得で時間がかかることがある。
 exe版は `tex-cache/offline-v1` を使い、同梱のTectonicを `--only-cached --bundle file:///...` で実行する。
 初回は同梱の組版用ZIPから `tectonic/formats` にフォーマットを生成する。既存のPixi版キャッシュやオンライン取得には依存しない。
-プリアンブルやレンダリング結果へ影響する変更をした場合は `_RENDERER_VERSION` を更新し、古い
-キャッシュと衝突しないようにする。キャッシュは派生物であり削除しても再生成できる。
+組版結果に影響する変更では、対象に応じてインライン用の `_RENDERER_VERSION` と独立数式用の `_DISPLAY_RENDERER_VERSION` を更新する。キャッシュは派生物であり削除しても再生成できる。
 
 ## 8. 返却PDFの仕様
 
