@@ -25,6 +25,73 @@ def busy(code=32):
     return error
 
 
+class PreferenceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "設定"
+        self.interval = self.folder / "interval.txt"
+        recovery.set_minutes(self.folder, 5)
+
+    def test_retry_only_rename_and_reuse_complete_setting(self):
+        replace = os.replace
+        attempts = []
+
+        def move(src, dst):
+            attempts.append(src)
+            self.assertEqual(src.parent, self.folder)
+            self.assertEqual(src.read_bytes(), b"15")
+            self.assertEqual(self.interval.read_bytes(), b"5")
+            if len(attempts) <= 3:
+                raise busy((5, 32, 33)[len(attempts) - 1])
+            replace(src, dst)
+
+        with patch("os.replace", move), patch.object(workoutput.time, "sleep") as pause:
+            recovery.set_minutes(self.folder, 15)
+        self.assertEqual(pause.call_count, 3)
+        self.assertEqual(len(set(attempts)), 1)
+        self.assertEqual(recovery.minutes(self.folder), 15)
+        self.assertEqual(list(self.folder.iterdir()), [self.interval])
+
+    def test_permanent_failure_preserves_old_setting_and_bounds_wait(self):
+        for error, waits in [(busy(5), 4), (busy(19), 0), (OSError(errno.ENOSPC, "full"), 0)]:
+            with self.subTest(error=error), patch("os.replace", side_effect=error) as move, \
+                    patch.object(workoutput.time, "sleep") as pause, self.assertRaises(OSError) as raised:
+                recovery.set_minutes(self.folder, 10)
+            self.assertIs(raised.exception, error)
+            self.assertEqual(move.call_count, waits + 1)
+            self.assertEqual(pause.call_count, waits)
+            self.assertLessEqual(sum(c.args[0] for c in pause.call_args_list), .1)
+            self.assertEqual(recovery.minutes(self.folder), 5)
+            self.assertEqual(list(self.folder.iterdir()), [self.interval])
+
+    def test_replaced_stage_is_neither_committed_nor_removed(self):
+        def substitute(_):
+            stage = move.call_args.args[0]
+            stage.rename(self.folder / "held")
+            stage.write_bytes(b"other")
+
+        with patch("os.replace", side_effect=busy()) as move, \
+                patch.object(workoutput.time, "sleep", substitute), self.assertRaises(OSError):
+            recovery.set_minutes(self.folder, 1)
+        self.assertEqual(move.call_count, 1)
+        self.assertEqual(move.call_args.args[0].read_bytes(), b"other")
+        self.assertEqual(recovery.minutes(self.folder), 5)
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_short_windows_lock_on_interval_and_theme(self):
+        recovery.set_dark_mode(self.folder, False)
+        for name, save, value, expected in (
+                ("interval.txt", recovery.set_minutes, 10, b"10"),
+                ("appearance.txt", recovery.set_dark_mode, True, b"dark")):
+            path = self.folder / name
+            with self.subTest(name=name), path.open("rb") as reader, \
+                    patch.object(workoutput.time, "sleep", side_effect=lambda _: reader.close()) as pause:
+                save(self.folder, value)
+                self.assertTrue(pause.called)
+                self.assertEqual(path.read_bytes(), expected)
+
+
 class WorkOutputTests(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()

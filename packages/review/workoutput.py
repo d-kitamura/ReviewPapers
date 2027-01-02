@@ -1,4 +1,4 @@
-"""Publish one complete work file without exposing partial .rps files to sync clients."""
+"""Atomic writes for portable work files and small local preferences."""
 
 from __future__ import annotations
 
@@ -23,7 +23,9 @@ if os.name == "nt":
     _set_attributes.restype = wintypes.BOOL
 
 
-# Only the background save worker waits. No lock is held across a delay.
+# Preferences are synchronous. Cap requested sleep at 100 ms in total.
+_PREFERENCE_DELAYS = (.01, .02, .03, .04)
+# Only the background save worker uses these longer waits.
 _REPLACE_DELAYS = (.05, .10, .20, .40, .80)
 _CLEANUP_DELAYS = (.05, .10, .20, .40)
 
@@ -81,6 +83,34 @@ class _Pending:
     def remove(self) -> None:
         if self.unchanged() and (self.digest is None or self.contents_match()):
             self.path.unlink(missing_ok=True)
+
+
+def write_preference(path: Path, value: bytes) -> None:
+    """Replace a small local setting without truncating its previous value."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # Write through the original handle. Avoid reopening the file for
+    # writing while Windows readers may already be inspecting it.
+    handle = NamedTemporaryFile(dir=path.parent, prefix="rp_setting_", delete=False)
+    temporary = Path(handle.name)
+    identity = None
+    try:
+        with handle:
+            identity = os.fstat(handle.fileno())
+            handle.write(value)
+
+        def commit() -> None:
+            # Check again on each attempt, including after any delay.
+            if not os.path.samestat(identity, temporary.lstat()):
+                raise OSError("設定の一時ファイルが置き換えられました。")
+            os.replace(temporary, path)
+
+        _retry(commit, _PREFERENCE_DELAYS)
+    except BaseException:
+        # Never hide the original error or remove someone else's file.
+        with suppress(OSError):
+            if identity is not None and os.path.samestat(identity, temporary.lstat()):
+                temporary.unlink()
+        raise
 
 
 class WorkOutput:

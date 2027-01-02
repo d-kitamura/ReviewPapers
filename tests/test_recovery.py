@@ -358,6 +358,25 @@ class RecoveryGuiTests(RecoveryFixture):
         self.assertFalse(app.dirty)
         self.assertFalse(recovery.candidates(self.folder))
 
+    @patch("packages.review.backupui.messagebox.showwarning")
+    def test_interval_menu_reschedules_even_when_save_fails(self, warning):
+        self.app._start(self.project)
+        self.wait()
+        setting, = [w for w in children(self.root) if isinstance(w, ttk.Menubutton)
+                    and w["text"].startswith("自動バックアップ")]
+        menu = setting.nametowidget(setting["menu"])
+        menu.invoke(2)
+        warning.assert_not_called()
+        self.assertEqual(recovery.minutes(self.folder), 5)
+        timer = self.app.backups.timer
+        with patch("os.replace", side_effect=PermissionError("read only")):
+            menu.invoke(4)
+        warning.assert_called_once()
+        self.assertNotEqual(self.app.backups.timer, timer)
+        self.assertEqual(self.app.backups.interval.get(), 15)
+        self.assertIn("15分", setting["text"])
+        self.assertEqual(recovery.minutes(self.folder), 5)
+
     def test_new_draft_periodic_timer_cancel_then_confirm_and_discard_on_exit(self):
         app = self.app
         self.assertEqual(app.actions, [app.open_button, app.resume_button])

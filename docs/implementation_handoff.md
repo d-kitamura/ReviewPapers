@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2027-01-02 更新。対象はv1.3.2。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2027-01-02 更新。対象はv1.3.3。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
@@ -42,6 +42,7 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 ### 3.2 異常終了に備えた自動バックアップ
 
 - `review_app.py` から復元先を明示して起動する。Windowsは `%LOCALAPPDATA%\ReviewPapers\recovery`、その他はXDGキャッシュ配下。間隔は `interval.txt` に保存し、1・3・5・10・15分のいずれでもなければ3分に戻す。
+- v1.3.3から `interval.txt` と `appearance.txt` は `workoutput.write_preference` を使う。同じフォルダの一時ファイルに一度書いて閉じ、ファイルの同一性を確認してから置換する。Windowsのエラー5・32・33に限り、10・20・30・40ミリ秒待って最大4回再試行する。Tkのコールバック内なので、途中保存用の長い待ち時間は使わない。失敗時は保存済みの値を保持し、画面の選択はその起動中だけ有効にする。復元用PDF・JSONと `.rps` の保存処理は独立している。実ロックと失敗時の保護は `tests/test_workoutput.py`、画面とタイマーは `tests/test_recovery.py` で検証する。
 - ウィンドウごとのUUIDディレクトリに原稿を一度複製し、以後は変更済みの記録と閲覧位置、未確定の `draft` を含むJSONを更新する。原稿とJSONは一時ファイルから置換する。学生の原稿・添削内容を含むので配布物、リポジトリ、共有ログには含めない。
 - 確定・削除・キャンセル直後、取り消し・やり直し、定期タイマーで更新する。Tkスレッドで入力を取得し、変更可能なコメントを複製してから単一ワーカーで書き込む。待機中の古い処理は取り消し、書き込みと削除を直列化する。失敗時は上部の専用行で警告し、次回の記録時に再試行する。
 - `active.lock` のOSロックを取得できた記録だけを提示する。原稿名は表示専用。復元時に座標や色を検証し、下書きのIDが確定済みならその編集画面、未登録なら追加画面を開く。復元に失敗した記録と保留した記録は残す。復元後の初回保存は必ず未使用の保存先を選ぶ。
@@ -71,7 +72,7 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/backupui.py`、`saveflow.py` | 自動バックアップの予約と復元の選択、途中保存・発行時の確認と再試行 |
 | `packages/review/tkinput.py` | IMEで確定した文字の処理、最小化からのモーダル復帰 |
 | `packages/review/viewport.py`、`manipulation.py` | ページ配置、ズームの段階、ページ移動、描画範囲、ドラッグと範囲端の操作 |
-| `packages/review/workoutput.py` | 途中保存の一時名・隠し属性、置き換えと後片付けの再試行 |
+| `packages/review/workoutput.py` | 途中保存の一時名・隠し属性、置き換えと後片付けの再試行、間隔・配色の設定保存 |
 | `packages/review/revisions.py` | 読み込んだ作業ファイルの内容比較と保存直前の排他制御 |
 | `packages/review/decisions.py` | 保存競合、チェック済みPDF、再試行、別名保存、数式の確認ダイアログ |
 | `packages/review/texlines.py` | コピー用ソースをTeXのコマンド境界に合わせて折り返す処理 |

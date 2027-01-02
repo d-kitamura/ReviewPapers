@@ -19,6 +19,7 @@ from packages.review.errors import UserError
 from packages.review.project import Project, _atomic_output, check_source_name
 from packages.review.record import CommentPin, ReviewRecord, decode_record, encode_record, load_json
 from packages.review.viewstate import ViewState
+from packages.review.workoutput import write_preference
 
 INTERVALS = (1, 3, 5, 10, 15)
 DEFAULT_MINUTES = 3
@@ -40,9 +41,7 @@ def dark_mode(folder: Path | None) -> bool:
 
 
 def set_dark_mode(folder: Path, dark: bool) -> None:
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with _atomic_output(folder / "appearance.txt") as tmp:
-        tmp.write_bytes(b"dark" if dark else b"light")
+    write_preference(folder / "appearance.txt", b"dark" if dark else b"light")
 
 
 def minutes(folder: Path) -> int:
@@ -58,9 +57,7 @@ def minutes(folder: Path) -> int:
 def set_minutes(folder: Path, value: int) -> None:
     if value not in INTERVALS:
         raise UserError("自動バックアップ間隔が不正です。")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with _atomic_output(folder / "interval.txt") as tmp:
-        tmp.write_text(str(value), encoding="ascii")
+    write_preference(folder / "interval.txt", str(value).encode("ascii"))
 
 
 @dataclass

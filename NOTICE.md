@@ -57,15 +57,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v1.3.0（2027年1月2日）ではコメント本文の11種類の書式に対応し、Windows版に原ノ味明朝を追加しました。
 - v1.3.1（2027年1月2日）では、Windowsで別アプリから原稿を左クリックして戻る際にコメント画面が開く問題を修正しました。
 - v1.3.2（2027年1月2日）では、同じコメント内の複数の数式環境に続きの式番号を付けるようにしました。
+- v1.3.3（2027年1月2日）では、自動バックアップ間隔と配色の設定ファイルが一時的に使用中のときに保存を再試行するようにしました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v1.3.2 のソースコード
+## v1.3.3 のソースコード
 
-[ReviewPapers v1.3.2 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.3.2.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.3.2/docs/windows_portable.md)を公開しています。
+[ReviewPapers v1.3.3 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.3.3.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.3.3/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア
