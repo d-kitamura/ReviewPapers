@@ -34,15 +34,65 @@ if sys.platform == "win32":
             _refresh(hwnd, None, 0, 0, 0, 0, 0x0037)
 
 
-def modal_editor(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk) -> None:
+def _allow_paper_scroll(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk,
+                        paper: tk.Canvas | None) -> None:
+    """Keep the manuscript readable without starting a second edit.
+
+    Windows skips a disabled owner when locating the wheel target. A Tk grab
+    instead blocks SC_MINIMIZE. Filter the owner's input before its widget
+    and class bindings, leaving the editor and its scrollable panes untouched.
+    """
+    tag = f"ReviewPaperGuard:{dialog}"
+    guarded = []
+
+    def protect(widget: tk.Misc) -> None:
+        if isinstance(widget, tk.Toplevel):
+            return
+        guarded.append(widget)
+        widget.bindtags((tag, *widget.bindtags()))
+        for child in widget.winfo_children():
+            protect(child)
+
+    def filter_input(event: tk.Event) -> str | None:
+        if event.type == tk.EventType.MouseWheel and event.widget is paper:
+            return None  # Let the canvas perform its usual scrolling.
+        if event.type == tk.EventType.ButtonPress and dialog.winfo_viewable():
+            source.focus_set()
+        return "break"
+
+    # More specific bindings take precedence over MouseWheel on the same tag.
+    sequences = ("<ButtonRelease>", "<KeyPress>", "<KeyRelease>",
+                 "<Motion>", "<Enter>", "<Control-MouseWheel>")
+    for sequence in sequences:
+        root.bind_class(tag, sequence, "break")
+    callbacks = {seq: root.bind_class(tag, seq, filter_input)
+                 for seq in ("<ButtonPress>", "<MouseWheel>")}
+    protect(root)
+
+    def release(event: tk.Event) -> None:
+        if event.widget is not dialog:
+            return
+        for widget in guarded:
+            if widget.winfo_exists():
+                widget.bindtags(tuple(t for t in widget.bindtags() if t != tag))
+        for sequence in (*sequences, *callbacks):
+            root.unbind_class(tag, sequence)
+        # bind_class registers Python callbacks on the root, not the dialog.
+        for command in callbacks.values():
+            root.deletecommand(command)
+
+    # Keep the guard across minimize/restore, including the parent's first map.
+    dialog.bind("<Destroy>", release, add="+")
+
+
+def modal_editor(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk,
+                 paper: tk.Canvas | None) -> None:
     """Keep one taskbar entry and one draft, including during Show Desktop."""
     if sys.platform != "win32":
         modal_while_visible(dialog, source)
         return
 
-    # On Windows a Tk grab blocks SC_MINIMIZE. Disable just the owner while
-    # the editor is visible. Release it before minimizing or closing so that
-    # the taskbar can restore the owner even when the editor is hidden.
+    _allow_paper_scroll(dialog, source, root, paper)
     zoomed = False
     restore_zoom = False
 
@@ -51,7 +101,6 @@ def modal_editor(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk) -> None:
         if event.widget is not dialog:
             return
         _add_buttons(dialog)
-        root.attributes("-disabled", True)
         if restore_zoom:
             restore_zoom = False
             dialog.state("zoomed")
@@ -62,14 +111,11 @@ def modal_editor(dialog: tk.Toplevel, source: tk.Text, root: tk.Tk) -> None:
         nonlocal restore_zoom
         if event.widget is not dialog:
             return
-        root.attributes("-disabled", False)
-        if event.type == tk.EventType.Unmap:
-            restore_zoom = zoomed
-            # A transient has no separate taskbar button. The owner's own
-            # minimize (Win+D) instead produces a "withdrawn" child.
-            if dialog.state() == "iconic" and root.state() != "iconic":
-                root.iconify()
+        restore_zoom = zoomed
+        # The editor has no separate taskbar button. Minimizing the owner
+        # (Win+D) instead produces a "withdrawn" child.
+        if dialog.state() == "iconic" and root.state() != "iconic":
+            root.iconify()
 
     dialog.bind("<Map>", show, add="+")
     dialog.bind("<Unmap>", hide, add="+")
-    dialog.bind("<Destroy>", hide, add="+")

@@ -195,6 +195,7 @@ class SessionTests(unittest.TestCase):
         app.editor = Mock()
         app.editor.resume_if_open.return_value = False
         app._draw_pins = Mock()
+        app.canvas = Mock()
         app._pointer = None
         app._hint = Mock()
         app.session.color = "yellow"

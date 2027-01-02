@@ -1,4 +1,4 @@
-"""Regression coverage for Windows Show Desktop with an uncommitted comment."""
+"""Window restoration and read-only paper scrolling with an open draft."""
 
 import ctypes
 from ctypes import wintypes
@@ -10,11 +10,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from review_support import descendants
+import fitz
+
+from review_support import ReviewWindowMixin, descendants
 from packages.review.app import ReviewApp
 from packages.review.editor import CommentEditor
 from packages.review.tkinput import modal_while_visible
-from packages.review.record import TextSelection, new_comment_pin
+from packages.review.project import Project
+from packages.review.record import ReviewRecord, TextSelection, new_comment_pin
 
 
 class ModalTests(unittest.TestCase):
@@ -61,6 +64,104 @@ class ModalTests(unittest.TestCase):
         app._clear_selection.assert_called_once_with()
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows editor input routing")
+class EditorScrollTests(ReviewWindowMixin, unittest.TestCase):
+    def setUp(self):
+        self.start_window()
+        with fitz.open() as doc:
+            for i in range(4):
+                doc.new_page().insert_text((60, 80), f"Page {i + 1}")
+            self.app._start(Project(doc.tobytes(), ReviewRecord("paper", "paper", "paper.pdf")))
+        self.wait(lambda: bool(self.app.page_layout))
+        self.paper = self.app.canvas
+
+    def open_editor(self, pin=None):
+        self.app._open_comment_dialog(0, 60, 80, pin)
+        dialog = self.app.editor._active
+        dialog.attributes("-alpha", 0)
+        self.wait(dialog.winfo_ismapped)
+        self.assertFalse(self.root.attributes("-disabled"))
+        self.assertIsNone(self.root.grab_current())
+        widgets = list(descendants(dialog))
+        self.source = next(w for w in widgets if isinstance(w, tk.Text) and w["state"] == "normal")
+        self.preview = next(w for w in widgets if isinstance(w, tk.Text) and w["state"] == "disabled")
+        self.buttons = {w["text"]: w for w in widgets if isinstance(w, ttk.Button)}
+        self.source.focus_force()
+        self.root.update()
+
+    def wheel(self, widget, delta=-120, state=0):
+        widget.event_generate("<MouseWheel>", x=20, y=20, delta=delta, state=state)
+        self.root.update()
+
+    def test_independent_wheels_and_original_anchor_after_page_change(self):
+        self.open_editor()
+        draft = "\n".join(f"指摘 {i}" for i in range(80))
+        self.source.insert("1.0", draft)
+        self.source.mark_set("insert", "2.1")
+        self.buttons["再表示"].invoke()
+        self.wait(lambda: self.preview.get("1.0", "end-1c") == draft)
+        toggle = self.buttons["左右に並べる"]
+        for label in ("左右に並べる", "上下に並べる"):
+            self.assertEqual(toggle["text"], label)
+            toggle.invoke()
+            self.root.update()
+            panes = (self.paper, self.source, self.preview)
+            for target in panes:
+                for widget in panes:
+                    widget.yview_moveto(0)
+                self.root.update()
+                self.wheel(target)
+                for widget in panes:
+                    self.assertEqual(widget.yview()[0] > 0, widget is target)
+                self.wheel(target, 120)
+                self.assertEqual(target.yview()[0], 0)
+        self.wheel(self.paper, -120 * 100)
+        self.assertGreater(self.app.page_index, 0)
+        self.assertEqual(self.source.index("insert"), "2.1")
+        self.assertEqual(self.app.editor.read_input(), (draft, "yellow"))
+        self.buttons["追加"].invoke()
+        self.root.update()
+        pin, = self.app.record.comments
+        self.assertEqual((pin.page, pin.pdf_x, pin.pdf_y, pin.text), (0, 60, 80, draft))
+
+    def test_parent_clicks_keys_and_zoom_blocked_only_during_edit(self):
+        app, paper = self.app, self.paper
+        pin = new_comment_pin(0, 60, 80, "変更前")
+        app.record.comments.append(pin)
+        app._changed()
+        initial = {w: w.bindtags() for w in (self.root, paper, app.list_button, app.vsb)}
+        for _ in range(2):
+            self.open_editor(pin)
+            self.source.insert("end", "・編集中")
+            self.wheel(paper, state=4)
+            self.assertIsNone(app._zoom_after_id)
+            self.assertEqual(paper.yview()[0], 0)
+            self.assertIn("コメント編集中", app._guide_parts())
+            self.root.focus_force()
+            self.root.update()
+            self.root.event_generate("<Control-g>")
+            self.root.update()
+            self.assertFalse(app.picker.entry.winfo_manager())
+            for widget in (paper, app.list_button):
+                widget.event_generate("<ButtonPress-1>", x=6, y=6)
+                self.assertIsNone(app._gesture)
+                widget.event_generate("<B1-Motion>", x=6, y=2)
+                widget.event_generate("<ButtonRelease-1>", x=6, y=2)
+            self.root.update()
+            self.assertIsNone(app.comment_list)
+            self.assertIs(self.root.focus_get(), self.source)
+            self.assertEqual(app.editor.read_input()[0], "変更前・編集中")
+            self.buttons["キャンセル"].invoke()
+            self.root.update()
+            self.assertEqual(pin.text, "変更前")
+            self.assertEqual(initial, {w: w.bindtags() for w in initial})
+        self.wheel(paper, 120, state=4)
+        self.wait(lambda: app.zoom_percent > 100)
+        paper.event_generate("<ButtonPress-1>", x=10, y=10)
+        self.assertIsNotNone(app._gesture)
+        app._cancel_gesture()
+
+
 @unittest.skipUnless(sys.platform == "win32", "Requires the Windows Tk window manager")
 class WindowsRestoreTests(unittest.TestCase):
     def test_caption_buttons_preserve_normal_geometry_and_zoomed_draft(self):
@@ -101,7 +202,7 @@ class WindowsRestoreTests(unittest.TestCase):
             command(dialog, 0xF020, ("iconic", "withdrawn"))
             self.assertFalse(root.attributes("-disabled"))
             command(root, 0xF120, ("normal", mode))
-            self.assertTrue(root.attributes("-disabled"))
+            self.assertFalse(root.attributes("-disabled"))
             self.assertEqual(editor.read_input(), ("未確定の入力", "yellow"))
             self.assertEqual(source.index("insert"), "1.2")
         command(dialog, 0xF120, ("normal", "normal"))
@@ -143,7 +244,7 @@ class WindowsRestoreTests(unittest.TestCase):
                 editor.open(0, existing, None, "yellow", commit, remove)
                 root.update()
                 dialog = editor._active
-                self.assertTrue(root.attributes("-disabled"))
+                self.assertFalse(root.attributes("-disabled"))
                 self.assertIsInstance(dialog, tk.Toplevel)
                 widgets = list(descendants(dialog))
                 source = next(w for w in widgets if isinstance(w, tk.Text) and w["state"] == "normal")
@@ -171,7 +272,7 @@ class WindowsRestoreTests(unittest.TestCase):
                     self.assertTrue(root.winfo_ismapped())
                     # Tk may recreate the native frame while remapping.
                     self.assertTrue(user32.IsWindowVisible(frame(dialog)))
-                    self.assertTrue(root.attributes("-disabled"))
+                    self.assertFalse(root.attributes("-disabled"))
                     self.assertIs(dialog.focus_lastfor(), source)
                     self.assertEqual(source.get("1.0", "end-1c"), draft)
                     self.assertEqual(source.index("insert"), "2.1")

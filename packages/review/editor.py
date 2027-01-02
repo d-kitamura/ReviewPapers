@@ -238,6 +238,7 @@ class CommentEditor:
 
     def open(self, page: int, existing: CommentPin | None, selection: TextSelection | None,
              color: str, commit: Callable[[str, str], None], remove: Callable[[], None], *,
+             paper: tk.Canvas | None = None,
              draft: CommentPin | None = None, on_close: Callable[[], None] | None = None,
              on_color: Callable[[str], None] | None = None) -> None:
         """Own the draft until confirmation, deletion or explicit cancellation."""
@@ -301,4 +302,4 @@ class CommentEditor:
         dialog.bind("<Escape>", lambda _event: "break")
         text_widget.bind("<Control-Return>", lambda _event: (save(), "break")[1])
         self._active = dialog
-        modal_editor(dialog, text_widget, self.root)
+        modal_editor(dialog, text_widget, self.root, paper)

@@ -564,6 +564,8 @@ class ReviewApp:
             self._hint()
 
     def _guide_parts(self) -> list[str]:
+        if self._edit_preview is not None:
+            return ["コメント編集中", "原稿の上でホイールを回してスクロール"]
         if self._pending_range:
             return [self._copy_feedback or "Ctrl＋C でコピー", "Enter でコメント",
                     "Ctrl＋F で検索", "Shift＋←／→ で範囲調整", "Esc で解除"]
@@ -1192,7 +1194,7 @@ class ReviewApp:
 
     def _update_cursor(self) -> CommentPin | None:
         # A drag owns its starting page until selection or panning ends.
-        if (self._export is not None or self._pointer is None
+        if (self._export is not None or self._edit_preview is not None or self._pointer is None
                 or self._gesture is not None or self._selection):
             return
         pin = self._marks.comment_at(*self._pointer)
@@ -1465,8 +1467,8 @@ class ReviewApp:
             return
 
         self._restore_marks()
-        # A pending hover timer must not supersede the editor preview.
-        self._preview.hide()
+        # A draft allows scrolling, but there are no active drag handles.
+        self._on_leave(None)
         edit = self.session.begin(page, pdf_x, pdf_y, existing, selection)
 
         def preview_color(color: str) -> None:
@@ -1501,12 +1503,14 @@ class ReviewApp:
                     # Even text-only edits must restore the original hit targets.
                     self._sync_pin_pages({page})
             self.session.pending = None
+            self._hint()
             self._checkpoint()
             if after_edit:
                 after_edit()
 
         self.editor.open(page, existing, selection, self.session.color, commit, remove,
-                         draft=draft, on_close=closed, on_color=preview_color)
+                         paper=self.canvas, draft=draft, on_close=closed, on_color=preview_color)
+        self._hint()
 
     def _changed(self) -> None:
         if self.export_status:
