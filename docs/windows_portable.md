@@ -4,7 +4,7 @@
 
 ## 使い方
 
-1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.2.4) から `ReviewPapers-v1.2.4-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
+1. [GitHub Releases](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.3.0) から `ReviewPapers-v1.3.0-Windows-x64.zip` をダウンロードし、Windowsの「すべて展開」を選ぶ。
 2. 展開した `ReviewPapers` フォルダで `ReviewPapers.exe` をダブルクリックする。フォルダ内の `_internal` はそのまま残す。
 3. 起動画面で配色（初回はライト）を選び、「PDFを開く」または「途中から再開」で開始する。起動画面へのPDFまたは `.rps` 1件のドロップにも対応。発行を中止するには下部の「キャンセル」またはEscを押す。作業の保存先と発行先は利用者が選ぶ。操作方法は [README](../README.md) と[操作ガイド](user_guide.md)を参照。
 
@@ -22,7 +22,8 @@ Python、Pixi、TeX Liveのセットアップやインターネット接続は�
 | `_internal/` | Python、Tcl/Tk、Pillow、PyMuPDF、Tectonic、依存DLLと下記の組版用ファイル |
 | `_internal/review-math.zip` | 数式専用のローカルバンドル。展開せずに使用する |
 | `_internal/fonts.conf` | Tectonicでホストのフォント探索に依存しないための設定 |
-| `_internal/HaranoAjiGothic-Regular.otf` | PDFの日本語コメントに埋め込むフォント |
+| `_internal/HaranoAjiGothic-Regular.otf` | PDFの日本語コメントに埋め込むゴシック体 |
+| `_internal/HaranoAjiMincho-Regular.otf` | 和文の `\textrm{...}` に使う明朝体 |
 | `はじめに.txt`、`licenses/` | 利用手順、同梱ライブラリのバージョン、ライセンス資料、TeX関連ソース |
 
 - `packages/review/texrender.py` の `_compiler` はexe版でPyInstallerの `sys._MEIPASS` にある `tectonic.exe` を絶対パスで実行する。`-X compile --untrusted --only-cached --bundle` にローカルZIPの `file:///` URIを渡す。ドライブ名、日本語、空白を含む展開先にも対応する。欠損時は再展開を案内し、外部の実行ファイルやオンライン取得へ切り替えない。

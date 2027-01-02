@@ -95,6 +95,7 @@ class CommentEditor:
         self._layout = EditorLayout()
         self._wrap_label = _CHAR_WRAP
         self._active: tk.Toplevel | None = None
+        self.formatted = True
         self.read_input: Callable[[], tuple[str, str]] | None = None
 
     def resume_if_open(self) -> bool:
@@ -195,11 +196,12 @@ class CommentEditor:
         preview_scrollbar = ttk.Scrollbar(
             preview_frame, orient="vertical", command=preview_widget.yview)
         preview_widget.configure(yscrollcommand=preview_scrollbar.set)
-        preview_widget.grid(row=1, column=0, columnspan=2, sticky="nsew")
-        preview_scrollbar.grid(row=1, column=2, sticky="ns")
+        preview_widget.grid(row=1, column=0, columnspan=3, sticky="nsew")
+        preview_scrollbar.grid(row=1, column=3, sticky="ns")
         panes.add(editor, stretch="always")
         panes.add(preview_frame, stretch="always")
 
+        self.formatted = initial is None or initial.formatted
         if initial:
             text_widget.insert("1.0", initial.text)
             # Undo in this window must stop at the initial or recovered text.
@@ -213,7 +215,21 @@ class CommentEditor:
             text_widget.edit_modified(False)
             source = text_widget.get("1.0", "end-1c")
             preview.updating()
-            self.previews.request(dialog, source, None, preview.show, delay=delay)
+            self.previews.request(dialog, source, None, preview.show, delay=delay,
+                                  formatted=self.formatted)
+
+        # A legacy example is literal until the author explicitly opts in.
+        # Keep this control out of the normal editing path.
+        if not self.formatted:
+            enabled = tk.BooleanVar(dialog, False)
+
+            def apply_styles() -> None:
+                self.formatted = enabled.get()
+                schedule_preview(delay=0)
+                text_widget.focus_set()
+
+            ttk.Checkbutton(preview_frame, text="書式を適用", variable=enabled,
+                            command=apply_styles).grid(row=0, column=1, sticky="e", padx=(4, 0))
 
         def change_wrap(_event) -> None:
             # Reflow in place. Reinserting the draft or rebuilding the preview
@@ -229,7 +245,7 @@ class CommentEditor:
         wrap.bind("<<ComboboxSelected>>", change_wrap)
         refresh = ttk.Button(preview_frame, text="再表示", width=0, style="Small.TButton",
                              command=lambda: schedule_preview(delay=0))
-        refresh.grid(row=0, column=1, sticky="e", padx=(4, 0), pady=(2, 4))
+        refresh.grid(row=0, column=2, sticky="e", padx=(4, 0), pady=(2, 4))
         self._layout.connect(panes, text_widget, preview_widget, toggle, self.UI_SCALE)
         text_widget.bind("<<Modified>>", schedule_preview)
         dialog.bind("<Destroy>", lambda e: self.previews.cancel(dialog) if e.widget is dialog else None)

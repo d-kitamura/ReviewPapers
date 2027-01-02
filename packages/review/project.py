@@ -176,7 +176,8 @@ class Project:
                 raise UserError("このバージョンの作業ファイルには対応していません。")
             if not isinstance(data.get("display_points", False), bool):
                 raise UserError("作業ファイルの座標単位が不正です。")
-            record = decode_record(data.get("record"), created_at=data.get("comment_created_at"))
+            record = decode_record(data.get("record"), created_at=data.get("comment_created_at"),
+                                   styles=data.get("comment_styles"))
             check_source_name(record.pdf_relpath)
             project = cls(archive.read("original.pdf"), record, view=ViewState.decode(data.get("view")))
             project.legacy_units = data.get("display_points") is not True
@@ -260,7 +261,8 @@ class Project:
             expected = expected or self.save_baseline(path) or WorkRevision.current(path)
             self._validate_unopened()
         data = {"version": FORMAT_VERSION, **encode_record(self.record)}
-        validated = decode_record(data["record"], created_at=data.get("comment_created_at"))
+        validated = decode_record(data["record"], created_at=data.get("comment_created_at"),
+                                  styles=data.get("comment_styles"))
         _check_annotations(self._sizes, validated)
         baseline = self.save_baseline(path) or expected or WorkRevision.current(path)
         if self._unit_pages:

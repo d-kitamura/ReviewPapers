@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import fitz
 
-from packages.review import pdfchecks, pdfhighlight, pdftext
+from packages.review import pdfchecks, pdfhighlight, pdftext, textstyle
 from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError
 from packages.review.geometry import PaperTransform
@@ -63,7 +63,8 @@ def _draw_blocks(page: fitz.Page, x: float, y: float,
                     if block["literal"] or run["kind"] == "literal":
                         literal_line(page, cursor_x, baseline, run["value"], FONT_SIZE, run["width"])
                     else:
-                        fonts.draw(page, cursor_x, baseline, run["value"])
+                        fonts.draw(page, cursor_x, baseline, run["value"],
+                                   run.get("face", textstyle.BODY))
                 else:
                     formula_y = y + (line_height - run["height"]) / 2 + run["offset"]
                     _draw_formula(page, cursor_x, formula_y, run)
@@ -330,6 +331,13 @@ def place_paper(page: fitz.Page, original: fitz.Page, placement: fitz.Matrix,
         page.insert_font(fontname="cour")
     if pdftext.FONT_FILE:
         page.insert_font(fontname=pdftext.FONT_NAME, fontfile=pdftext.FONT_FILE)
+    for entry in listing:
+        for block in entry.blocks:
+            if block["kind"] == "line":
+                for run in block["runs"]:
+                    face = run.get("face", textstyle.BODY)
+                    if face != textstyle.BODY:
+                        pdftext.install_style(page, face, run["value"])
     frame = original.rect * placement
     rotation = original.rotation
     # show_pdf_page imports the unrotated content stream. Apply /Rotate

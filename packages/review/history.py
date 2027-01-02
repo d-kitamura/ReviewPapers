@@ -66,6 +66,7 @@ class CommentHistory:
         else:
             pin = pins[step.index]
             pin.text, pin.color = new.text, new.color
+            pin.formatted = new.formatted
             pin.page, pin.pdf_x, pin.pdf_y = new.page, new.pdf_x, new.pdf_y
             pin.selection = deepcopy(new.selection)
         self._cursor += 1 if redo else -1

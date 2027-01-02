@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from packages.review.errors import UserError
+from packages.review.textstyle import has_markup
 
 # Stable keys in work files. Both the editor and the PDF use these RGB values.
 COLORS = {
@@ -50,6 +51,8 @@ class CommentPin:
     # Preserve the wall time at the author's location, even on another PC.
     # Missing means unknown (older work files) or not yet confirmed.
     created_at: datetime | None = None
+    # Old examples of LaTeX instructions must stay literal after an upgrade.
+    formatted: bool = True
 
     def creation_label(self, *, short: bool = False) -> str:
         if self.created_at is None:
@@ -143,11 +146,17 @@ def encode_record(record: ReviewRecord) -> dict:
     """Keep version 1 pin dictionaries readable by older, strict constructors."""
     raw = dataclasses.asdict(record)
     times = {}
+    styles = {}
     for pin in raw["comments"]:
+        formatted = pin.pop("formatted")
+        if formatted and has_markup(pin["text"]):
+            styles[pin["id"]] = True
         stamp = pin.pop("created_at")
         if stamp is not None:
             times[pin["id"]] = stamp.isoformat(timespec="seconds")
     data = {"record": raw}
+    if styles:
+        data["comment_styles"] = styles
     if times:
         data["comment_created_at"] = times
     return data
@@ -170,10 +179,12 @@ def _parse_pin(raw: dict) -> CommentPin:
     if not isinstance(raw, dict):
         raise UserError("コメントの形式が不正です。")
     comment = raw.copy()
-    # Dates are read exclusively from the ID map, never arbitrary pin text.
+    # Metadata is read exclusively from the ID maps, never arbitrary pin text.
     if comment.get("created_at") is not None:
         raise UserError("コメントの作成日時の記録場所が不正です。")
 
+    # Only the external ID map can opt a saved example into styling.
+    comment.pop("formatted", None)
     # Legacy point comments omit selection. A damaged range must never
     # silently turn into a point when the user saves the file again.
     selection = comment.get("selection")
@@ -214,7 +225,7 @@ def validate_comments(comments: list[CommentPin]) -> None:
             raise UserError("未対応のコメント色です。")
 
 
-def decode_record(data: dict, *, created_at: object = None) -> ReviewRecord:
+def decode_record(data: dict, *, created_at: object = None, styles: object = None) -> ReviewRecord:
     if not isinstance(data, dict) or not isinstance(data.get("comments"), list):
         raise UserError("コメント一覧が欠落しているか形式が不正です。元のファイルを保管してください。")
     if (not all(isinstance(data.get(key), str) for key in ("target_id", "target_name", "pdf_relpath"))
@@ -223,6 +234,9 @@ def decode_record(data: dict, *, created_at: object = None) -> ReviewRecord:
         raise UserError("原稿情報の記録が不正です。")
     comments = [_parse_pin(item) for item in data["comments"]]
     validate_comments(comments)
+    for pin in comments:
+        pin.formatted = (not has_markup(pin.text)
+                         or isinstance(styles, dict) and styles.get(pin.id) is True)
     if isinstance(created_at, dict):
         for pin in comments:
             pin.created_at = _creation_time(created_at.get(pin.id))

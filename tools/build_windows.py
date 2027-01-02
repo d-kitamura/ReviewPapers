@@ -23,6 +23,7 @@ from packages.review import APP_ICON, APP_NAME as NAME, APP_TITLE, __version__
 PREFIX = Path(sys.base_prefix)
 TOOLS = ROOT / "tools"
 JAPANESE_FONT = "HaranoAjiGothic-Regular.otf"
+MINCHO_FONT = "HaranoAjiMincho-Regular.otf"
 
 
 def version_file(work: Path) -> Path:
@@ -78,7 +79,8 @@ def build_app(work: Path, tl: Path) -> Path:
         "--name", NAME, "--specpath", work, "--workpath", work / "build",
         "--distpath", work / "dist", "--add-binary", f"{library / 'bin/tectonic.exe'};.",
         "--add-data", f"{bundle};.", "--add-data", f"{TOOLS / 'fonts.conf'};.",
-        "--add-data", f"{font};.", ROOT / "review_app.py",
+        "--add-data", f"{font};.", "--add-data", f"{font.with_name(MINCHO_FONT)};.",
+        ROOT / "review_app.py",
     ], check=True, cwd=ROOT, env=env)
     return work / "dist" / NAME
 
@@ -146,7 +148,7 @@ def add_notices(app: Path, tl: Path) -> None:
 def verify_package(app: Path, work: Path) -> None:
     """Exercise the files actually extracted from the ZIP, without a developer PATH."""
     runtime = app / "_internal"
-    for name in ("tectonic.exe", "review-math.zip", "fonts.conf", JAPANESE_FONT,
+    for name in ("tectonic.exe", "review-math.zip", "fonts.conf", JAPANESE_FONT, MINCHO_FONT,
                  "_tcl_data/init.tcl", "_tk_data/tk.tcl", "mupdfcpp64.dll"):
         if not (runtime / name).is_file():
             raise FileNotFoundError(name)

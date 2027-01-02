@@ -249,10 +249,13 @@ class Session:
         draft = asdict(snapshot.draft) if snapshot.draft else None
         if draft is not None:
             draft.pop("created_at")
+            draft.pop("formatted")
         # This version belongs only to private recovery, not portable .rps.
         data = {"version": 2, "pdf_sha256": self._identify(project.pdf),
                 **encode_record(project.record), "display_points": True,
                 "view": asdict(project.view) if project.view else None, "draft": draft}
+        if snapshot.draft and snapshot.draft.formatted:
+            data["draft_formatted"] = True
         if project.repaired:
             data["repaired"] = True
         with _atomic_output(self.state, prefix="rp_pending_") as tmp:
@@ -314,7 +317,8 @@ class Session:
         if (type(data.get("version")) is not int or data["version"] not in (1, 2)
                 or type(data.get("display_points", False)) is not bool):
             raise UserError("このバージョンのバックアップには対応していません。")
-        record = decode_record(data.get("record"), created_at=data.get("comment_created_at"))
+        record = decode_record(data.get("record"), created_at=data.get("comment_created_at"),
+                               styles=data.get("comment_styles"))
         check_source_name(record.pdf_relpath)
         legacy = data.get("display_points") is not True
         project = Project(pdf, record, legacy_units=legacy)
@@ -322,11 +326,13 @@ class Session:
         with project.open_document() as doc:
             if data.get("draft") is not None:
                 draft = decode_record(dict(data["record"], comments=[data["draft"]])).comments[0]
+                if data.get("draft_formatted") is True:
+                    draft.formatted = True
                 project.validate_draft(doc, draft, legacy_units=legacy)
                 existing = next((p for p in record.comments if p.id == draft.id), None)
                 if existing:
                     draft.created_at = existing.created_at
-                    if replace(draft, text=existing.text, color=existing.color) != existing:
+                    if replace(draft, text=existing.text, color=existing.color, formatted=existing.formatted) != existing:
                         raise UserError("下書きと元のコメントの位置が一致しません。")
         # The parent already owns the original. Avoid a second transfer of
         # a potentially large manuscript after validation.

@@ -208,6 +208,60 @@ class PreviewTests(unittest.TestCase):
         self.addCleanup(lambda: actions["キャンセル"].invoke() if editor._active is dialog else None)
         return editor, source, output, actions
 
+    def test_typography_in_editor_list_and_hover(self):
+        text = r"\textbf{重要}\textsc{Abc}\emph{注意}"
+        self.first.text = text
+        self.app._on_hover(self.event(100, 138))
+        self.wait_for(lambda: self.preview._box is not None)
+        def check(widget):
+            self.assertEqual(widget.get("1.0", "end-1c"), "重要ABC注意")
+            self.assertIn("rp_body_up_1_0", widget.tag_names("1.0"))
+            self.assertIn("rp_body_sc_0_1", widget.tag_names("1.3"))
+        check(self.body())
+        self.preview.hide()
+        self.app._show_comment_window()
+        listing = self.app.comment_list
+        listing.window.attributes("-alpha", 0)
+        listing._show_pin(self.first)
+        check(listing.body)
+        self.assertNotIn("textbf", str(listing.tree.item(self.first.id, "values")))
+        listing.window.withdraw()
+        editor, source, output, _ = self.open_editor(existing=self.first)
+        self.wait_for(lambda: output.get("1.0", "end-1c") == "重要ABC注意")
+        check(output)
+        self.assertEqual(editor.read_input()[0], text)
+
+    def test_legacy_style_switch_and_source_unchanged(self):
+        self.first.text, self.first.formatted = r"\textbf{旧版}", False
+        editor, source, output, buttons = self.open_editor(existing=self.first)
+        self.wait_for(lambda: output.get("1.0", "end-1c") == self.first.text)
+        switch = next(w for w in output.master.winfo_children() if w.winfo_class() == "TCheckbutton")
+        switch.invoke()
+        self.wait_for(lambda: output.get("1.0", "end-1c") == "旧版")
+        self.assertTrue(editor.formatted)
+        switch.invoke()
+        self.wait_for(lambda: output.get("1.0", "end-1c") == self.first.text)
+        self.assertFalse(editor.formatted)
+        self.assertEqual(source.get("1.0", "end-1c"), self.first.text)
+        buttons["キャンセル"].invoke()
+        self.assertFalse(self.first.formatted)
+
+    @patch("packages.review.preview.pdfworker.run", inline_render)
+    @patch("packages.review.preview.texrender.render_formula_image")
+    def test_style_markup_preserves_source_click_indices(self, render):
+        render.return_value = Image.new("RGB", (40, 22))
+        editor, source, output, buttons = self.open_editor()
+        src = r"😀 \textbf{注意 $x$ と \textit{次の $x$}}"
+        source.insert("1.0", src)
+        buttons["再表示"].invoke()
+        self.wait_for(lambda: len(output.image_names()) == 2)
+        positions = [i for _, _, i in output.dump("1.0", "end", image=True)]
+        point = self.point_at_image(output, positions[-1])
+        output.event_generate("<Button-1>", **point)
+        self.root.update()
+        self.assertEqual(source.get("sel.first", "sel.last"), "$x$")
+        self.assertEqual(source.get("1.0", "sel.first"), src.rsplit("$x$", 1)[0])
+
     def test_editor_and_preview_wrap_japanese_past_unit_space(self):
         editor, source, output, _ = self.open_editor()
         # Make the first space the only word boundary on a long logical line.

@@ -54,15 +54,16 @@ ReviewPapers は原稿PDFへのコメント、途中保存、添削結果の発�
 - v1.2.2 ではコメント編集画面に上下・左右の配置切り替えとWindowsの最小化・最大化を追加し、独立数式のプレビューの大きさと余白を調整しました。
 - v1.2.3（2027年1月2日）ではWindows版でコメント編集中に原稿をホイールでスクロールできるように修正しました。
 - v1.2.4（2027年1月2日）ではWindows版のコメント編集中に原稿の拡大・縮小と縦横のスクロールバー操作を可能にしました。
+- v1.3.0（2027年1月2日）ではコメント本文の11種類の書式に対応し、Windows版に原ノ味明朝を追加しました。
 - 原作者の許諾を得て、ReviewPapers 本体を GNU Affero General Public License version 3（SPDX `AGPL-3.0-only`）で配布します。この表示は原作リポジトリのライセンスを変更するものではありません。
 
 ReviewPapers はこのライセンスの条件の下で改変・再配布できます。適用法令の許す限り無保証です。
 全文はリポジトリの `LICENSE`、Windows版では `ReviewPapers.exe` と同じフォルダの `LICENSE.txt` を参照してください。
 
-## v1.2.4 のソースコード
+## v1.3.0 のソースコード
 
-[ReviewPapers v1.2.4 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.2.4.zip)と
-[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.2.4/docs/windows_portable.md)を公開しています。
+[ReviewPapers v1.3.0 のソース一式](https://github.com/d-kitamura/ReviewPapers/archive/refs/tags/v1.3.0.zip)と
+[ビルド手順](https://github.com/d-kitamura/ReviewPapers/blob/v1.3.0/docs/windows_portable.md)を公開しています。
 `pixi.lock` に開発環境の依存関係、`tools/` にビルドと検証用のスクリプトがあります。
 
 ## 同梱ソフトウェア

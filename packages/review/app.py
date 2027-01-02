@@ -209,7 +209,7 @@ class ReviewApp:
 
     def _checkpoint(self) -> None:
         if self.backups.writer is not None:
-            draft = self.session.draft(self.editor.read_input)
+            draft = self.session.draft(self.editor.read_input, formatted=self.editor.formatted)
             snapshot = (recovery.Snapshot.capture(self.project, self._current_view(), draft)
                         if self.dirty or draft else None)
             self.backups.submit(snapshot)
@@ -1483,7 +1483,7 @@ class ReviewApp:
                 self._sync_pin_pages({page})
 
         def commit(text: str, color: str) -> None:
-            if self.session.commit(edit, text, color):
+            if self.session.commit(edit, text, color, formatted=self.editor.formatted):
                 if edit.new_point:
                     # The committed row now has the same ID as the draft.
                     self._edit_preview = None

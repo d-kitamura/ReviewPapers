@@ -100,6 +100,7 @@ def verify(app: Path, work: Path) -> None:
         from packages.review.record import new_comment_pin
 
         assert Path(pdftext.FONT_FILE).parent == runtime
+        assert Path(pdftext.MINCHO_FILE).parent == runtime
         # Exercise the portable font and bundled MuPDF fallback, independent
         # of any Japanese or mathematical fonts installed on this PC.
         with fitz.open() as sample:
@@ -128,6 +129,11 @@ def verify(app: Path, work: Path) -> None:
                 assert image and image.width > 20 and image.height > 10, parts[0].error
                 project.record.comments.append(
                     new_comment_pin(i // 2, 100, 120 + i * 30, "数式を確認 " + formula))
+            styled = r"\textrm{明朝} \textbf{重要} \texttt{data.csv} \textsc{ReviewPapers}"
+            project.record.comments[0].text += "\n" + styled
+            parts = jobs.submit(pdfworker.run, preview.render_parts, styled, 2.5).result(30)
+            assert all(not p.error and not p.image for p in parts)
+            assert any(p.segment.face.bold for p in parts)
             session = recovery.Session(home / "backup")
             try:
                 session.write(recovery.Snapshot.capture(project, None, project.record.comments[0]))
@@ -163,6 +169,14 @@ def verify(app: Path, work: Path) -> None:
                 assert len(links) == 5 and len(refs) == 4
                 actions = [doc.xref_get_key(ref, "A/State")[1] for ref in refs]
                 assert len(set(actions)) == 2 and all(actions.count(a) == 2 for a in actions)
+            first = doc[0].get_text()
+            assert all(value in first for value in ("明朝", "重要", "data.csv", "ReviewPapers"))
+            assert r"\textbf" not in first and r"\textrm" not in first
+            # Font tables can contain spaces in the family name. Inspect
+            # the span itself, so merely embedding an unused font cannot pass.
+            assert any("明朝" in s["text"] and "HaranoAjiMincho" in s["font"].replace(" ", "")
+                       for b in doc[0].get_text("dict")["blocks"]
+                       for line in b.get("lines", []) for s in line["spans"])
             layers = list(doc.get_ocgs())
             assert len(layers) == 4 and doc.get_layer()["off"] == layers
             assert doc.get_layer()["rbgroups"] == [layers]

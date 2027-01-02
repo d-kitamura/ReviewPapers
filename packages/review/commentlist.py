@@ -6,7 +6,7 @@ from collections.abc import Callable
 import tkinter as tk
 from tkinter import ttk
 
-from packages.review import style, texrender
+from packages.review import style, texrender, textstyle
 from packages.review.originalview import OriginalText
 from packages.review.preview import COMMENT_SIZE, Part, PreviewRunner, insert_parts
 from packages.review.record import COLORS, CommentPin, sorted_pins
@@ -298,6 +298,8 @@ class CommentList:
         self._write(pin.text)
         try:
             if not texrender.math_sources(pin.text):
+                if pin.formatted and textstyle.has_markup(pin.text):
+                    self._write(pin.text, [Part(s) for s in textstyle.parse(pin.text)])
                 return
         except texrender.TeXSyntaxError:
             return  # Incomplete TeX is still readable as source.
@@ -310,7 +312,8 @@ class CommentList:
                 self._write(pin.text, parts)
 
         self.caption.configure(text=heading + "　数式を準備中…")
-        self._previews.request(self.window, pin.text, 2.5 * self.scale, ready, delay=220)
+        self._previews.request(self.window, pin.text, 2.5 * self.scale, ready, delay=220,
+                               formatted=pin.formatted)
 
     def comments_changed(self, comments: list[CommentPin]) -> None:
         self._comments = comments
@@ -342,7 +345,8 @@ class CommentList:
             if color and pin.color != color:
                 continue
             self._pins[pin.id] = pin
-            snippet = pin.text if len(pin.text) <= 60 else pin.text[:60] + "…"
+            text = textstyle.summary(pin.text, pin.formatted)
+            snippet = text if len(text) <= 60 else text[:60] + "…"
             self.tree.insert("", "end", iid=pin.id, text=" " + COLORS[pin.color][0],
                              image=self._swatches[pin.color],
                              values=(number, pin.page + 1, snippet.replace("\n", " "),

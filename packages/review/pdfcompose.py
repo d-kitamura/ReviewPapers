@@ -6,12 +6,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
-from packages.review import pdfchecks, texrender
+from packages.review import pdfchecks, texrender, textstyle
 from packages.review.cancellation import checkpoint
 from packages.review.errors import UserError
 from packages.review.markers import pin_radius_pt
 from packages.review.pdftext import (
-    CODE_FONT_SIZE, FONT_SIZE, character_width, check_glyphs, literal_width, text_width,
+    CODE_FONT_SIZE, FONT_SIZE, character_width, check_glyphs, literal_width, styled_width, text_width,
 )
 from packages.review.record import CommentPin, ReviewRecord, sorted_pins, validate_comments
 from packages.review.revisions import WorkRevision
@@ -43,6 +43,7 @@ LIST_WIDTH = A4_W - 2 * MARGIN - TEXT_INSET
 # formula carries its cache path and measurements, never an open document.
 class TextRun(TypedDict):
     kind: Literal["text", "literal"]
+    face: textstyle.Face
     value: str
     width: float
     height: float
@@ -123,7 +124,7 @@ def comment_state(record: ReviewRecord) -> tuple:
     reference to them would silently extend approval to the next revision.
     """
     return tuple(
-        (p.id, p.page, p.pdf_x, p.pdf_y, p.text, p.color,
+        (p.id, p.page, p.pdf_x, p.pdf_y, p.text, p.color, p.formatted,
          p.created_at.isoformat() if p.created_at else None,
          (p.selection.text, tuple(tuple(box) for box in p.selection.rects)) if p.selection else None)
         for p in record.comments
@@ -156,7 +157,8 @@ def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = N
         try:
             # Even a page-sized formula must leave room for its timestamp.
             limit = LIST_HEIGHT - DATE_HEIGHT if pin.created_at else LIST_HEIGHT
-            blocks, errors = build_comment_blocks(pin.text or " ", LIST_WIDTH, max_height=limit)
+            blocks, errors = build_comment_blocks(pin.text or " ", LIST_WIDTH, max_height=limit,
+                                                   formatted=pin.formatted)
         except UserError as exc:
             raise UserError(f"p. {pin.page + 1} コメント{number}　{exc}") from exc
         prepared.blocks[pin.id] = blocks
@@ -166,12 +168,13 @@ def prepare_comments(record: ReviewRecord, progress: ProgressCallback | None = N
     return prepared
 
 
-def _append_text_run(runs: list[Run], character: str, width: float) -> None:
-    if runs and runs[-1]["kind"] == "text":
+def _append_text_run(runs: list[Run], character: str, width: float,
+                     face: textstyle.Face = textstyle.BODY) -> None:
+    if runs and runs[-1]["kind"] == "text" and runs[-1]["face"] == face:
         runs[-1]["value"] += character
         runs[-1]["width"] += width
     else:
-        runs.append({"kind": "text", "value": character, "width": width,
+        runs.append({"kind": "text", "face": face, "value": character, "width": width,
                      "height": LINE_HEIGHT})
 
 
@@ -229,10 +232,11 @@ def _plain_text_blocks(text: str, maximum_width: float) -> list[Block]:
 
 
 def build_comment_blocks(comment: str, maximum_width: float, *,
-                         max_height: float = LIST_HEIGHT) -> tuple[list[Block], list[str]]:
+                         max_height: float = LIST_HEIGHT,
+                         formatted: bool = True) -> tuple[list[Block], list[str]]:
     """Keep diagnostics separate from every block that may reach the student."""
     try:
-        segments = texrender.parse_comment(comment)
+        segments = textstyle.parse(comment, formatted)
     except texrender.TeXSyntaxError as exc:
         # With unmatched delimiters there is no reliable math/text boundary.
         return _plain_text_blocks(comment, maximum_width), [str(exc)]
@@ -269,10 +273,11 @@ def build_comment_blocks(comment: str, maximum_width: float, *,
                 if character == "\n":
                     flush_line(force=True)
                     continue
-                width = character_width(character)
+                width = (character_width(character) if segment.face == textstyle.BODY
+                         else styled_width(character, segment.face))
                 if current_runs and current_width + width > maximum_width:
                     flush_line()
-                _append_text_run(current_runs, character, width)
+                _append_text_run(current_runs, character, width, segment.face)
                 current_width += width
             continue
 
@@ -286,7 +291,7 @@ def build_comment_blocks(comment: str, maximum_width: float, *,
                 if width <= maximum_width:
                     if current_runs and current_width + width > maximum_width:
                         flush_line()
-                    current_runs.append({"kind": "literal", "value": segment.source,
+                    current_runs.append({"kind": "literal", "face": textstyle.BODY, "value": segment.source,
                                          "height": LINE_HEIGHT, "width": width})
                     current_width += width
                     continue

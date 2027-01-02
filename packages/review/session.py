@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from packages.review.textstyle import has_markup
 from packages.review.history import CommentHistory
 from packages.review.viewstate import ViewHistory
 from packages.review.project import Project
@@ -16,6 +17,10 @@ from packages.review.record import DEFAULT_COLOR, CommentPin, TextSelection, new
 class PendingEdit:
     base: CommentPin
     existing: CommentPin | None
+
+    def updated(self, text: str, color: str, formatted: bool | None) -> CommentPin:
+        enabled = self.base.formatted if formatted is None else formatted
+        return replace(self.base, text=text, color=color, formatted=enabled or not has_markup(text))
 
     @property
     def new_point(self) -> bool:
@@ -37,20 +42,22 @@ class EditSession:
         self.pending = PendingEdit(base, existing)
         return self.pending
 
-    def draft(self, read_input: Callable[[], tuple[str, str]] | None) -> CommentPin | None:
+    def draft(self, read_input: Callable[[], tuple[str, str]] | None, *,
+              formatted: bool | None = None) -> CommentPin | None:
         # An edited note may be temporarily empty. An untouched new note
         # (even after changing its colour) is not a recoverable draft.
         edit = self.pending
         if not edit or not read_input:
             return None
         text, color = read_input()
-        candidate = replace(edit.base, text=text, color=color)
+        candidate = edit.updated(text, color, formatted)
         if candidate != edit.base and (edit.existing is not None or text):
             return candidate
         return None
 
-    def commit(self, edit: PendingEdit, text: str, color: str) -> bool:
-        updated = replace(edit.base, text=text, color=color)
+    def commit(self, edit: PendingEdit, text: str, color: str, *,
+               formatted: bool | None = None) -> bool:
+        updated = edit.updated(text, color, formatted)
         # The first confirmation is the only event that reads the clock.
         # Undo/redo reuses the saved pin, including its original timestamp.
         if edit.existing is None:

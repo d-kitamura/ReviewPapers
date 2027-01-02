@@ -11,7 +11,7 @@ from tkinter import font
 
 from PIL import Image, ImageOps, ImageTk
 
-from packages.review import pdfworker, style, texrender
+from packages.review import pdfworker, style, texrender, textstyle
 from packages.review.cancellation import ExportCancelled, ExportControl, checkpoint
 from packages.review.errors import UserError, space_error
 from packages.review.record import COLORS, CommentPin
@@ -50,10 +50,10 @@ def _trim_display(image: Image.Image) -> Image.Image:
 
 
 def render_parts(text: str, scale: float, inline_scale: float | None = None,
-                 compact: bool = False) -> list[Part]:
+                 compact: bool = False, formatted: bool = True) -> list[Part]:
     """Worker only. Keep valid formulas visible when another one fails."""
     parts = []
-    for segment in texrender.parse_comment(text):
+    for segment in textstyle.parse(text, formatted):
         checkpoint()
         part = Part(segment)
         if segment.kind != "text":
@@ -98,6 +98,24 @@ def _shift_inline(image: Image.Image, shift: int, min_height: int) -> Image.Imag
     return result
 
 
+def _insert_text(widget: tk.Text, source: str, face: textstyle.Face) -> None:
+    text = source.replace(r"\$", "$")
+    if face == textstyle.BODY:
+        widget.insert("end", text, ())
+        return
+    tag = f"rp_{face.family}_{face.shape}_{int(face.bold)}_{int(face.reduced)}"
+    if tag not in widget.tag_names():
+        family = {"rm": "Times New Roman", "mincho": "Yu Mincho", "sf": "Arial",
+                  "tt": "Consolas", "fixed": "MS Gothic", "gothic": style.FAMILY}.get(face.family, style.FAMILY)
+        if face.family == "body" and face.shape == "it":
+            family = "Times New Roman"
+        size = round(COMMENT_SIZE * .8) if face.reduced else COMMENT_SIZE
+        options = (family, size, "bold" if face.bold else "normal",
+                   "italic" if face.shape in ("sl", "it") else "roman")
+        widget.tag_configure(tag, font=options)
+    widget.insert("end", face.visible(text), (tag,))
+
+
 def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
                  show_source_on_error: bool = False, compact: bool = False,
                  source_ranges: dict[str, tuple[int, int]] | None = None) -> list[ImageTk.PhotoImage]:
@@ -113,10 +131,11 @@ def insert_parts(widget: tk.Text, parts: list[Part], width: int, *,
         segment = part.segment
         # Count the original strings, including escaped dollars and failed
         # formulas. Rendered characters and line breaks can differ from TeX.
-        start = offset
-        offset += len(segment.source)
+        raw_start = getattr(segment, "start", None)
+        start = raw_start if raw_start is not None else offset
+        offset = start + len(segment.source)
         if segment.kind == "text":
-            widget.insert("end", segment.source.replace(r"\$", "$"))
+            _insert_text(widget, segment.source, getattr(segment, "face", textstyle.BODY))
         elif part.image is None:
             label = "数式処理の環境エラー" if part.environment_error else "TeXエラー"
             message = segment.source if show_source_on_error else f"[{label}: {part.error}]"
@@ -182,7 +201,8 @@ class PreviewRunner:
         self._owner = self._timer = self._control = None
 
     def request(self, owner: tk.Widget, text: str, scale: float | None,
-                done: Callable[[list[Part], str | None], None], *, delay: int = 0) -> None:
+                done: Callable[[list[Part], str | None], None], *, delay: int = 0,
+                formatted: bool = True) -> None:
         if self._owner is not None:
             self.cancel(self._owner)
         self._owner = owner
@@ -202,9 +222,11 @@ class PreviewRunner:
                 with control.active():
                     # Parsing needs no MuPDF and keeps ordinary typing fast.
                     if texrender.math_sources(text):
-                        parts = pdfworker.run(render_parts, text, display_scale, inline_scale, compact)
-                    else:
+                        parts = pdfworker.run(render_parts, text, display_scale, inline_scale, compact, formatted)
+                    elif formatted:
                         parts = render_parts(text, display_scale)
+                    else:
+                        parts = render_parts(text, display_scale, formatted=False)
                 result.put((parts, None))
             except ExportCancelled:
                 return
@@ -287,20 +309,23 @@ class HoverPreview:
             return
         self._x, self._y = x, y
         try:
-            segments = texrender.parse_comment(pin.text)
+            segments = textstyle.parse(pin.text, pin.formatted)
         except texrender.TeXSyntaxError:
             # A saved, incomplete formula must still be readable.
             self._display(pin.text, None)
             return
         if all(s.kind == "text" for s in segments):
-            self._display(pin.text.replace(r"\$", "$"), None)
+            if pin.formatted and textstyle.has_markup(pin.text):
+                self._display(pin.text, [Part(s) for s in segments])
+            else:
+                self._display(pin.text.replace(r"\$", "$"), None)
             return
 
         self._display(pin.text, None, pending=True)
         if self.pin is not pin:
             return
         self.previews.request(self.canvas, pin.text, 2.0 * self.scale,
-                              lambda parts, error: self._display(pin.text, parts))
+                              lambda parts, error: self._display(pin.text, parts), formatted=pin.formatted)
 
     def _display(self, text: str, parts: list[Part] | None, *, pending=False) -> None:
         """Fit the tooltip inside the canvas, always clear of the pointer."""

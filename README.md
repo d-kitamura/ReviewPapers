@@ -4,7 +4,7 @@
 
 直してほしい語句をドラッグし、図や数式は位置をクリックしてコメントを付けます。学生に渡すPDFには、左に原稿、右に指摘が同じ番号で並びます。学生はTeXソースをコピーできます。PDFフォームの保存に対応したビューアーでは、修正済みのチェックも残せます。
 
-[**Windows x64版をダウンロード（v1.2.4・約94 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.2.4/ReviewPapers-v1.2.4-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.2.4)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
+[**Windows x64版をダウンロード（v1.3.0・約99 MB）**](https://github.com/d-kitamura/ReviewPapers/releases/download/v1.3.0/ReviewPapers-v1.3.0-Windows-x64.zip)　·　[リリース情報とSHA-256](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.3.0)　·　[更新履歴](UPDATE_NOTES.md)　·　[操作ガイド](docs/user_guide.md)
 
 ![操作例。「予想される」をドラッグし、「コメントをつける」から「予想した」に変える提案を入力。発行したPDFでは原稿とコメントに同じ①が付く。](docs/images/review-walkthrough.gif)
 
@@ -12,7 +12,7 @@ v1.2.0の操作例です（約16秒）。最後に、返却用PDFの原稿と修
 
 ## Windowsで使い始める
 
-1. [v1.2.4のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.2.4) の **Assets** から、`ReviewPapers-v1.2.4-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
+1. [v1.3.0のリリースページ](https://github.com/d-kitamura/ReviewPapers/releases/tag/v1.3.0) の **Assets** から、`ReviewPapers-v1.3.0-Windows-x64.zip`をダウンロードします。`Source code` は開発用です。
 2. ZIPを右クリックし、**すべて展開** を選びます。更新する場合は、旧版とは別のフォルダに展開します。
 3. 展開先の **ReviewPapers.exe** をダブルクリックします。`_internal` フォルダはexeの隣に残してください。
 
@@ -26,14 +26,14 @@ Windows x64版は未署名で、インストールは不要です。Python・Pix
 ZIPの内容を確認するには、ZIPを保存したフォルダでPowerShellを開き、次のコマンドを実行します。ファイル名を変更した場合は読み替えてください。
 
 ```powershell
-(Get-FileHash -LiteralPath '.\ReviewPapers-v1.2.4-Windows-x64.zip' -Algorithm SHA256).Hash
+(Get-FileHash -LiteralPath '.\ReviewPapers-v1.3.0-Windows-x64.zip' -Algorithm SHA256).Hash
 ```
 
 同じバージョンのリリースに掲載されたSHA-256と、大文字・小文字を区別せずに比較します。一致しない場合や入手元に不安がある場合は実行しないでください。照合で確認できるのは、配布されたZIPと手元のZIPの内容が一致することです。発行元の本人確認はできません。学校や職場のPCでは所属先のセキュリティ方針に従ってください。
 
 </details>
 
-**v1.2.4への更新**　添削中の作業は旧版で **途中保存** してから、新版の **途中から再開** で同じ `.rps` を開きます。ファイルの変換は不要です。Windows版ではコメントを書きながら、原稿を拡大・縮小したり、スクロールバーで移動したりできます。[更新履歴](UPDATE_NOTES.md)
+**v1.3.0への更新**　添削中の作業は旧版で **途中保存** してから、新版の **途中から再開** で同じ `.rps` を開きます。ファイルの変換は不要です。コメント本文で[太字・斜体など11種類の書式](#コメントの一部を強調する)を使えます。旧版で入力したコマンド例は、従来どおり原文で表示します。[更新履歴](UPDATE_NOTES.md)
 
 **レイヤー付き原稿の注意点**　非表示の内容もPDF内に残るため、学生に渡せない情報は原稿から削除してください。[補正や発行中止の案内が出たときの対応](docs/user_guide.md#補正の通知や発行中止の案内が出たら)をご覧ください。
 
@@ -105,6 +105,20 @@ Windows版では、長い式を書くときに編集画面を最大化できま�
 ![行列を含むコメントのTeX原文を左、数式プレビューを右に並べた編集画面。](docs/images/editor-side-by-side.png)
 
 </details>
+
+### コメントの一部を強調する
+
+次のように入力すると、**太字**、*イタリック*、`等幅` の書体を文中で使い分けられます。日本語にも使えます。
+
+```tex
+ここは\textbf{結論に関わる重要な点}です。
+\textit{independent component analysis} の定義を確認してください。
+\texttt{paper_data-v1.csv} の値と照合しましょう。
+```
+
+書式の指定に `$` は不要です。プレビュー、コメント一覧の全文、マウスオーバーと発行PDFに反映されます。学生に `\textbf{重要}` という書き方を教えたい場合は、`\\textbf{重要}` と入力します。
+
+[11種類の書式と入力例・旧版のコメントの扱い](docs/user_guide.md#コメント本文の書式)
 
 ### 数式をコメントに書く
 
