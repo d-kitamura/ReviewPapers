@@ -1,6 +1,6 @@
 # ReviewPapers 実装・運用引き継ぎ書
 
-2027-01-02 更新。対象はv1.3.0。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
+2027-01-02 更新。対象はv1.3.1。概要は [README](../README.md)、詳細手順は[操作ガイド](user_guide.md)、依頼と回答は [相談・作業履歴](conversation_history.md) を参照。
 
 ## 1. 現在の方針
 
