@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import json
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tkinter as tk
@@ -136,6 +137,62 @@ class GestureTests(unittest.TestCase):
     def drag(self, start, end):
         self.app._on_canvas_button_press(start)
         self.app._on_canvas_button_release(end)
+
+    def mouse_activation(self, widget, button=0x0201):
+        """Ask the actual Tk child HWND how Windows should route this press."""
+        import ctypes as ct
+        from ctypes import wintypes as wt
+
+        user = ct.WinDLL("user32")
+        user.GetAncestor.argtypes = [wt.HWND, wt.UINT]
+        user.GetAncestor.restype = wt.HWND
+        user.SendMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        user.SendMessageW.restype = ct.c_ssize_t
+        hwnd = widget.winfo_id()
+        parent = user.GetAncestor(hwnd, 2)  # GA_ROOT
+        return user.SendMessageW(hwnd, 0x0021, parent, (button << 16) | 1)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows mouse activation")
+    def test_external_activation_only_then_normal_add_and_edit(self):
+        app = self.app
+        for point, pin in [(self.point(270, 90), self.pin), (self.char(8), self.note),
+                           (self.point(160, 180), None)]:
+            with self.subTest(point=point):
+                app.editor.open.reset_mock()
+                with patch("packages.review.paperactivation._active_window", return_value=None):
+                    self.assertEqual(self.mouse_activation(app.canvas), 2)  # MA_ACTIVATEANDEAT
+                # Windows still sends the release. No press means no edit.
+                app.canvas.event_generate("<ButtonRelease-1>", **vars(point))
+                self.assertIsNone(app._gesture)
+                app.editor.open.assert_not_called()
+                # A second click is valid immediately, with no cooldown.
+                with patch("packages.review.paperactivation._active_window",
+                           return_value=int(self.root.wm_frame(), 0)):
+                    self.assertEqual(self.mouse_activation(app.canvas), 1)
+                app.canvas.event_generate("<ButtonPress-1>", **vars(point))
+                app.canvas.event_generate("<ButtonRelease-1>", **vars(point))
+                app.editor.open.assert_called_once()
+                self.assertIs(app.editor.open.call_args.args[1], pin)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows mouse activation")
+    def test_activation_is_scoped_to_paper_and_inactive_app(self):
+        from packages.review import paperactivation
+
+        app = self.app
+        sibling = tk.Toplevel(self.root)
+        sibling.withdraw()
+        with patch.object(paperactivation, "_active_window", return_value=sibling.winfo_id()):
+            self.assertEqual(self.mouse_activation(app.canvas), 1)  # MA_ACTIVATE
+        self.root.withdraw()
+        self.root.update()
+        self.root.deiconify()
+        self.root.update()
+        with patch.object(paperactivation, "_active_window", return_value=None):
+            self.assertEqual(self.mouse_activation(app.canvas), 2)
+            self.assertEqual(self.mouse_activation(app.canvas, button=0x0203), 2)
+            self.assertEqual(self.mouse_activation(app.canvas, button=0x0204), 1)
+            self.assertEqual(self.mouse_activation(app.vsb), 1)
+            self.assertEqual(self.mouse_activation(app.canvas.master), 1)
 
     def test_hidden_list_defers_changes_and_reopens_with_current_rows(self):
         app = self.app

@@ -36,6 +36,7 @@ from packages.review.selection import (
 )
 from packages.review import viewport
 from packages.review.pagecanvas import PageCanvas
+from packages.review.paperactivation import guard_activation_click
 from packages.review.viewport import PageBox, arrange
 from packages.review.viewstate import ViewState, Visit, cache_path, load_local, remember_local
 
@@ -409,6 +410,7 @@ class ReviewApp:
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
         self.canvas = tk.Canvas(body, bg=p.canvas, highlightthickness=0, cursor="arrow")
+        guard_activation_click(self.canvas)
         self._pages = PageCanvas(self.canvas, self.doc)
         self._marks = CommentOverlay(self.canvas, self.doc, self.UI_SCALE)
         self._preview = HoverPreview(self.canvas, self.UI_SCALE, self.editor.previews)

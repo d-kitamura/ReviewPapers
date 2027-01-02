@@ -55,6 +55,8 @@ Ctrl + Z と Ctrl + Y（または Ctrl + Shift + Z）は原稿と一覧の各ウ
 | `packages/review/__init__.py` | アプリ名、版番号、アイコンの場所。Windows版のビルドでも参照 |
 | `packages/review/pager.py` | ページ番号の入力、検証、取り消し |
 | `packages/review/filedrop.py` | Windows起動画面のファイル受け付け |
+| `packages/review/paperactivation.py` | Windowsで原稿をクリックして前面に戻すときの誤操作防止 |
+| `packages/review/winsubclass.py` | 原稿と起動画面で共有するWindowsのコールバック型と登録・解除・転送 |
 | `packages/review/cancellation.py` | 発行ワーカーの中止と保存確定の排他制御 |
 | `packages/review/delivery.py` | 発行中の進捗表示・キャンセル、発行後のPDFと保存先を開く操作 |
 | `packages/review/messages.py` | ファイルの読み込み・保存エラーに応じた日本語の案内 |
@@ -137,6 +139,10 @@ v0.1.3 以降は途中保存時に表示領域の上辺中央を `view` とし�
 閲覧のみで作業ファイルを変更しないため、正常終了時は `%LOCALAPPDATA%\ReviewPapers\views`（Windows以外はXDGキャッシュ配下）に閲覧位置と倍率を保存する。パス、サイズ、更新時刻から求めたキーで同じファイルを区別する。該当する有効な位置を優先し、保存できない環境では `.rps` 内の情報で再開する。閲覧位置の変化で未保存マークを付けない。
 
 リサイズ後150msで幅の変化を確認し、必要な場合に再配置する。発行中の更新は9.6節を参照。`viewport.crop` が上下左右に半画面の余裕を持たせた領域を求め、`pdfview.PageCache` が描画命令とページ画像を再利用する。条件と上限は9.9節を参照。原稿全体のピクセル座標と切り出し画像の座標を区別し、画像の配置にはMuPDFが丸めた原点を使う。コメントの位置は表示向きのPDF座標で保持する。
+
+Windowsでは原稿Canvasのウィンドウだけに `guard_activation_click` を登録する。左ボタンの [WM_MOUSEACTIVATE](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mouseactivate) が届いたとき、[GetActiveWindow](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getactivewindow) でTkのスレッドにアクティブなウィンドウがあるかを調べる。別アプリからの復帰で、かつ親の応答が `MA_ACTIVATE` の場合だけ `MA_ACTIVATEANDEAT` を返す。押下がTkに届かないので、解放イベントだけでは操作が始まらない。既に前面のときもこの通知が来ることがあるため、通知の有無だけで判定しない。コメント一覧からの移動、スクロールバー、ツールバーは通常どおり扱う。
+
+`tests/test_manipulation.py` では実際のウィンドウに通知を送り、前面状態を切り替えて追加・編集・再表示を確認する。手動確認では一度原稿をアクティブにしてから別のアプリをクリックし、原稿の本文、丸数字、色付き範囲でそれぞれ復帰と直後の再クリックを試す。Alt＋Tabで先に戻った場合は1回目から操作できることも確認する。
 
 押下位置からの縦横の移動量の絶対値の和が `DRAG_THRESHOLD_PX * UI_SCALE`（基準4px）を超えるとドラッグとする。クリックは既存の丸数字または色付き範囲なら編集、それ以外は位置への追加に使う。
 描画時に丸数字と各行のハイライト画像のCanvas項目IDを `CommentOverlay.owners` で元の `CommentPin` に対応させる。再描画時に対応表を作り直す。画面専用の情報なので `.rps` には記録せず、`FORMAT_VERSION = 1` を保つ。
